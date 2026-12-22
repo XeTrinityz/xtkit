@@ -170,7 +170,7 @@ namespace xt::novus::pad
             int count = 0;
             for (const auto& section : tab.sections)
                 for (const xt::Feature* row : section.rows)
-                    count += !row->preference && !row->IsDefault();
+                    count += look::IsOn(row);
             return count;
         }
 
@@ -1018,9 +1018,7 @@ namespace xt::novus::pad
             }
 
             // What's on gets a small accent mark in the card's margin, so a list shows at a glance what's changed.
-            const bool on = !row->preference && !row->IsDefault() &&
-                            (dynamic_cast<xt::Toggle*>(row) || dynamic_cast<xt::Slider*>(row) ||
-                                (dynamic_cast<xt::Choice*>(row) && !dynamic_cast<xt::Choice*>(row)->run));
+            const bool on = look::IsOn(row);
             if (on)
                 dl->AddRectFilled(ImVec2(min.x - S(8), cy - S(8)), ImVec2(min.x - S(5), cy + S(8)),
                     Col::Alpha(t.color.accent, alpha), S(2));

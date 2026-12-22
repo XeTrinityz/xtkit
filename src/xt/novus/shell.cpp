@@ -64,8 +64,7 @@ namespace xt::novus
 
         bool IsOn(const Feature* row)
         {
-            return !row->preference && !row->IsDefault() &&
-                   (dynamic_cast<const xt::Toggle*>(row) || dynamic_cast<const xt::Slider*>(row));
+            return look::IsOn(row);
         }
 
         bool Visible(const Feature* row, std::string_view query)

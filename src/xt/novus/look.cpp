@@ -96,4 +96,15 @@ namespace xt::novus::look
             }
         }
     }
+
+    bool IsOn(const Feature* row)
+    {
+        if (row->preference || row->IsDefault())
+            return false;
+        if (dynamic_cast<const xt::Toggle*>(row))
+            return true;
+        const auto choice = dynamic_cast<const xt::Choice*>(row);
+        const bool value = dynamic_cast<const xt::Slider*>(row) || (choice && !choice->run);
+        return value && (row->tick || row->restore);
+    }
 }

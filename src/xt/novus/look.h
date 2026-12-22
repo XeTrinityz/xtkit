@@ -17,4 +17,9 @@ namespace xt::novus::look
     Tile ToneNamed(std::string_view tone, std::string_view name);
     // Once at start. Logs every icon or hue name in the catalog that the kit doesn't know.
     void CheckNames();
+
+    // Whether a row counts as on, for the marks and counts that show what's changed. A toggle does while it's on. A
+    // slider or choice only does when it changes the game itself, so a pick another row reads, like an amount, never
+    // does.
+    bool IsOn(const Feature* row);
 }
