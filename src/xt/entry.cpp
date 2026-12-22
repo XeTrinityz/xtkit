@@ -33,11 +33,11 @@ namespace xt
         {
             try
             {
-                if (setup.early)
-                    setup.early();
                 if (setup.pages)
                     setup.pages();
                 auto& settingsPage = pages::AddSettings();
+                if (setup.settings)
+                    setup.settings(settingsPage);
                 pages::AddReset(settingsPage.tabs.front());
                 settings::Load();
                 if (setup.loaded)
@@ -108,6 +108,19 @@ namespace xt
         }
         log::Open();
         log::Info("{} {} on xtkit {}", mod::Name(), mod::Version(), XTKIT_VERSION);
+        // Here and not on the start thread, which can lose the race with the game making its window.
+        if (setup.early)
+        {
+            try
+            {
+                setup.early();
+            }
+            catch (...)
+            {
+                log::Error("start: the early hooks threw");
+            }
+            hooks::EnableMade();
+        }
         starter = std::jthread(&Run);
     }
 

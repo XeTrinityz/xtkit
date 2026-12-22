@@ -3,6 +3,7 @@
 #include <functional>
 #include <string_view>
 
+#include "xt/features/catalog.h"
 #include "xt/features/ticker.h"
 #include "xt/render/render.h"
 
@@ -15,11 +16,17 @@ namespace xt
         // The game's name the way players write it, like "Pacific Drive". The mod is "That Pacific Drive Mod".
         std::string_view game;
         std::string_view version;
-        // On the start thread, before the menu is up. Hooks that must be in before the game makes its window or swap
-        // chain go here.
+        // Inside Start, on the thread that loads the mod, before Start returns. Hooks that must be in before the game
+        // makes its window or swap chain go here, and they go on as soon as it returns. The log is open and the data folder is
+        // known, but settings.toml isn't read yet. From XT_MOD this runs under the loader lock, so it mustn't load a
+        // library or wait on another thread.
         std::function<void()> early;
         // The mod's pages. The kit adds Settings and Reset after them.
         std::function<void()> pages;
+        // The mod's own cards on the Settings page, like one for the game's window. They go on its General tab after
+        // Menu and Controller and before Reset. A row there that Turn Everything Off should leave alone sets
+        // `preference`.
+        std::function<void(catalog::Page& settings)> settings;
         // After the settings file is read, before the menu draws. For anything that depends on a saved setting.
         std::function<void()> loaded;
         // Once the game's window is known. Reads game art into the icon atlas, then calls icons::Finish.
