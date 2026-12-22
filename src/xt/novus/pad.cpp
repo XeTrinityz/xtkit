@@ -991,6 +991,10 @@ namespace xt::novus::pad
 
         // ---------------------------------------------------------------- rows
 
+        // The focused row, when its help or lock reason didn't fit under its label this frame. The strip over the
+        // prompts shows it whole then, and only then, so it never repeats what the row already says.
+        const xt::Feature* cutFocus = nullptr;
+
         void DrawFeature(ImDrawList* dl, xt::Feature* row, ImVec2 min, ImVec2 max, bool focused, float alpha)
         {
             const Theme& t = T();
@@ -1069,9 +1073,17 @@ namespace xt::novus::pad
             // The label, with the help or the reason it's locked under it.
             const float labelWidth = max.x - min.x - pad * 2 - controlWidth - S(16);
             const ImU32 labelColour = Col::Alpha(locked ? t.color.inkFaint : t.color.ink, alpha);
-            // Help shows on every row, the same as the other layout, so nothing moves as the focus does.
-            (void)focused;
-            const std::string under = locked ? blocked : row->Help();
+            // Help shows under the label only when it fits whole. A lock reason that doesn't fit is cut short instead.
+            // Either way the strip over the prompts has the focused row's in full.
+            std::string under = locked ? blocked : row->Help();
+            const float underRoom = locked ? max.x - min.x - pad * 2 - S(20) : max.x - min.x - pad * 2 - controlWidth - S(16);
+            if (!under.empty() && Measure(FontOf(Weight::Regular), S(HelpSize), under).x > underRoom)
+            {
+                if (focused)
+                    cutFocus = row;
+                if (!locked)
+                    under.clear();
+            }
             if (under.empty())
                 Text(dl, row->Label(), min.x + pad, cy, S(LabelSize), labelColour, Weight::Medium, Face::Body, labelWidth);
             else
@@ -1783,11 +1795,33 @@ namespace xt::novus::pad
                 about->onFocus();
             const auto promptList = PromptsFor(focused);
             const float promptWidth = sheet.max.x - sheet.min.x - gutter * 2;
-            const float footer = DrawPrompts(dl, promptList, ImVec2(0, 0), promptWidth, false) + S(28);
+            float footer = DrawPrompts(dl, promptList, ImVec2(0, 0), promptWidth, false) + S(28);
+            // The focused row's whole help, or why it's locked, wrapped between the list and the prompts.
+            // Last frame's, since the rows draw after the strip is laid out.
+            const xt::Feature* cut = cutFocus;
+            cutFocus = nullptr;
+            std::string about;
+            if (const xt::Feature* row = top.kind == Kind::Pick ? top.of : focused && focused == cut ? focused : nullptr)
+            {
+                const std::string blocked = row->Blocked();
+                about = blocked.empty() ? row->Help() : blocked;
+            }
+            ImFont* aboutFont = FontOf(Weight::Regular);
+            const float aboutSize = Em(S(HelpSize), Face::Body);
+            const float aboutHeight =
+                about.empty() ? 0.0f : aboutFont->CalcTextSizeA(aboutSize, FLT_MAX, promptWidth, about.c_str()).y + S(20);
+            footer += aboutHeight;
             const float listTop = y;
             const float listBottom = sheet.max.y - footer;
             dl->AddLine(ImVec2(sheet.min.x, listBottom), ImVec2(sheet.max.x, listBottom), t.color.strokeSoft, S(1));
             DrawPrompts(dl, promptList, ImVec2(sheet.min.x + gutter, sheet.max.y - S(14)), promptWidth, true);
+            if (!about.empty())
+            {
+                dl->AddText(aboutFont, aboutSize, ImVec2(std::round(sheet.min.x + gutter), std::round(listBottom + S(10))),
+                    t.color.inkMute, about.c_str(), nullptr, promptWidth);
+                dl->AddLine(ImVec2(sheet.min.x, listBottom + aboutHeight), ImVec2(sheet.max.x, listBottom + aboutHeight),
+                    t.color.strokeSoft, S(1));
+            }
 
             if (top.kind == Kind::Browse)
                 neededHeight = 0;
