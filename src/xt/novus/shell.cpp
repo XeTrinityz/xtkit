@@ -76,6 +76,19 @@ namespace xt::novus
             return query.empty() || panels::Matches(row->Label(), query) || panels::Matches(row->Help(), query);
         }
 
+        // A slider's own text as a printf pattern, with any % doubled so it prints as it is.
+        std::string Escaped(const std::string& text)
+        {
+            std::string format;
+            for (const char c : text)
+            {
+                format += c;
+                if (c == '%')
+                    format += '%';
+            }
+            return format;
+        }
+
         // Printf for a slider's value: the number, then its unit with any % doubled.
         std::string FormatOf(const xt::Slider* slider)
         {
@@ -179,10 +192,13 @@ namespace xt::novus
                     const auto draft = drafts.find(slider);
                     float value = draft != drafts.end() ? draft->second : slider->Value();
                     const float initial = slider->Default();
-                    const std::string format = FormatOf(slider);
+                    const std::string format = slider->Live() && !slider->Known() ? std::string("--")
+                                               : slider->text                         ? Escaped(slider->text(value))
+                                                                                      : FormatOf(slider);
+                    // A live value has no default to go back to.
                     const bool moved =
-                        SliderFloat(label.c_str(), &value, slider->Min(), slider->Max(), format.c_str(), nullptr, &initial,
-                            slider->StepSize()) &&
+                        SliderFloat(label.c_str(), &value, slider->Min(), slider->Max(), format.c_str(), nullptr,
+                            slider->Live() ? nullptr : &initial, slider->StepSize()) &&
                         live;
                     if (!slider->onRelease)
                     {

@@ -88,6 +88,12 @@ namespace xt::ticker
             if (game.refresh && !guard::Run("ticker refresh", [wanted] { game.refresh(wanted); }))
                 return;
 
+            const bool open = input::MenuOpen();
+            for (const auto& owned : catalog::All())
+                if (const auto slider = dynamic_cast<Slider*>(owned.get());
+                    slider && slider->Live() && slider->Blocked().empty())
+                    Guarded(slider, [slider, now, open] { slider->Update(now, open); });
+
             for (const auto& owned : catalog::All())
             {
                 const Feature* feature = owned.get();
@@ -106,8 +112,13 @@ namespace xt::ticker
             if (input::MenuOpen())
             {
                 for (const auto& owned : catalog::All())
+                {
                     if (const auto readout = dynamic_cast<Readout*>(owned.get()); readout && readout->Blocked().empty())
                         Guarded(readout, [readout, now] { readout->Update(now); });
+                    else if (const auto button = dynamic_cast<Button*>(owned.get());
+                             button && button->read && button->Blocked().empty())
+                        Guarded(button, [button, now] { button->Update(now); });
+                }
                 for (const auto& watch : watchers)
                     guard::Run("menu watcher", watch);
             }

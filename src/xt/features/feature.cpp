@@ -15,6 +15,15 @@ namespace xt
 {
     namespace
     {
+        uint64_t Now()
+        {
+            using namespace std::chrono;
+            return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+        }
+    }
+
+    namespace
+    {
         bool SameText(std::string_view a, std::string_view b)
         {
             return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) {
@@ -186,6 +195,10 @@ namespace xt
 
     std::string Slider::ValueText() const
     {
+        if (Live() && !known)
+            return "--";
+        if (text)
+            return text(value.load());
         return std::format("{:g}{}", value.load(), unit);
     }
 
@@ -235,21 +248,27 @@ namespace xt
 
     bool Slider::IsDefault() const
     {
-        return std::fabs(value - initial) < 1e-5f;
+        // The game owns a live value, so it's never the player's change to put back.
+        return Live() || std::fabs(value - initial) < 1e-5f;
     }
 
     void Slider::Reset()
     {
-        Set(initial);
+        if (!Live())
+            Set(initial);
     }
 
     std::optional<Stored> Slider::Save() const
     {
+        if (Live())
+            return std::nullopt;
         return Stored(static_cast<double>(value.load()));
     }
 
     bool Slider::Load(const Stored& stored)
     {
+        if (Live())
+            return false;
         if (const auto number = std::get_if<double>(&stored); number && std::isfinite(*number))
         {
             value = Snap(static_cast<float>(*number));
@@ -283,7 +302,39 @@ namespace xt
         if (std::fabs(next - value) < 1e-5f)
             return;
         value = next;
+        if (Live())
+        {
+            pending = true;
+            changedAt = Now();
+        }
         Touched();
+    }
+
+    bool Slider::Live() const
+    {
+        return static_cast<bool>(read);
+    }
+
+    bool Slider::Known() const
+    {
+        return known;
+    }
+
+    void Slider::Update(uint64_t now, bool menuOpen)
+    {
+        if (pending.exchange(false) && write)
+            write(value);
+        // A read right after the player moved it would pull the slider back before the game took the change.
+        if (!menuOpen || !read || now - changedAt < 1000 || now - lastRead < 250)
+            return;
+        lastRead = now;
+        if (const auto got = read())
+        {
+            value = Snap(*got);
+            known = true;
+        }
+        else
+            known = false;
     }
 
     Choice::Choice(std::string id, std::string label, std::string help, std::vector<std::string> options, int index)
@@ -418,18 +469,10 @@ namespace xt
         saved = false;
     }
 
-    namespace
-    {
-        uint64_t Now()
-        {
-            using namespace std::chrono;
-            return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
-        }
-    }
-
     void Button::Press()
     {
         MarkPressed();
+        stale = true;
         if (run)
             run();
         if (changed)
@@ -438,7 +481,59 @@ namespace xt
 
     std::string Button::ValueText() const
     {
+        if (read)
+        {
+            std::scoped_lock guard(readLock);
+            return readText;
+        }
         return value ? value() : std::string{};
+    }
+
+    void Button::Remember(std::string text)
+    {
+        {
+            std::scoped_lock guard(readLock);
+            stored = std::move(text);
+        }
+        // Straight to the file, not through Touched, since this can come from the game thread and `changed` is the
+        // menu's.
+        if (saved)
+            settings::Touched();
+    }
+
+    std::string Button::Remembered() const
+    {
+        std::scoped_lock guard(readLock);
+        return stored;
+    }
+
+    std::optional<xt::Stored> Button::Save() const
+    {
+        std::scoped_lock guard(readLock);
+        if (stored.empty())
+            return std::nullopt;
+        return xt::Stored(stored);
+    }
+
+    bool Button::Load(const xt::Stored& line)
+    {
+        const auto text = std::get_if<std::string>(&line);
+        if (!text)
+            return false;
+        std::scoped_lock guard(readLock);
+        stored = *text;
+        return true;
+    }
+
+    void Button::Update(uint64_t now)
+    {
+        // A press reads again at once, so the row shows what the button just did.
+        if (!stale.exchange(false) && now - lastRead < 250)
+            return;
+        lastRead = now;
+        std::string text = read();
+        std::scoped_lock guard(readLock);
+        readText = std::move(text);
     }
 
     float Feature::SincePressed() const

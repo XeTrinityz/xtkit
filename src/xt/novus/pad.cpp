@@ -954,9 +954,12 @@ namespace xt::novus::pad
                 GradientPaint(dl, first, ImVec2(x0, 0), ImVec2(x1, 0), Col::Alpha(t.color.accentDeep, alpha),
                     Col::Alpha(t.color.accent, alpha));
             }
-            // A tick at the default, so it's easy to find again.
-            const float tick = x0 + width * fraction(slider->Default());
-            dl->AddLine(ImVec2(tick, right.y - S(8)), ImVec2(tick, right.y + S(8)), Col::White(0.35f * alpha), S(2));
+            // A tick at the default, so it's easy to find again. A live value has none.
+            if (!slider->Live())
+            {
+                const float tick = x0 + width * fraction(slider->Default());
+                dl->AddLine(ImVec2(tick, right.y - S(8)), ImVec2(tick, right.y + S(8)), Col::White(0.35f * alpha), S(2));
+            }
             dl->AddCircleFilled(ImVec2(fillX, right.y), S(9), Col::Alpha(Col::White(), alpha), 0);
             TextRight(dl, slider->ValueText(), right.x, right.y, S(ValueSize), Col::Alpha(t.color.ink, alpha), Weight::Medium,
                 Face::Display);

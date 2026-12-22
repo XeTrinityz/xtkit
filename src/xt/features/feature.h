@@ -122,7 +122,7 @@ namespace xt
         void Press() override;
         bool IsDefault() const override;
         void Reset() override;
-        std::optional<Stored> Save() const override;
+        std::optional<xt::Stored> Save() const override;
         bool Load(const Stored& value) override;
 
     private:
@@ -154,12 +154,26 @@ namespace xt
         float StepSize() const;
         const std::string& Unit() const;
 
+        // For a value the game owns, like the time of day. `read` runs on the game thread four times a second while the
+        // menu is open and the slider follows it, apart from the second after the player moves it. A change the player
+        // makes goes to `write` on the game thread, once. A slider with a read isn't saved, has no default to go back
+        // to, and shows -- until a read finds the value.
+        std::function<std::optional<float>()> read;
+        std::function<void(float)> write;
+        bool Live() const;
+        // False until a read found the value, and while it can't.
+        bool Known() const;
+        // Game thread, from the ticker. Writes a change, and reads while the menu is open.
+        void Update(uint64_t now, bool menuOpen);
+        // Names a value in place of the number and its unit, like Game at the lowest field of view. Empty shows the
+        // number. Asked every frame the row is on screen, so it must be cheap. Render thread.
+        std::function<std::string(float)> text;
         // A drag only takes hold when the slider is let go. For a value that moves the layout the slider sits in,
         // like the menu's scale, which would otherwise slide out from under the pointer.
         bool onRelease = false;
         bool IsDefault() const override;
         void Reset() override;
-        std::optional<Stored> Save() const override;
+        std::optional<xt::Stored> Save() const override;
         bool Load(const Stored& value) override;
 
     private:
@@ -171,6 +185,10 @@ namespace xt
         std::atomic<float> value;
         float initial;
         std::string unit;
+        std::atomic<bool> known = false;
+        std::atomic<bool> pending = false;
+        std::atomic<uint64_t> changedAt = 0;
+        uint64_t lastRead = 0;
     };
 
     class Choice final : public Feature
@@ -192,7 +210,7 @@ namespace xt
         bool IsDefault() const override;
         void Reset() override;
         // Saved by name, so adding or reordering options doesn't break old files.
-        std::optional<Stored> Save() const override;
+        std::optional<xt::Stored> Save() const override;
         bool Load(const Stored& value) override;
         // For a list that follows the game, like the parts fitted now. Keeps the option shown when it's still there.
         // Render thread, so only for a choice no tick reads.
@@ -230,6 +248,19 @@ namespace xt
         // Shown in place of Run, like how far the button takes you. Asked every frame, so it must be cheap. Render
         // thread.
         std::function<std::string()> value;
+        // Reads what the button acts on from the game, like your health beside Heal. It runs on the game thread four
+        // times a second while the menu is open and the row isn't blocked, and again right after the button is pressed.
+        // Its text shows in place of Run. Set it or `value`, not both.
+        std::function<std::string()> read;
+        // Game thread, from the ticker.
+        void Update(uint64_t now);
+
+        // For a button that keeps a line of its own, like a saved place. Any thread. With `saved` set it's kept in
+        // settings.toml under the button's id, and an empty line clears it.
+        void Remember(std::string text);
+        std::string Remembered() const;
+        std::optional<xt::Stored> Save() const override;
+        bool Load(const xt::Stored& value) override;
         // The main thing to do where it sits, like Done or Spawn. Drawn as a filled accent button.
         bool primary = false;
         // What it does can't be undone, like a reset. Its button and its question are red. Anything else that asks
@@ -238,6 +269,11 @@ namespace xt
 
     private:
         std::function<void()> run;
+        mutable std::mutex readLock;
+        std::string readText;
+        std::string stored;
+        uint64_t lastRead = 0;
+        std::atomic<bool> stale = false;
     };
 
     // A row that only opens its options, like a set of jumps or builds. Its value says how many of its toggles are on.
