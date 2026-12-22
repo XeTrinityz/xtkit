@@ -335,9 +335,33 @@ namespace xt::novus::pad
             xt::Browser* browser = top.kind == Kind::Browse ? BrowserOf(top.page, top.tab) : nullptr;
             const int count = browser ? static_cast<int>(browser->Shown().size()) : FocusCount(EntriesOf(top));
             top.focus = std::clamp(top.focus, 0, std::max(count - 1, 0));
-            // The entry with focus is the browser's selection, so the strip and the actions follow it.
-            if (browser)
-                browser->Select(count > 0 && top.bar < 0 ? browser->Shown()[static_cast<size_t>(top.focus)] : -1);
+        }
+
+        // The focus moves with the browser's selection when the list was set again in another order, or when the other
+        // layout picked something.
+        void FollowSelection()
+        {
+            if (stack.empty() || stack.back().kind != Kind::Browse || stack.back().bar >= 0)
+                return;
+            Level& top = stack.back();
+            xt::Browser* browser = BrowserOf(top.page, top.tab);
+            if (!browser || browser->Selected() < 0)
+                return;
+            const auto& shown = browser->Shown();
+            if (const auto at = std::ranges::find(shown, browser->Selected()); at != shown.end())
+                top.focus = static_cast<int>(at - shown.begin());
+        }
+
+        // The entry with focus is the browser's selection, so the strip and the actions follow it. Only while this layout
+        // is up, since the other one has its own way to pick.
+        void SelectFocused()
+        {
+            const Level* top = stack.empty() ? nullptr : &stack.back();
+            xt::Browser* browser = top && top->kind == Kind::Browse ? BrowserOf(top->page, top->tab) : nullptr;
+            if (!browser)
+                return;
+            const auto& shown = browser->Shown();
+            browser->Select(!shown.empty() && top->bar < 0 ? shown[static_cast<size_t>(top->focus)] : -1);
         }
 
         // LB and RB walk every tab in menu order, and past a page's last tab go on to the next page.
@@ -2210,7 +2234,11 @@ namespace xt::novus::pad
             if (typing.row)
                 StopTyping(false);
         }
+        if (open)
+            FollowSelection();
         Settle();
+        if (open)
+            SelectFocused();
         if (confirm.row && !confirm.row->Blocked().empty())
             confirm = {};
 
@@ -2222,6 +2250,7 @@ namespace xt::novus::pad
             {
                 Apply(press);
                 Settle();
+                SelectFocused();
             }
         }
 

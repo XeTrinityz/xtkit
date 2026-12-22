@@ -51,6 +51,12 @@ namespace xt::novus
             return category ? look::ToneNamed(category->tone, category->name) : Tile::Blue;
         }
 
+        // By the entry's key, so a press or the focus ring stays on it when the list comes in again in another order.
+        int IdOf(const browse::Entry& entry)
+        {
+            return static_cast<int>(entry.key ^ (entry.key >> 32));
+        }
+
         // The entry's art, or its category's glyph on a tone tile until the art lands or when there is none.
         void DrawArt(Browser& browser, const browse::Entry& entry, ImVec2 min, ImVec2 max, ImDrawList* dl, float lift,
             float alpha)
@@ -262,7 +268,7 @@ namespace xt::novus
         {
             const Theme& t = T();
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
-            const panels::IdScope scope(index);
+            const panels::IdScope scope(IdOf(entry));
             const Pressed hit = Hit("##cell", min, size);
             const ImVec2 max(min.x + size.x, min.y + size.y);
             dl->ChannelsSetCurrent(0);
@@ -285,7 +291,7 @@ namespace xt::novus
                 t.color.ink);
             run = run || hit.twice || hit.keyed;
             // The ring picks what it lands on, like the pad does.
-            return hit.clicked || (hit.focused && browser.Selected() != index);
+            return hit.clicked || hit.twice || hit.keyed || (hit.focused && browser.Selected() != index);
         }
 
         // One list row: art, name, category chip, then a column per number on the right.
@@ -293,7 +299,7 @@ namespace xt::novus
         {
             const Theme& t = T();
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
-            const panels::IdScope scope(index);
+            const panels::IdScope scope(IdOf(entry));
             const Pressed hit = Hit("##row", min, size);
             const ImVec2 max(min.x + size.x, min.y + size.y);
             const float midY = (min.y + max.y) * 0.5f;
@@ -352,7 +358,7 @@ namespace xt::novus
                 DrawStringClipped(dl, t.type.body, ImVec2(nameX, TextTopForCentre(t.type.body, midY, TextWeight::Medium)),
                     t.color.ink, entry.name.c_str(), right - nameX, TextWeight::Medium);
             run = run || hit.twice || hit.keyed;
-            return hit.clicked || (hit.focused && browser.Selected() != index);
+            return hit.clicked || hit.twice || hit.keyed || (hit.focused && browser.Selected() != index);
         }
 
         // Only the cells on screen are drawn. Art goes on its own channel so the font and art textures don't
