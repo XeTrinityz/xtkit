@@ -30,6 +30,7 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - `Feature::Work()` marks a row busy with a job that ends later, and `Working()` says so until its `Flash` or ten
   seconds. A browser's actions do it themselves. A button isn't pressed again while it's busy.
 - `Slider::parse` reads a value typed the way `text` shows it, like 14:30.
+- A browser with no category chips and no filter starts its list level with the sort in the keyboard and mouse layout.
 - `prompts::Hint::PrevTab` and `NextTab` draw one bumper on its own.
 - Del and Space are the menu's while keys drive the keyboard and mouse layout, for reset and options, and don't reach
   the game then.
