@@ -103,11 +103,19 @@ namespace xt
         return false;
     }
 
-    std::string Feature::Blocked() const
+    std::string Feature::Stopped() const
     {
         if (ticker::Faulted(this))
             return "Turned off after an error. Restart the game to try again.";
         return block ? block() : std::string();
+    }
+
+    std::string Feature::Blocked() const
+    {
+        std::string why = Stopped();
+        if (why.empty() && wait)
+            why = wait();
+        return why;
     }
 
     void Feature::Touched()

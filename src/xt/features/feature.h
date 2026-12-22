@@ -54,6 +54,8 @@ namespace xt
 
         // Why the row can't be used right now, or empty when it can.
         std::string Blocked() const;
+        // Why the feature can't run at all, or empty when it can. Blocked without `wait`.
+        std::string Stopped() const;
 
         // Seconds since the row last ran something, so the menu can show that it happened. Infinite for rows that don't
         // run anything.
@@ -74,6 +76,11 @@ namespace xt
         // Asked every frame the row is on screen, and by the ticker at 20 Hz before it ticks the feature, so it must be
         // cheap and safe on the render thread and the game thread. While it gives a reason the feature counts as off.
         std::function<std::string()> block;
+        // A reason that locks the row without turning the feature off, like no save loaded. The menu shows it the way it
+        // shows block's, which wins when both give one. A feature that's on keeps ticking through it, so its tick has
+        // to cope, and what it holds isn't put back, like a setting that must stay through a loading screen. Asked like
+        // block.
+        std::function<std::string()> wait;
         // True while the row has nothing to act on, like a place that isn't in this map. The row and a heading with
         // nothing left under it aren't shown. Asked every frame, so it must be cheap. Render thread.
         std::function<bool()> hidden;

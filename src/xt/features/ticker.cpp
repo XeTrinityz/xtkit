@@ -99,8 +99,8 @@ namespace xt::ticker
                 const Feature* feature = owned.get();
                 if (!feature->tick && !feature->restore)
                     continue;
-                // Blocked() covers a fault too, so a faulted feature gets one try at putting the game back.
-                const bool on = !feature->IsDefault() && feature->Blocked().empty();
+                // Stopped() covers a fault too, so a faulted feature gets one try at putting the game back.
+                const bool on = !feature->IsDefault() && feature->Stopped().empty();
                 bool& was = active[feature];
                 if (on && feature->tick)
                     Guarded(feature, feature->tick);
