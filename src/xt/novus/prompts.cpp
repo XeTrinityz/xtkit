@@ -266,6 +266,43 @@ namespace xt::novus::prompts
         {
             return render::Fonts::At(size, render::Weight::Medium, render::Face::Body);
         }
+
+        // One of the free camera's controls: the buttons that do it and what it does.
+        struct CameraKey
+        {
+            std::vector<Part> parts;
+            const char* label;
+        };
+
+        // What xt::input::camera reads, so a change there has to change here too.
+        std::vector<CameraKey> CameraKeys(Device device)
+        {
+            const auto shaped = [](Shape shape, const char* text) {
+                Part part;
+                part.shape = shape;
+                part.text = text;
+                return part;
+            };
+            const auto key = [&](const char* text) { return shaped(Shape::Key, text); };
+            if (device == Device::Keyboard)
+                return {{{key("W"), key("A"), key("S"), key("D")}, "Move"}, {{key("Mouse")}, "Look"},
+                    {{key("E"), key("Space")}, "Up"}, {{key("Q"), key("Ctrl")}, "Down"}, {{key("Shift")}, "Fast"},
+                    {{key("Wheel")}, "Speed"}, {{key("T")}, "Teleport"}};
+            const bool xbox = device == Device::Xbox;
+            Part teleport = shaped(Shape::Face, xbox ? "Y" : "");
+            teleport.symbol = xbox ? -1 : 3;
+            return {{{shaped(Shape::Stick, "L")}, "Move"}, {{shaped(Shape::Stick, "R")}, "Look"},
+                {{shaped(Shape::Bumper, xbox ? "RT" : "R2")}, "Up"}, {{shaped(Shape::Bumper, xbox ? "LT" : "L2")}, "Down"},
+                {{teleport}, "Teleport"}};
+        }
+
+        float PartsWidth(const std::vector<Part>& parts, float h)
+        {
+            float width = 0;
+            for (const Part& part : parts)
+                width += PartWidth(part, h);
+            return width + Gap(h) * static_cast<float>(parts.size() - 1);
+        }
     }
 
     input::Device Device()
@@ -349,5 +386,57 @@ namespace xt::novus::prompts
             x += extent.x;
         }
         return width;
+    }
+
+    void DrawCameraPanel(ImDrawList* dl, const ImVec2& display, const char* title, const char* note, bool shown)
+    {
+        static float alpha = 0;
+        const float step = ImGui::GetIO().DeltaTime * 8.0f;
+        alpha = std::clamp(alpha + (shown ? step : -step), 0.0f, 1.0f);
+        if (!dl || alpha <= 0.001f || display.x < 1 || display.y < 1)
+            return;
+
+        const Theme& t = T();
+        // Scaled with the screen's height, so 4K doesn't shrink it.
+        const float s = std::max(display.y / 1080.0f, 1.0f);
+        const float keyHeight = std::round(22 * s), labelSize = 14 * s, titleSize = 16 * s;
+        const float pad = std::round(18 * s), between = std::round(20 * s), afterKeys = std::round(7 * s);
+        const auto keys = CameraKeys(prompts::Device());
+        ImFont* labelFont = LabelFont(labelSize);
+        const float labelPx = Em(labelSize, render::Face::Body);
+        const auto labelWidth = [&](const char* text) { return labelFont->CalcTextSizeA(labelPx, FLT_MAX, 0.0f, text).x; };
+
+        float keysWidth = between * static_cast<float>(keys.size() - 1);
+        for (const CameraKey& key : keys)
+            keysWidth += PartsWidth(key.parts, keyHeight) + afterKeys + labelWidth(key.label);
+        const ImVec2 titleExtent = Measure(title, titleSize);
+        const float noteWidth = labelFont->CalcTextSizeA(Em(titleSize, render::Face::Body), FLT_MAX, 0.0f, note).x;
+        const float width = std::max(keysWidth, titleExtent.x + between + noteWidth) + pad * 2;
+        const float height = pad + titleExtent.y + std::round(10 * s) + keyHeight + pad;
+        // Top centre, clear of what games keep at the bottom and in the corners.
+        const ImVec2 min(std::round((display.x - width) / 2), std::round(40 * s));
+        const ImVec2 max(min.x + width, min.y + height);
+        dl->AddRectFilled(min, max, Col::Alpha(t.color.surface, 0.92f * alpha), 12 * s);
+        dl->AddRect(min, max, Col::Alpha(t.color.stroke, alpha), 12 * s, 0, s);
+
+        float y = min.y + pad;
+        dl->AddText(Font(titleSize), Em(titleSize), ImVec2(min.x + pad, y), Col::Alpha(t.color.accent, alpha), title);
+        dl->AddText(labelFont, Em(titleSize, render::Face::Body), ImVec2(max.x - pad - noteWidth, y),
+            Col::Alpha(t.color.inkMute, alpha), note);
+        y += titleExtent.y + std::round(10 * s);
+
+        float x = min.x + pad;
+        for (const CameraKey& key : keys)
+        {
+            for (const Part& part : key.parts)
+            {
+                DrawPart(dl, part, ImVec2(x, y), keyHeight, alpha);
+                x += PartWidth(part, keyHeight) + Gap(keyHeight);
+            }
+            x += afterKeys - Gap(keyHeight);
+            dl->AddText(labelFont, labelPx, ImVec2(x, std::round(y + (keyHeight - labelPx) * 0.5f)),
+                Col::Alpha(t.color.inkMute, alpha), key.label);
+            x += labelWidth(key.label) + between;
+        }
     }
 }

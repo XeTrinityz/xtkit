@@ -47,4 +47,10 @@ namespace xt::novus::prompts
     float DrawRow(ImDrawList* dl, const std::vector<Prompt>& prompts, ImVec2 at, float height, float labelSize,
         bool rightAligned = false, float alpha = 1.f);
     float RowWidth(const std::vector<Prompt>& prompts, float height, float labelSize);
+
+    // The free camera's controls for the device used last, in a panel at the top centre of the screen: move, look, up,
+    // down and teleport, plus fast and speed on a keyboard. The kit owns those keys, so it draws them. `title` goes on
+    // the left and `note` on the right, like the speed. Fades in while `shown` and out after. Render thread, from a
+    // mod's overlay, every frame.
+    void DrawCameraPanel(ImDrawList* dl, const ImVec2& display, const char* title, const char* note, bool shown);
 }
