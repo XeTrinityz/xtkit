@@ -188,11 +188,6 @@ bool SubControl(const ImRect& bb, ImGuiID id, bool* hovered, bool* held,
     return ImGui::ButtonBehavior(bb, id, hovered, held, flags);
 }
 
-// Where the ink of a row label drawn from `top` is centred, for the picture beside it.
-float LabelCentre(float top) {
-    return top - TextTopForCentre(T().type.h2, 0.f, TextWeight::Medium);
-}
-
 // Draw a row label, clipped so it can never run underneath its own control.
 // A locked row puts its label at the top with the lock line under it.
 void RowLabel(const Row& r, const char* label, float activeT) {
@@ -210,7 +205,7 @@ void RowLabel(const Row& r, const char* label, float activeT) {
                           limit, TextWeight::Medium);
         DrawLockLine(r.dl, ImVec2(x, top + t.type.h2 * 1.4f + t.space.xs), limit);
         MarkLockDim(r.dl);
-        DrawRowIcon(r.dl, ImVec2(left, LabelCentre(top)), t.type.h2, t.color.inkFaint);
+        DrawRowIcon(r.dl, ImVec2(left, r.bb.GetCenter().y), t.type.h2, t.color.inkFaint);
         return;
     }
 
@@ -555,7 +550,7 @@ bool Toggle(const char* label, bool* value, const char* description, bool* expan
                     TextWeight::Regular, kDescLeading);
     }
     MarkLockDim(r.dl);
-    DrawRowIcon(r.dl, ImVec2(labelX - iconRoom, LabelCentre(labelY)), t.type.h2, ink);
+    DrawRowIcon(r.dl, ImVec2(labelX - iconRoom, r.bb.GetCenter().y), t.type.h2, ink);
 
     // The caret points down while shut and flips up as it opens. Stroked by hand
     // like Dropdown's, which is crisper than an atlas glyph at this size.
@@ -1544,18 +1539,29 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
     // With no label shown, like under a heading of its own, the group fills the row.
     const bool bare = TrLabel(label).empty();
     float cellW = widest + t.space.lg * 1.4f;
-    if (bare)
-        cellW = std::max(cellW, (ImGui::GetContentRegionAvail().x - t.space.md * 2.f) / static_cast<float>(count));
-    const float groupW = cellW * count;
+    const float rowW = ImGui::GetContentRegionAvail().x;
+    const float filled = (rowW - t.space.md * 2.f) / static_cast<float>(count);
 
     // The description goes inside the row. Drawn after it, it would read as a
     // label for the row below. Translated up front since the height depends on
     // the wrap.
     description = (description && *description && !g_lockReason) ? Tr(description) : nullptr;
     const float iconRoom = RowIconRoom(t.type.h2);
-    const float textLimit = std::max(
-        ImGui::GetContentRegionAvail().x - t.space.lg * 2.f - groupW - t.space.md - iconRoom, Px(24.f));
-    const float height = description ? RowHeightWrapped(description, textLimit) : RowHeight(false);
+    // The group goes under the text when it leaves too little room beside it,
+    // like four long options in a narrow card. There it fills the row.
+    const float beside = rowW - t.space.lg * 2.f - cellW * count - t.space.md - iconRoom;
+    const float labelW =
+        MeasureText(t.type.h2, TrLabel(label).c_str(), nullptr, TextWeight::Medium).x;
+    const bool under = !bare && beside < std::max(labelW, description ? Px(160.f) : 0.f);
+    if (bare) cellW = std::max(cellW, filled);
+    if (under) cellW = filled;
+    const float groupW = cellW * count;
+
+    const float groupH = ControlHeight() * 0.92f;
+    const float textLimit =
+        under ? rowW - t.space.lg * 2.f - iconRoom : std::max(beside, Px(24.f));
+    float height = description ? RowHeightWrapped(description, textLimit) : RowHeight(false);
+    if (under) height += t.space.sm + groupH;
 
     Row r;
     if (!BeginRow(label, height, groupW, r, /*clickableRow=*/false)) return false;
@@ -1576,19 +1582,29 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
         const std::string visible = TrLabel(label);
         const float labelX = r.bb.Min.x + t.space.lg + iconRoom;
         const float labelY = r.bb.Min.y + t.space.md;
-        DrawRowIcon(r.dl, ImVec2(labelX - iconRoom, LabelCentre(labelY)), t.type.h2, t.color.ink);
+        // The picture sits in the middle of the text, which is the whole row unless the group is under it.
+        const float textCentre =
+            under ? (r.bb.Min.y + r.bb.Max.y - t.space.sm - groupH) * 0.5f : r.bb.GetCenter().y;
+        DrawRowIcon(r.dl, ImVec2(labelX - iconRoom, textCentre), t.type.h2, t.color.ink);
         DrawStringClipped(r.dl, t.type.h2, ImVec2(labelX, labelY), t.color.ink, visible.c_str(),
                           textLimit, TextWeight::Medium);
         WrappedText(r.dl, description, t.type.small,
                     ImVec2(labelX, labelY + t.type.h2 * 1.4f + t.space.xs), textLimit,
                     t.color.inkFaint, TextWeight::Regular, kDescLeading);
+    } else if (under) {
+        // The label keeps the top line and the whole width. RowLabel does the rest in a row of
+        // its usual height, which is what's left above the group.
+        Row text = r;
+        text.bb.Max.y = r.bb.Max.y - t.space.sm - groupH;
+        text.controlLeft = r.bb.Max.x - t.space.md;
+        RowLabel(text, label, 1.f);
     } else {
         RowLabel(r, label, 1.f);
     }
 
-    const float groupH = ControlHeight() * 0.92f;
-    const ImRect group(ImVec2(r.controlLeft, r.bb.GetCenter().y - groupH * 0.5f),
-                       ImVec2(r.bb.Max.x - t.space.md, r.bb.GetCenter().y + groupH * 0.5f));
+    const float groupY = under ? r.bb.Max.y - t.space.md - groupH * 0.5f : r.bb.GetCenter().y;
+    const ImRect group(ImVec2(r.controlLeft, groupY - groupH * 0.5f),
+                       ImVec2(r.bb.Max.x - t.space.md, groupY + groupH * 0.5f));
 
     // A recessed well holding a raised glass pill, so selection shows by
     // elevation rather than accent.
