@@ -99,7 +99,8 @@ doesn't know is logged at start.
 a feature is on.
 
 `xt::markers::Set("enemies", list)` draws markers over the game, with a label, a distance fade and a bar. The mod gives
-the world positions and a projector that says where each lands on screen.
+the world positions and a projector that says where each lands on screen. Give a marker a `glyph` and it's drawn as a
+round pin that opens when it's near or looked at and is a dot when it's far.
 
 A mod's overlay can draw the same button prompts the menu does, for the pad or keyboard in use, with
 `xt::novus::prompts::DrawRow`. A free camera's key hints are one call.

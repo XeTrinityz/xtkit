@@ -25,6 +25,12 @@ namespace xt::markers
         float distance = 0;
         float bar = -1.0f;
         ui::icons::Icon icon{};
+        // One of the kit's glyph names. With one, the marker is a round pin with the glyph in it, and the kit writes the
+        // distance under the label. A far one is only a dot until it's near or in the middle of the screen, and a label
+        // that would cover a more important one isn't drawn.
+        std::string glyph;
+        // Drawn grey, like for something that's already been taken. Only with a glyph.
+        bool spent = false;
     };
 
     // Where a world position lands on screen, x and y from 0 to 1, or false when it can't be seen or nothing should

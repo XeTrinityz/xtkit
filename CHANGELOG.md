@@ -2,6 +2,14 @@
 
 Each release lists what a mod has to change to move to it under "Mod changes". Everything else is under "Changes".
 
+## Unreleased
+
+### Changes
+
+- `markers::Marker::glyph` draws a marker as a round pin with a glyph, and `spent` greys it out. Markers without one look
+  the same as before.
+- The keyboard layout shows eight pages in the left bar before it scrolls, up from seven.
+
 ## 0.2.0
 
 ### Mod changes
