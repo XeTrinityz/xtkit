@@ -9,7 +9,7 @@ expect layout keyboard
 expect value settings.menu.welcomed Off
 expect value settings.menu.layout Auto
 shot welcome
-at 0.325 0.839
+at 0.325 0.878
 click
 wait 300
 shot asking
@@ -18,7 +18,7 @@ key F6
 wait 400
 expect game nokey F6
 shot changed
-at 0.617 0.839
+at 0.617 0.878
 click
 wait 400
 expect value settings.menu.welcomed On

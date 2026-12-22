@@ -1,5 +1,5 @@
 # The item browser on a pad: search with the keyboard, spawn, how many, the second action with its question, clearing,
-# categories on the bumpers, sorting and the list view.
+# categories on the bumpers, sorting and the grid view.
 --welcomed --layout controller --pad fake --prompts xbox
 
 wait 300
@@ -13,7 +13,7 @@ pad DOWN
 pad DOWN
 pad A
 wait 500
-shot grid
+shot list
 
 pad UP
 pad A
@@ -50,7 +50,7 @@ pad RIGHT
 pad A
 wait 300
 expect log sandbox: crate of Rusty Pistol
-expect log A crate of Rusty Pistol is on its way
+expect log Give a Crate: Crate on its way
 pad B
 wait 200
 
@@ -73,10 +73,10 @@ expect value items.spawn.sort Weight high to low
 pad RIGHT
 pad A
 wait 300
-expect value items.spawn.view List
+expect value items.spawn.view Grid
 pad DOWN
 wait 300
-shot list
+shot grid
 
 pad B
 wait 200
