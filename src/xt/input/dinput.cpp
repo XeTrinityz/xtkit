@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <windows.h>
 
 #define DIRECTINPUT_VERSION 0x0800
@@ -32,11 +34,19 @@ namespace xt::input::dinput
         using GetStateFn = HRESULT(STDMETHODCALLTYPE*)(void* self, DWORD size, void* data);
         using GetDataFn = HRESULT(STDMETHODCALLTYPE*)(void* self, DWORD size, DIDEVICEOBJECTDATA* data, DWORD* count, DWORD flags);
 
-        // One detour per interface, since A and W may or may not share the same functions.
-        GetStateFn originalStateW = nullptr;
-        GetStateFn originalStateA = nullptr;
-        GetDataFn originalDataW = nullptr;
-        GetDataFn originalDataA = nullptr;
+        // A keyboard and a mouse, each through the A and the W interface. dinput8 gives all four the same functions,
+        // but the Steam overlay puts its own in, and they differ by device.
+        constexpr size_t Variants = 4;
+        std::array<GetStateFn, Variants> originalState{};
+        std::array<GetDataFn, Variants> originalData{};
+
+        // One hooked read can call another, like the overlay's calling dinput8's. Only the outer one is filtered.
+        thread_local int depth = 0;
+        struct Outer
+        {
+            const bool is = depth++ == 0;
+            ~Outer() { --depth; }
+        };
 
         // DirectInput can be read from more than one thread.
         std::mutex keyLock;
@@ -132,35 +142,54 @@ namespace xt::input::dinput
             return hidden[key];
         }
 
-        // Which devices are keyboards and which are mice, asked once per device.
+        // Which devices are keyboards and which are mice. A game can let a device go and make another at the same
+        // address, so an answer is only kept for a second.
         struct Known
         {
             void* device = nullptr;
             bool keyboard = false;
             bool mouse = false;
+            ULONGLONG asked = 0;
         };
         std::array<Known, 16> known{};
         size_t knownCount = 0;
+        constexpr ULONGLONG AskAgainMs = 1000;
 
-        // With keyLock held. Null once the table is full.
+        // With keyLock held.
         Known* Tracked(void* device)
         {
-            for (size_t i = 0; i < knownCount; ++i)
+            const ULONGLONG now = GetTickCount64();
+            Known* entry = nullptr;
+            for (size_t i = 0; i < knownCount && !entry; ++i)
                 if (known[i].device == device)
-                    return &known[i];
-            if (knownCount == known.size())
-                return nullptr;
+                    entry = &known[i];
+            if (entry && now - entry->asked < AskAgainMs)
+                return entry;
+            const bool fresh = !entry;
+            if (fresh)
+            {
+                // A full table gives up the row asked about longest ago, which a device that's gone leaves behind.
+                entry = knownCount < known.size()
+                            ? &known[knownCount++]
+                            : &*std::min_element(known.begin(), known.end(),
+                                  [](const Known& a, const Known& b) { return a.asked < b.asked; });
+                *entry = {device};
+            }
             // Slot 3, GetCapabilities, isn't hooked. DIDEVCAPS is the same for the A and W interfaces.
             using CapsFn = HRESULT(STDMETHODCALLTYPE*)(void*, DIDEVCAPS*);
             const auto capabilities = reinterpret_cast<CapsFn>((*reinterpret_cast<void***>(device))[3]);
             DIDEVCAPS caps{};
             caps.dwSize = sizeof(caps);
-            Known& added = known[knownCount++];
-            added.device = device;
-            const bool read = SUCCEEDED(capabilities(device, &caps));
-            added.keyboard = read && GET_DIDEVICE_TYPE(caps.dwDevType) == DI8DEVTYPE_KEYBOARD;
-            added.mouse = read && GET_DIDEVICE_TYPE(caps.dwDevType) == DI8DEVTYPE_MOUSE;
-            return &added;
+            const HRESULT read = capabilities(device, &caps);
+            const bool keyboard = SUCCEEDED(read) && GET_DIDEVICE_TYPE(caps.dwDevType) == DI8DEVTYPE_KEYBOARD;
+            const bool mouse = SUCCEEDED(read) && GET_DIDEVICE_TYPE(caps.dwDevType) == DI8DEVTYPE_MOUSE;
+            if (fresh || keyboard != entry->keyboard || mouse != entry->mouse)
+                log::Info("input DirectInput device {} is {}, type {:#x}, asked {:#x}", device,
+                    keyboard ? "a keyboard" : mouse ? "a mouse" : "neither", caps.dwDevType, static_cast<unsigned long>(read));
+            entry->keyboard = keyboard;
+            entry->mouse = mouse;
+            entry->asked = now;
+            return entry;
         }
 
         HRESULT Filter(HRESULT result, void* self, DWORD size, void* data)
@@ -298,32 +327,29 @@ namespace xt::input::dinput
             return result;
         }
 
-        HRESULT STDMETHODCALLTYPE GetStateW(void* self, DWORD size, void* data)
+        template <size_t Variant>
+        HRESULT STDMETHODCALLTYPE GetState(void* self, DWORD size, void* data)
         {
             hooks::Guard guard;
-            return Filter(originalStateW(self, size, data), self, size, data);
+            const Outer outer;
+            const HRESULT result = originalState[Variant](self, size, data);
+            return outer.is ? Filter(result, self, size, data) : result;
         }
 
-        HRESULT STDMETHODCALLTYPE GetStateA(void* self, DWORD size, void* data)
+        template <size_t Variant>
+        HRESULT STDMETHODCALLTYPE GetData(void* self, DWORD size, DIDEVICEOBJECTDATA* data, DWORD* count, DWORD flags)
         {
             hooks::Guard guard;
-            return Filter(originalStateA(self, size, data), self, size, data);
+            const Outer outer;
+            const HRESULT result = originalData[Variant](self, size, data, count, flags);
+            return outer.is ? FilterData(result, self, size, data, count, flags) : result;
         }
 
-        HRESULT STDMETHODCALLTYPE GetDataW(void* self, DWORD size, DIDEVICEOBJECTDATA* data, DWORD* count, DWORD flags)
-        {
-            hooks::Guard guard;
-            return FilterData(originalDataW(self, size, data, count, flags), self, size, data, count, flags);
-        }
+        constexpr std::array<GetStateFn, Variants> stateDetours{&GetState<0>, &GetState<1>, &GetState<2>, &GetState<3>};
+        constexpr std::array<GetDataFn, Variants> dataDetours{&GetData<0>, &GetData<1>, &GetData<2>, &GetData<3>};
 
-        HRESULT STDMETHODCALLTYPE GetDataA(void* self, DWORD size, DIDEVICEOBJECTDATA* data, DWORD* count, DWORD flags)
-        {
-            hooks::Guard guard;
-            return FilterData(originalDataA(self, size, data, count, flags), self, size, data, count, flags);
-        }
-
-        // A throwaway keyboard device shows where the device functions live in dinput8.dll.
-        void** DeviceTable(const IID& iid)
+        // A throwaway device shows where its functions live.
+        void** DeviceTable(const IID& iid, const GUID& kind)
         {
             void* directInput = nullptr;
             if (FAILED(DirectInput8Create(GetModuleHandleW(nullptr), DIRECTINPUT_VERSION, iid, &directInput, nullptr)))
@@ -331,7 +357,7 @@ namespace xt::input::dinput
             void** table = nullptr;
             auto* created = static_cast<IDirectInput8W*>(directInput);
             IDirectInputDevice8W* device = nullptr;
-            if (SUCCEEDED(created->CreateDevice(GUID_SysKeyboard, &device, nullptr)))
+            if (SUCCEEDED(created->CreateDevice(kind, &device, nullptr)))
             {
                 table = *reinterpret_cast<void***>(device);
                 device->Release();
@@ -340,10 +366,33 @@ namespace xt::input::dinput
             return table;
         }
 
-        template <class Fn>
-        bool Hook(const char* name, void* target, Fn detour, Fn* original)
+        // The name of the module a function is in, in lower case.
+        std::string Owner(void* function)
         {
-            return hooks::Create(name, target, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(original));
+            HMODULE module = nullptr;
+            char path[MAX_PATH] = "";
+            if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    static_cast<LPCWSTR>(function), &module))
+                GetModuleFileNameA(module, path, MAX_PATH);
+            std::string name = path;
+            name.erase(0, name.find_last_of("\\/") + 1);
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return name;
+        }
+
+        // Hooks a read once, however many of the devices share it.
+        template <class Fn>
+        bool Hook(const char* name, void* target, const std::array<Fn, Variants>& detours, std::array<Fn, Variants>& originals,
+            std::array<void*, Variants>& hooked, size_t& count)
+        {
+            if (std::find(hooked.begin(), hooked.begin() + count, target) != hooked.begin() + count)
+                return true;
+            if (const std::string owner = Owner(target); owner != "dinput8.dll")
+                log::Info("input {} goes through {}", name, owner.empty() ? "code outside a module" : owner);
+            if (!hooks::Create(name, target, reinterpret_cast<void*>(detours[count]), reinterpret_cast<void**>(&originals[count])))
+                return false;
+            hooked[count++] = target;
+            return true;
         }
     }
 
@@ -354,19 +403,20 @@ namespace xt::input::dinput
 
     bool Init()
     {
-        void** wide = DeviceTable(IID_IDirectInput8W);
-        void** ansi = DeviceTable(IID_IDirectInput8A);
+        void** wide = DeviceTable(IID_IDirectInput8W, GUID_SysKeyboard);
+        void** ansi = DeviceTable(IID_IDirectInput8A, GUID_SysKeyboard);
         if (!wide || !ansi)
         {
             log::Warn("input DirectInput isn't available, a game that reads its keys there won't open the menu");
             return false;
         }
-        bool ok = Hook("DirectInput GetDeviceState", wide[GetDeviceStateIndex], &GetStateW, &originalStateW) &&
-                  Hook("DirectInput GetDeviceData", wide[GetDeviceDataIndex], &GetDataW, &originalDataW);
-        if (ok && ansi[GetDeviceStateIndex] != wide[GetDeviceStateIndex])
-            ok = Hook("DirectInput GetDeviceState A", ansi[GetDeviceStateIndex], &GetStateA, &originalStateA);
-        if (ok && ansi[GetDeviceDataIndex] != wide[GetDeviceDataIndex])
-            ok = Hook("DirectInput GetDeviceData A", ansi[GetDeviceDataIndex], &GetDataA, &originalDataA);
+        std::array<void*, Variants> states{}, datas{};
+        size_t stateCount = 0, dataCount = 0;
+        bool ok = true;
+        for (void** table : {wide, ansi, DeviceTable(IID_IDirectInput8W, GUID_SysMouse), DeviceTable(IID_IDirectInput8A, GUID_SysMouse)})
+            if (table && ok)
+                ok = Hook("DirectInput GetDeviceState", table[GetDeviceStateIndex], stateDetours, originalState, states, stateCount) &&
+                     Hook("DirectInput GetDeviceData", table[GetDeviceDataIndex], dataDetours, originalData, datas, dataCount);
         if (!ok)
         {
             log::Warn("input DirectInput hooks failed, a game that reads its keys there won't open the menu");
