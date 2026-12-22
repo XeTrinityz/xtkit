@@ -11,6 +11,11 @@ wait 300
 at 0.39 0.228
 click
 wait 1500
+# The list is the view a browser starts in, so the grid is picked first.
+at 0.884 0.338
+click
+wait 300
+expect value items.spawn.view Grid
 shot grid
 
 at 0.816 0.228
