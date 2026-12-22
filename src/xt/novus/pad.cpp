@@ -16,6 +16,7 @@
 #include "xt/features/catalog.h"
 #include "xt/features/feature.h"
 #include "xt/input/actions.h"
+#include "xt/input/pad.h"
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
 #include "xt/novus/anim.h"
@@ -2187,8 +2188,11 @@ namespace xt::novus::pad
             float x = min.x + pad;
             const input::Device pad_ = prompts::Device() == input::Device::PlayStation ? input::Device::PlayStation
                                                                                       : input::Device::Xbox;
-            x += prompts::DrawHint(dl, pad_, Hint::Open, ImVec2(x, y), S(28)) + S(10);
-            x += Text(dl, "pressed in, or", x, y, S(HelpSize), t.color.inkMute, Weight::Medium) + S(10);
+            if (input::pad::OpensMenu())
+            {
+                x += prompts::DrawHint(dl, pad_, Hint::Open, ImVec2(x, y), S(28)) + S(10);
+                x += Text(dl, "pressed in, or", x, y, S(HelpSize), t.color.inkMute, Weight::Medium) + S(10);
+            }
             x += prompts::DrawHint(dl, input::Device::Keyboard, Hint::Open, ImVec2(x, y), S(28)) + S(10);
             Text(dl, "opens and closes the menu.", x, y, S(HelpSize), t.color.inkMute, Weight::Medium, Face::Body, max.x - pad - x);
             y += S(14) + S(12);

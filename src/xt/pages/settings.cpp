@@ -111,6 +111,10 @@ namespace xt::pages
         auto* prompts = Make<Choice>("settings.menu.prompts", "Button Prompts", "Which pad's buttons to show.",
             std::vector<std::string>{"Auto", "Xbox", "PlayStation"});
 
+        auto* padOpen = Make<Toggle>("settings.menu.padopen", "Open With Both Sticks",
+            "Press both sticks in to open the menu.", true);
+        padOpen->preference = true;
+
         // Only the controller layout uses these, so the keyboard and mouse one doesn't show them.
         side->hidden = [] { return input::KeyboardLayout(); };
         prompts->hidden = [] { return input::KeyboardLayout(); };
@@ -137,7 +141,7 @@ namespace xt::pages
         welcome->options = {layout, prompts, side, done};
 
         Add(general, "Menu", {layout, scale, opacity, motion, openKey}).Look("sliders", "blue");
-        Add(general, "Controller", {side, prompts}).Look("gamepad", "purple");
+        Add(general, "Controller", {side, prompts, padOpen}).Look("gamepad", "purple");
         AddAbout(page);
         return page;
     }

@@ -19,6 +19,7 @@
 #include "xt/features/catalog.h"
 #include "xt/features/feature.h"
 #include "xt/input/actions.h"
+#include "xt/input/pad.h"
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
 #include "xt/novus/anim.h"
@@ -723,8 +724,11 @@ namespace xt::novus
                 return;
             const Theme& t = T();
             PromptLine(input::Device::Keyboard, prompts::Hint::Open, "opens and closes the menu.");
-            Spacer(t.space.xs);
-            PromptLine(input::Device::Xbox, prompts::Hint::Open, "pressed in together does the same on a controller.");
+            if (input::pad::OpensMenu())
+            {
+                Spacer(t.space.xs);
+                PromptLine(input::Device::Xbox, prompts::Hint::Open, "pressed in together does the same on a controller.");
+            }
             Spacer(t.space.md);
 
             if (layout)

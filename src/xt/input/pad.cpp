@@ -20,6 +20,8 @@
 #include <dinput.h>
 
 #include "xt/core/hooks.h"
+#include "xt/features/catalog.h"
+#include "xt/features/feature.h"
 #include "xt/core/log.h"
 #include "xt/core/paths.h"
 #include "xt/input/actions.h"
@@ -133,6 +135,7 @@ namespace xt::input::pad
         ScePadReadStateFn originalSony = nullptr;
 
         HWND window = nullptr;
+        const Toggle* openSetting = nullptr;
         std::mutex lock;
         // What one reader last saw on one pad. Every reader has its own, since two XInput libraries can number
         // different pads the same, like the game's own library and the one Steam Input answers through. A reader that
@@ -194,7 +197,7 @@ namespace xt::input::pad
             if (pressed && focused)
                 input::SetLastDevice(device);
 
-            if ((held & Sticks) == Sticks && (pressed & Sticks) && focused)
+            if ((held & Sticks) == Sticks && (pressed & Sticks) && focused && OpensMenu())
             {
                 input::RequestToggle();
                 swallowed |= Sticks;
@@ -537,9 +540,15 @@ namespace xt::input::pad
         }
     }
 
+    bool OpensMenu()
+    {
+        return !openSetting || openSetting->On();
+    }
+
     bool Init(HWND target)
     {
         window = target;
+        openSetting = dynamic_cast<const Toggle*>(catalog::Find("settings.menu.padopen"));
         // A game that reads its pads some other way never loads XInput, and the menu still needs it.
         if (std::ranges::none_of(XInputDlls, [](const wchar_t* name) { return GetModuleHandleW(name) != nullptr; }))
             LoadLibraryW(XInputDlls[0]);

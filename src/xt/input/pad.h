@@ -14,4 +14,6 @@ namespace xt::input::pad
     void Shutdown();
     // A device was plugged in or pulled out.
     void Rescan();
+    // Whether both sticks pressed in open the menu. A Settings row turns it off.
+    bool OpensMenu();
 }
