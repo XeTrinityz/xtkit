@@ -834,6 +834,9 @@ namespace xt::novus
                 input::Close();
             return true;
         }
+        const ImVec2 windowMin = ImGui::GetWindowPos();
+        const ImVec2 windowSize = ImGui::GetWindowSize();
+        Notify::Anchor(windowMin, ImVec2(windowMin.x + windowSize.x, windowMin.y + windowSize.y));
 
         std::vector<const char*> names;
         std::vector<IconRef> icons;

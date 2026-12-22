@@ -51,6 +51,10 @@ public:
     // Render thread, once per frame, after everything else.
     static void Draw();
 
+    // Render thread. The menu on screen this frame, from whichever layout draws it, so toasts sit beside it where the
+    // player is already looking. With no menu they go to the bottom corner on the side it was last on.
+    static void Anchor(ImVec2 min, ImVec2 max);
+
     // Dismisses the toasts on screen. History is kept.
     static void Clear();
     [[nodiscard]] static size_t Count();

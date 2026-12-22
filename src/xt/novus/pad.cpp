@@ -22,6 +22,7 @@
 #include "xt/novus/color.h"
 #include "xt/novus/icons.h"
 #include "xt/novus/look.h"
+#include "xt/novus/notify.h"
 #include "xt/novus/prompts.h"
 #include "xt/novus/support.h"
 #include "xt/novus/theme.h"
@@ -1848,6 +1849,9 @@ namespace xt::novus::pad
             const float fitted = neededHeight > 0 ? std::min(neededHeight, full) : full;
             sheet.max.y = sheet.min.y + std::round(Anim::ToSnapFirst(ImGui::GetID("##padheight"), fitted, Motion(t.motion.fast)));
             const float radius = S(12);
+            // Only while it's coming in or there, not as it fades away.
+            if (shown > 0.5f)
+                Notify::Anchor(sheet.min, sheet.max);
             const int firstVertex = dl->VtxBuffer.Size;
 
             // The body: lit at the top and falling to the veil, like the keyboard and mouse window.

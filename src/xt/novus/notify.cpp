@@ -35,6 +35,12 @@ struct Toast {
 };
 
 std::mutex g_mutex;
+// The menu on screen, from Anchor. g_anchorLeft stays from the last frame it was set, for when the menu closes.
+ImVec2 g_anchorMin{};
+ImVec2 g_anchorMax{};
+int g_anchorFrame = -1;
+bool g_anchorLeft = true;
+
 std::deque<Toast> g_toasts;
 std::deque<ToastRecord> g_history;
 uint64_t g_nextId = 1;
@@ -232,7 +238,11 @@ void Notify::Draw() {
     const float maxWidth = std::min(Px(kMaxWidthRef), screen.x - t.space.lg * 2.f);
     const float minWidth = std::min(Px(kWidthRef), maxWidth);
 
-    float y = screen.y - t.space.lg;
+    // Beside the menu while it's on screen, on its far side from the edge it's nearer, lined up with its bottom. They
+    // slide out from the menu. With no menu, or no room beside it, the bottom corner on the menu's side.
+    const bool anchored = g_anchorFrame == ImGui::GetFrameCount();
+    if (anchored) g_anchorLeft = (g_anchorMin.x + g_anchorMax.x) * 0.5f < screen.x * 0.5f;
+    float y = anchored ? std::min(g_anchorMax.y, screen.y - t.space.lg) : screen.y - t.space.lg;
 
     for (auto it = g_toasts.rbegin(); it != g_toasts.rend(); ++it) {
         Toast& toast = *it;
@@ -247,7 +257,7 @@ void Notify::Draw() {
         toast.slide += (target - toast.slide) * rate;
         if (toast.dying && toast.slide < 0.02f) continue;
 
-        // Sized to its content and docked right, so mixed widths still line up on the edge.
+        // Sized to its content and docked to one edge, so mixed widths still line up on it.
         const float width = std::clamp(NaturalWidth(toast) + chrome, minWidth, maxWidth);
         const float wrapW = width - chrome;
 
@@ -265,7 +275,17 @@ void Notify::Draw() {
 
         // Eased so the toast settles rather than stopping dead.
         const float eased = Ease::OutCubic(toast.slide);
-        const float x = screen.x - t.space.lg - width * eased + (1.f - eased) * Px(14.f);
+        // Where it rests, and which way it comes in from.
+        float rest = 0.f;
+        const bool fromLeft = g_anchorLeft;
+        if (anchored && g_anchorLeft && g_anchorMax.x + t.space.md + width <= screen.x - t.space.lg)
+            rest = g_anchorMax.x + t.space.md;
+        else if (anchored && !g_anchorLeft && g_anchorMin.x - t.space.md - width >= t.space.lg)
+            rest = g_anchorMin.x - t.space.md - width;
+        else
+            rest = g_anchorLeft ? t.space.lg : screen.x - t.space.lg - width;
+        const float travel = (1.f - eased) * (Px(24.f) + (anchored ? 0.f : width));
+        const float x = fromLeft ? rest - travel : rest + travel;
 
         const ImVec2 min(x, toast.stackY);
         const ImVec2 max(x + width, toast.stackY + height);
@@ -300,6 +320,12 @@ void Notify::Draw() {
     while (!g_toasts.empty() && g_toasts.front().dying && g_toasts.front().slide < 0.02f) {
         g_toasts.pop_front();
     }
+}
+
+void Notify::Anchor(ImVec2 min, ImVec2 max) {
+    g_anchorMin = min;
+    g_anchorMax = max;
+    g_anchorFrame = ImGui::GetFrameCount();
 }
 
 void Notify::Clear() {
