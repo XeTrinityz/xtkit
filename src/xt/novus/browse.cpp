@@ -68,7 +68,8 @@ namespace xt::novus
         // By the entry's key, so a press or the focus ring stays on it when the list comes in again in another order.
         int IdOf(const browse::Entry& entry)
         {
-            return static_cast<int>(entry.key ^ (entry.key >> 32));
+            // Hashed, since a mod may pack two numbers into the halves of a key and a plain fold makes those collide.
+            return static_cast<int>(ImHashData(&entry.key, sizeof(entry.key)));
         }
 
         // The entry's own tone when it has one, or else its category's.
@@ -309,6 +310,13 @@ namespace xt::novus
 
         // Chips for All and each category, the ones that don't fit in a More list, then the count, sort and view on
         // the right.
+        // Without category chips or a filter the toolbar is only the count, the sort and the view, which fit over the
+        // detail pane. The list then starts level with them.
+        bool ToolbarOverDetail(const Browser& browser)
+        {
+            return browser.categories.size() <= 1 && !browser.show;
+        }
+
         void DrawToolbar(Browser& browser, float width)
         {
             const Theme& t = T();
@@ -334,12 +342,22 @@ namespace xt::novus
             const float taken = showTakes + countW + t.space.md + gap + iconW * 2.0f + t.space.xs + t.space.lg +
                                 ChipWidth("All", browser.CountIn(-1)) + gap + Px(MoreWidth);
             float sortW = Px(showW > 0.0f ? SortWidthTight : SortWidth);
+            float sortNeed = sortW;
             if (browser.sort && !browser.sort->Options().empty())
             {
                 const std::vector<std::string>& options = browser.sort->Options();
                 const int at = std::clamp(browser.sort->Index(), 0, static_cast<int>(options.size()) - 1);
-                sortW = std::clamp(DropdownFieldWidth(options[static_cast<size_t>(at)].c_str()), sortW,
-                    std::max(sortW, width - taken));
+                sortNeed = DropdownFieldWidth(options[static_cast<size_t>(at)].c_str());
+                sortW = std::clamp(sortNeed, sortW, std::max(sortW, width - taken));
+            }
+            bool counted = true;
+            if (ToolbarOverDetail(browser))
+            {
+                // The sort takes what's left of the pane's width. The count goes when the sort's name needs its room.
+                sortW = width - iconW * 2.0f - t.space.xs - gap;
+                counted = !browser.sort || sortNeed <= sortW - countW - t.space.md;
+                if (counted)
+                    sortW -= countW + t.space.md;
             }
             const float rightW = showTakes + countW + t.space.md + sortW + gap + iconW * 2.0f + t.space.xs;
             float room = width - rightW - t.space.lg;
@@ -440,8 +458,9 @@ namespace xt::novus
                     browser.show->Pick(index);
             }
             right -= t.space.md + countW;
-            DrawString(ImGui::GetWindowDrawList(), t.type.small,
-                ImVec2(right, TextTopForCentre(t.type.small, origin.y + height * 0.5f)), t.color.inkFaint, count.c_str());
+            if (counted)
+                DrawString(ImGui::GetWindowDrawList(), t.type.small,
+                    ImVec2(right, TextTopForCentre(t.type.small, origin.y + height * 0.5f)), t.color.inkFaint, count.c_str());
 
             ImGui::SetCursorScreenPos(origin);
             ImGui::Dummy(ImVec2(width, height));
@@ -1180,16 +1199,20 @@ namespace xt::novus
         const panels::IdScope scope(browser.Id());
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         ringOnList = false;
-        DrawToolbar(browser, size.x);
+        const float detailW = Px(DetailWidth);
+        const float listW = std::max(Px(CellWidth), size.x - detailW - t.space.lg);
+        const bool over = ToolbarOverDetail(browser);
+        if (over)
+            ImGui::SetCursorScreenPos(ImVec2(origin.x + listW + t.space.lg, origin.y));
+        DrawToolbar(browser, over ? detailW : size.x);
         Spacer(t.space.md);
 
         const float top = ImGui::GetCursorScreenPos().y;
         const float height = std::max(Px(120.0f), origin.y + size.y - top);
-        const float detailW = Px(DetailWidth);
-        const float listW = std::max(Px(CellWidth), size.x - detailW - t.space.lg);
-        ImGui::SetCursorScreenPos(ImVec2(origin.x, top));
+        const float listTop = over ? origin.y : top;
+        ImGui::SetCursorScreenPos(ImVec2(origin.x, listTop));
         const bool wide = Textured(browser);
-        const bool run = DrawEntries(browser, ImVec2(listW, height), wide);
+        const bool run = DrawEntries(browser, ImVec2(listW, height + top - listTop), wide);
         ImGui::SetCursorScreenPos(ImVec2(origin.x + listW + t.space.lg, top));
         DrawDetail(browser, ImVec2(detailW, height), wide, row, button, more);
         // Del with the ring on the list clears the search, the category and the filter, like the pad's reset there.
