@@ -88,6 +88,17 @@ xtkit_embed(NovusDisplayRegular "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Displa
 xtkit_embed(NovusDisplayMedium "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Display-Medium.ttf")
 xtkit_embed(NovusDisplaySemiBold "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Display-SemiBold.ttf")
 
+# A dev-only loader for a mod, <target>Dev.asi. It loads plugins/<target>/dev/<target>.asi and loads it again whenever
+# that file is replaced, so a change is in the running game without a restart. Call it from a dev build only. It's never
+# part of a release.
+function(xtkit_hotload target)
+    add_library(${target}Dev MODULE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dev/hotload/hotload.cpp")
+    set_target_properties(${target}Dev PROPERTIES SUFFIX ".asi")
+    target_compile_definitions(${target}Dev PRIVATE XT_HOTLOAD_ID="${target}" WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    target_compile_options(${target}Dev PRIVATE /W4 /WX /permissive- /utf-8)
+    target_compile_features(${target}Dev PRIVATE cxx_std_20)
+endfunction()
+
 # A stand-in game to try the kit in. Only built here, not when a mod pulls the kit in.
 if(PROJECT_IS_TOP_LEVEL)
     add_subdirectory(sandbox)
