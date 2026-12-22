@@ -26,6 +26,8 @@ namespace xt::ticker
         ULONGLONG lastFrameAt = 0;
         uint64_t lastFrame = 0;
         thread_local bool inside = false;
+        // Set by RestoreAll. No tick runs after it, so nothing takes hold again while the mod unloads.
+        bool restored = false;
         std::unordered_map<const Feature*, bool> active;
         // Filled before the first frame and only read after.
         std::vector<std::function<void()>> watchers;
@@ -73,6 +75,8 @@ namespace xt::ticker
         void Run()
         {
             xt::game::Pump();
+            if (restored)
+                return;
             if (game.frame)
                 guard::Run("ticker frame", game.frame);
             const ULONGLONG now = GetTickCount64();
@@ -167,5 +171,6 @@ namespace xt::ticker
                 Stop(feature);
                 was = false;
             }
+        restored = true;
     }
 }
