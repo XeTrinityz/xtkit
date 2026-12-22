@@ -154,7 +154,7 @@ namespace xt::novus
         }
 
         void DrawRow(Feature* row, std::string_view query);
-        bool DrawButton(xt::Button* button, float width);
+        bool DrawButton(xt::Button* button, float width, bool showValue = true);
 
         // A row's options under it, for a row with nothing of its own to open them with.
         void DrawInline(Feature* row)
@@ -350,7 +350,7 @@ namespace xt::novus
         }
 
         // True when the button ran.
-        bool DrawButton(xt::Button* button, float width)
+        bool DrawButton(xt::Button* button, float width, bool showValue)
         {
             const panels::IdScope scope(button->Id());
             const std::string reason = button->Blocked();
@@ -360,7 +360,7 @@ namespace xt::novus
             const std::string confirmId = "##confirm" + button->Id();
             const ButtonStyle style = button->danger ? ButtonStyle::Danger : button->primary ? ButtonStyle::Primary : ButtonStyle::Subtle;
             // What it acts on, like your health beside Heal Now, sits on the button's right.
-            const std::string value = button->ValueText();
+            const std::string value = showValue ? button->ValueText() : std::string();
             // A button with options of its own gets a pencil beside it, and a right click opens them too. They open
             // even while the button is locked, as on a pad.
             const bool hasOptions = look::HasOptions(button);
@@ -574,8 +574,10 @@ namespace xt::novus
             if (browser)
             {
                 const ImVec2 room = ImGui::GetContentRegionAvail();
+                // The picked entry's name is right above its buttons, so they don't repeat it.
                 DrawBrowser(*browser, ImVec2(room.x, std::max(Px(160.0f), room.y)),
-                    [](Feature* row) { DrawRow(row, {}); }, [](xt::Button* button, float width) { DrawButton(button, width); });
+                    [](Feature* row) { DrawRow(row, {}); },
+                    [](xt::Button* button, float width) { DrawButton(button, width, false); });
                 return;
             }
 

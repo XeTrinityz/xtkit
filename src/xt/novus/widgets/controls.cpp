@@ -1651,6 +1651,11 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
 
     // `hovered`, not IsItemHovered. The open popup submits its own items after
     // this, which changes the last item.
+    // A cut name shows whole there.
+    const int shown = std::clamp(*value, 0, count - 1);
+    const float chevW = t.type.body * 1.2f;
+    const float textRoom = field.GetWidth() - t.space.md - t.space.sm - chevW;
+    if (hovered && MeasureText(t.type.body, names[shown]).x > textRoom + 1.f) tooltip = names[shown];
     if (tooltip && hovered) Tooltip(tooltip);
 
     // A real ImGui popup. Being its own window, it blocks hover and clicks on
@@ -1673,12 +1678,10 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
     const float openT = Anim::To(SubId(id, 11), open ? 1.f : 0.f, t.motion.fast);
     DrawField(dl, field, openT, hoverT);
 
-    const int shown = std::clamp(*value, 0, count - 1);
-    const float chevW = t.type.body * 1.2f;
     DrawStringClipped(dl, t.type.body,
                       ImVec2(field.Min.x + t.space.md, field.GetCenter().y - t.type.body * 0.5f),
                       t.color.ink, names[shown],
-                      field.GetWidth() - t.space.md - t.space.sm - chevW);
+                      textRoom);
 
     // The chevron flips with the open animation. Stroked by hand, which is
     // crisper than an atlas glyph at this size.
@@ -1839,19 +1842,23 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
 
 float DropdownFieldWidth(const char* text) {
     const Theme& t = T();
-    // Matches the text clip in DropdownAt.
-    return std::ceil(t.space.md + MeasureText(t.type.body, Tr(text)).x + t.space.sm + t.type.body * 1.2f);
+    // Matches the text clip in DropdownAt, plus a little air before the chevron.
+    return std::ceil(t.space.md + MeasureText(t.type.body, Tr(text)).x + t.space.xs + t.space.sm + t.type.body * 1.2f);
 }
 
 bool Dropdown(const char* label, int* value, const char* const* names, int count) {
     const Theme& t = T();
     if (count <= 0 || !names || !value) return false;
 
-    // Grows to show the whole selection, but the label keeps half the row.
+    // Grows to show the whole selection, into any room the label leaves. A long
+    // label keeps half the row, and so does a locked one for its reason.
     // BeginRow adds lg and the field ends md short of the row, hence the difference.
+    const float rowW = ImGui::GetContentRegionAvail().x;
+    const float labelW = MeasureText(t.type.h2, TrLabel(label).c_str(), nullptr, TextWeight::Medium).x;
+    const float spare = g_lockReason ? 0.f : rowW - labelW - t.space.lg * 2.f - t.space.sm - Px(1.f);
     const float fieldW = std::clamp(
         DropdownFieldWidth(names[std::clamp(*value, 0, count - 1)]) - (t.space.lg - t.space.md), Px(180.f),
-        std::max(Px(180.f), ImGui::GetContentRegionAvail().x * 0.5f));
+        std::max({Px(180.f), rowW * 0.5f, spare}));
     const float height = RowHeight(false);
 
     Row r;
