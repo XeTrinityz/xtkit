@@ -1,5 +1,6 @@
 #include "pages.h"
 
+#include "art.h"
 #include "glyphs.h"
 #include "items.h"
 
@@ -78,6 +79,8 @@ namespace sandbox::pages
             auto* valued = Make<Button>("player.more.go", "Go Home", "Shows how far.",
                 [] { log::Info("sandbox: go home pressed"); });
             valued->value = [] { return std::string("120 m"); };
+            // One row with a game picture among rows without, to show how a mixed card lines up.
+            plain->icon = art::Icon::Photo;
             Add(more, "Buttons", {plain, sure, asks, valued}).Look("play", "purple");
         }
 
@@ -136,12 +139,17 @@ namespace sandbox::pages
                 Make<Toggle>("items.list.pin", "Pin", "Keeps it on top."),
                 Make<Button>("items.list.delete", "Delete", "Removes it.", [] { log::Info("sandbox: deleted"); }),
             };
+            spot->icon = art::Icon::Ring;
+            spot->options.front()->icon = art::Icon::Diamond;
             Add(list, "Text", {named, find, spot}).Look("pencil", "emerald");
 
             std::vector<Feature*> rows;
             for (int i = 1; i <= 30; ++i)
+            {
                 rows.push_back(Make<Toggle>(std::format("items.list.item{}", i), std::format("Item {}", i),
                     "Long list to scroll."));
+                rows.back()->icon = art::At(i - 1);
+            }
             auto& section = Add(list, "Many Rows", {});
             section.rows = rows;
             section.Look("grid", "nitro");
@@ -155,9 +163,12 @@ namespace sandbox::pages
                     section.heading = std::format("Map {}", map);
                     section.symbol = "map-pin";
                     for (int i = 1; i <= 3; ++i)
+                    {
                         section.rows.push_back(Make<Button>(std::format("items.spots.m{}s{}", map, i),
                             std::format("Spot {}", i), "Takes you there.",
                             [map, i] { log::Info("sandbox: spot {} on map {}", i, map); }));
+                        section.rows.back()->icon = art::At(map + i);
+                    }
                     made.push_back(std::move(section));
                 }
                 return made;

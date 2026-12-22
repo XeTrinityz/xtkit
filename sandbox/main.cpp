@@ -14,6 +14,7 @@
 
 #include <imgui.h>
 
+#include "art.h"
 #include "game.h"
 #include "glyphs.h"
 #include "gpu.h"
@@ -27,6 +28,7 @@
 #include "xt/input/actions.h"
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
+#include "xt/novus/prompts.h"
 #include "xt/render/render.h"
 
 namespace
@@ -52,6 +54,7 @@ namespace
             "  --prompts auto|xbox|playstation              which pad's buttons the menu shows\n"
             "  --items N                                    how many entries the Spawn browser has, 240 by default\n"
             "  --contact-sheet                              every glyph with its name over the game\n"
+            "  --camera-panel                               the free camera's controls over the game\n"
             "  --fresh                                       start from default settings\n"
             "  --welcomed                                    skip the welcome\n"
             "  --script FILE   play a test, then close. Its own --options lines count too.\n"
@@ -86,6 +89,8 @@ namespace
                 options.prompts = value();
             else if (arg == "--contact-sheet")
                 options.contactSheet = true;
+            else if (arg == "--camera-panel")
+                options.cameraPanel = true;
             else if (arg == "--items")
                 options.items = std::max(1, std::atoi(value().c_str()));
             else if (arg == "--fresh")
@@ -113,6 +118,8 @@ namespace
             sandbox::glyphs::DrawSheet(draw, screen);
             return;
         }
+        if (options.cameraPanel)
+            xt::novus::prompts::DrawCameraPanel(draw, screen, "Free Camera", "Speed x1.0", true);
         const sandbox::Seen seen = sandbox::game::Read();
         const std::string lines[] = {
             std::format("sandbox  {}  keys {}  mouse {}{}  pad {}", options.api, options.keys, options.mouse,
@@ -175,6 +182,7 @@ namespace
         };
         setup.pages = [] { sandbox::pages::Add(options.items); };
         setup.loaded = &ApplyStartOptions;
+        setup.art = &sandbox::art::Load;
         setup.overlay = &Overlay;
         setup.start = [] {
             xt::log::Info("sandbox: started");

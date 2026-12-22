@@ -39,6 +39,7 @@ namespace sandbox
         int items = 240;
         // Draws every glyph over the game, for the contact sheet.
         bool contactSheet = false;
+        bool cameraPanel = false;
         std::string script;
         std::string out;
     };

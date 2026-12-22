@@ -1,5 +1,6 @@
 add_executable(xtsandbox
     main.cpp
+    art.cpp
     game.cpp
     gpu.cpp
     glyphs.cpp
