@@ -962,8 +962,10 @@ namespace xt::novus
             };
             {
                 // A stage the width of the text, so the picture shares its edges. Smaller on a short window, so the
-                // numbers stay in view.
-                const float stage = std::round(std::min(Px(DetailStage), ImGui::GetContentRegionAvail().y * 0.38f));
+                // numbers stay in view, and never so tall that the name under it sits in the fade at the bottom.
+                const float room = ImGui::GetContentRegionAvail().y;
+                const float nameRoom = room - t.space.md - t.type.cardTitle * NameLeading - Px(28.0f);
+                const float stage = std::round(std::max(Px(32.0f), std::min({Px(DetailStage), room * 0.38f, nameRoom})));
                 const ImVec2 at = ImGui::GetCursorScreenPos();
                 const ImVec2 end(at.x + inner, at.y + stage);
                 dl->AddRectFilled(at, end, Tone(ToneOf(browser, *entry)).soft, t.radius.md);

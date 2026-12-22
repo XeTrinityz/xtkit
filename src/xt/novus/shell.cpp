@@ -1144,13 +1144,15 @@ namespace xt::novus
                 {Hint::Tabs, "Tabs"}, {Hint::Reset, "Reset"}, {Hint::Options, "Options"}};
             const float height = Px(18.0f);
             const float labelSize = T().type.micro;
+            // The title bar is the panel's own, above the child the page is drawn in.
+            const ImGuiWindow* panel = ImGui::GetCurrentWindow()->ParentWindow;
             // Clear of the close button on the right and of the mod's name on the left.
-            const float right = windowMin.x + windowSize.x - T().space.md - Px(32.0f) - T().space.lg;
-            if (prompts::RowWidth(keys, height, labelSize) <= windowSize.x * 0.5f)
+            if (panel && prompts::RowWidth(keys, height, labelSize) <= panel->Size.x * 0.5f)
             {
-                ImDrawList* dl = ImGui::GetWindowDrawList();
-                dl->PushClipRect(windowMin, ImVec2(windowMin.x + windowSize.x, windowMin.y + TitlebarHeight()));
-                prompts::DrawRow(dl, keys, ImVec2(right, windowMin.y + TitlebarHeight() * 0.5f), height, labelSize, true,
+                const float right = panel->Pos.x + panel->Size.x - T().space.md - Px(32.0f) - T().space.lg;
+                ImDrawList* dl = panel->DrawList;
+                dl->PushClipRect(panel->Pos, ImVec2(panel->Pos.x + panel->Size.x, panel->Pos.y + TitlebarHeight()));
+                prompts::DrawRow(dl, keys, ImVec2(right, panel->Pos.y + TitlebarHeight() * 0.5f), height, labelSize, true,
                     0.6f * shownT);
                 dl->PopClipRect();
             }
