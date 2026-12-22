@@ -91,6 +91,10 @@ struct Pen {
 
     void Dot(float cx, float cy, float r) const { Circle(cx, cy, r, true); }
 
+    void Oval(float cx, float cy, float rx, float ry) const {
+        dl->AddEllipseFilled(At(cx, cy), ImVec2(rx * unit, ry * unit), col);
+    }
+
     // A stadium from one end centre to the other, r wide either side.
     void Capsule(float x1, float y1, float x2, float y2, float r) const {
         const float a = std::atan2(y2 - y1, x2 - x1);
@@ -127,6 +131,15 @@ void Sparkle(const Pen& p, float cx, float cy, float r) {
     p.dl->AddTriangleFilled(left, uw, dw, p.col);
     p.dl->AddTriangleFilled(right, uw, dw, p.col);
     p.dl->AddCircleFilled(c, w * p.unit, p.col, 12);
+}
+
+// Three puffs on a flat base, moved down by dy.
+void CloudOutline(const Pen& p, float dy) {
+    p.dl->PathClear();
+    p.dl->PathArcTo(p.At(6.5f, 15.f + dy), 3.5f * p.unit, kPi * 0.5f, kPi * 1.4f, 12);
+    p.dl->PathArcTo(p.At(11.5f, 11.5f + dy), 5.f * p.unit, kPi * 1.1f, kPi * 1.85f, 16);
+    p.dl->PathArcTo(p.At(17.f, 15.f + dy), 3.5f * p.unit, kPi * 1.6f, kPi * 2.5f, 12);
+    p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
 }
 
 void Body(Icon icon, const Pen& p) {
@@ -553,12 +566,7 @@ void Body(Icon icon, const Pen& p) {
         }
 
         case Icon::Cloud:
-            p.dl->PathClear();
-            p.dl->PathLineTo(p.At(6.f, 18.5f));
-            p.dl->PathArcTo(p.At(17.f, 15.f), 3.5f * p.unit, kPi * 0.5f, -kPi * 0.4f, 12);
-            p.dl->PathArcTo(p.At(11.5f, 12.f), 5.f * p.unit, -kPi * 0.15f, -kPi * 0.95f, 16);
-            p.dl->PathArcTo(p.At(6.5f, 15.f), 3.5f * p.unit, -kPi * 0.85f, -kPi * 1.5f, 12);
-            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
+            CloudOutline(p, 0.f);
             break;
 
         case Icon::Wind:
@@ -585,10 +593,23 @@ void Body(Icon icon, const Pen& p) {
                     {13.5f, 13.f}});
             break;
 
-        case Icon::Wrench:
-            p.Line(4.5f, 19.5f, 12.5f, 11.5f);
-            p.Arc(15.5f, 8.5f, 4.25f, 0.4f, 1.1f);
+        case Icon::Wrench: {
+            // One outline round the head, down the handle and back, with the jaw cut out of the upper right.
+            const ImVec2 head(15.5f, 8.5f);
+            const auto at = [&](float t, float s) {
+                return p.At(head.x + (t + s) * 0.7071f, head.y + (s - t) * 0.7071f);
+            };
+            constexpr float r = 5.75f, jaw = 2.2f, handle = 2.1f;
+            const float open = std::asin(jaw / r), join = std::asin(handle / r);
+            p.dl->PathClear();
+            p.dl->PathLineTo(at(0.5f, jaw));
+            p.dl->PathArcTo(p.At(head.x, head.y), r * p.unit, -kPi * 0.25f + open, kPi * 0.75f - join, 16);
+            p.dl->PathArcTo(at(-14.f, 0.f), handle * p.unit, kPi * 0.25f, kPi * 1.25f, 10);
+            p.dl->PathArcTo(p.At(head.x, head.y), r * p.unit, kPi * 0.75f + join, kPi * 1.75f - open, 16);
+            p.dl->PathLineTo(at(0.5f, -jaw));
+            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
             break;
+        }
 
         case Icon::Key:
             p.Circle(7.5f, 16.5f, 4.f);
@@ -659,11 +680,14 @@ void Body(Icon icon, const Pen& p) {
             break;
 
         case Icon::Bike:
-            p.Circle(6.f, 16.5f, 3.5f);
-            p.Circle(18.f, 16.5f, 3.5f);
-            p.Path({{3.5f, 11.f}, {8.5f, 11.f}, {10.f, 9.5f}, {14.f, 9.5f}, {16.f, 11.f}});
-            p.Path({{9.f, 16.5f}, {12.5f, 16.5f}, {15.5f, 11.f}});
-            p.Path({{13.f, 6.5f}, {15.5f, 6.5f}, {18.f, 16.5f}});
+            // The tank, seat and engine are one solid shape, which is what sets a motorbike apart at rail size.
+            p.Circle(5.25f, 16.75f, 3.75f);
+            p.Circle(18.75f, 16.75f, 3.75f);
+            p.Path({{11.5f, 4.5f}, {14.75f, 4.5f}, {17.5f, 13.f}});
+            p.Poly({{2.f, 7.f}, {8.5f, 8.5f}, {8.5f, 11.f}, {5.f, 10.25f}});
+            p.Poly({{8.f, 8.5f}, {10.5f, 7.f}, {14.5f, 7.f}, {15.75f, 10.25f}, {13.5f, 12.f}, {8.f, 11.f}});
+            p.Poly({{9.75f, 11.f}, {14.f, 11.5f}, {13.5f, 17.f}, {10.75f, 17.f}});
+            p.Dot(18.f, 7.f, 1.6f);
             break;
 
         case Icon::Boat:
@@ -831,6 +855,420 @@ void Body(Icon icon, const Pen& p) {
             p.Line(9.f, 18.f, 15.f, 18.f);
             break;
 
+        case Icon::Footsteps:
+            p.Oval(7.25f, 12.f, 2.9f, 4.f);
+            p.Oval(7.75f, 19.25f, 2.1f, 1.9f);
+            p.Oval(16.75f, 6.75f, 2.9f, 4.f);
+            p.Oval(16.25f, 14.f, 2.1f, 1.9f);
+            break;
+
+        case Icon::Handshake:
+            // Two cuffs, the grip between them and the fingers under it.
+            p.Poly({{1.5f, 6.5f}, {4.5f, 5.5f}, {6.f, 14.5f}, {3.f, 15.5f}});
+            p.Poly({{19.5f, 5.5f}, {22.5f, 6.5f}, {21.f, 15.5f}, {18.f, 14.5f}});
+            p.Path({{5.f, 7.5f}, {9.f, 7.f}, {12.f, 8.5f}, {15.f, 7.f}, {19.f, 7.5f}});
+            p.Path({{12.f, 8.5f}, {9.f, 11.5f}, {11.f, 13.25f}, {13.5f, 11.5f}, {17.5f, 15.f}, {12.f, 19.5f}, {5.5f, 14.f}});
+            break;
+
+        case Icon::SkillTree:
+            p.Poly({{12.f, 2.f}, {15.25f, 5.25f}, {12.f, 8.5f}, {8.75f, 5.25f}});
+            p.Line(12.f, 8.f, 12.f, 16.f);
+            p.Path({{5.f, 16.f}, {5.f, 12.f}, {19.f, 12.f}, {19.f, 16.f}});
+            p.Circle(5.f, 18.5f, 2.25f);
+            p.Circle(12.f, 18.5f, 2.25f);
+            p.Circle(19.f, 18.5f, 2.25f);
+            break;
+
+        case Icon::Rank:
+            p.Path({{5.f, 9.5f}, {12.f, 4.f}, {19.f, 9.5f}});
+            p.Path({{5.f, 14.75f}, {12.f, 9.25f}, {19.f, 14.75f}});
+            p.Path({{5.f, 20.f}, {12.f, 14.5f}, {19.f, 20.f}});
+            break;
+
+        case Icon::Medal:
+            p.Path({{6.5f, 3.f}, {9.75f, 10.f}});
+            p.Path({{17.5f, 3.f}, {14.25f, 10.f}});
+            p.Line(6.5f, 3.f, 17.5f, 3.f);
+            p.Circle(12.f, 15.25f, 5.5f);
+            p.Dot(12.f, 15.25f, 2.f);
+            break;
+
+        case Icon::Infinity:
+            p.Loop(64, [](float t) {
+                const float s = std::sin(t), c = std::cos(t);
+                const float d = 1.f + s * s;
+                return ImVec2(12.f + 9.5f * c / d, 12.f + 13.5f * s * c / d);
+            });
+            break;
+
+        case Icon::Chart:
+            p.Path({{4.f, 3.5f}, {4.f, 20.f}, {21.f, 20.f}});
+            p.Rect(7.f, 12.f, 3.f, 5.5f, 0.5f, true);
+            p.Rect(12.f, 8.5f, 3.f, 9.f, 0.5f, true);
+            p.Rect(17.f, 5.f, 3.f, 12.5f, 0.5f, true);
+            break;
+
+        case Icon::Hourglass:
+            p.Line(5.f, 3.5f, 19.f, 3.5f);
+            p.Line(5.f, 20.5f, 19.f, 20.5f);
+            p.Path({{7.f, 3.5f}, {7.f, 7.f}, {12.f, 12.f}, {7.f, 17.f}, {7.f, 20.5f}});
+            p.Path({{17.f, 3.5f}, {17.f, 7.f}, {12.f, 12.f}, {17.f, 17.f}, {17.f, 20.5f}});
+            p.Poly({{12.f, 15.f}, {15.5f, 18.5f}, {15.5f, 20.f}, {8.5f, 20.f}, {8.5f, 18.5f}});
+            break;
+
+        case Icon::Calendar:
+            p.Rect(3.5f, 5.f, 17.f, 15.5f, 2.f);
+            p.Line(3.5f, 10.f, 20.5f, 10.f);
+            p.Line(8.f, 2.5f, 8.f, 6.5f);
+            p.Line(16.f, 2.5f, 16.f, 6.5f);
+            p.Rect(13.f, 13.f, 4.5f, 4.5f, 0.5f, true);
+            break;
+
+        case Icon::Clipboard:
+            p.Rect(5.f, 5.f, 14.f, 16.f, 2.f);
+            p.Rect(8.5f, 2.75f, 7.f, 4.5f, 1.f, true);
+            p.Line(8.5f, 11.5f, 15.5f, 11.5f);
+            p.Line(8.5f, 16.f, 13.f, 16.f);
+            break;
+
+        case Icon::Envelope:
+            p.Rect(3.f, 5.f, 18.f, 14.f, 2.f);
+            p.Path({{4.f, 7.f}, {12.f, 13.5f}, {20.f, 7.f}});
+            break;
+
+        case Icon::Bookmark:
+            p.Path({{6.f, 3.5f}, {18.f, 3.5f}, {18.f, 20.5f}, {12.f, 15.5f}, {6.f, 20.5f}}, true);
+            break;
+
+        case Icon::Pin:
+            p.Line(7.5f, 3.5f, 16.5f, 3.5f);
+            p.Path({{9.5f, 3.5f}, {9.5f, 9.f}, {6.f, 13.5f}, {18.f, 13.5f}, {14.5f, 9.f}, {14.5f, 3.5f}});
+            p.Line(12.f, 13.5f, 12.f, 21.5f);
+            break;
+
+        case Icon::Cassette:
+            p.Rect(2.5f, 4.5f, 19.f, 15.f, 2.f);
+            p.Circle(7.75f, 10.5f, 2.35f);
+            p.Circle(16.25f, 10.5f, 2.35f);
+            p.Poly({{8.75f, 15.5f}, {15.25f, 15.5f}, {17.f, 19.f}, {7.f, 19.f}});
+            break;
+
+        case Icon::Microphone:
+            p.Capsule(12.f, 6.f, 12.f, 10.5f, 3.25f);
+            p.Arc(12.f, 10.5f, 7.f, 0.f, 0.5f);
+            p.Line(12.f, 17.5f, 12.f, 21.f);
+            p.Line(8.f, 21.f, 16.f, 21.f);
+            break;
+
+        case Icon::Radio:
+            p.Rect(6.f, 8.f, 12.f, 13.f, 2.f);
+            p.Line(8.5f, 2.f, 8.5f, 8.f);
+            p.Rect(13.f, 5.5f, 3.f, 2.5f, 0.5f, true);
+            p.Rect(9.f, 11.f, 6.f, 2.75f, 0.5f, true);
+            p.Line(9.f, 17.f, 15.f, 17.f);
+            break;
+
+        case Icon::Beacon:
+            p.Dot(12.f, 10.f, 2.25f);
+            p.Line(12.f, 10.f, 12.f, 21.f);
+            p.Arc(12.f, 10.f, 5.25f, -0.13f, 0.13f);
+            p.Arc(12.f, 10.f, 5.25f, 0.37f, 0.63f);
+            p.Arc(12.f, 10.f, 9.f, -0.13f, 0.13f);
+            p.Arc(12.f, 10.f, 9.f, 0.37f, 0.63f);
+            break;
+
+        case Icon::Mute:
+            p.Path({{3.f, 9.f}, {6.5f, 9.f}, {11.5f, 4.75f}, {11.5f, 19.25f}, {6.5f, 15.f}, {3.f, 15.f}}, true);
+            p.Line(15.5f, 9.f, 21.5f, 15.f);
+            p.Line(21.5f, 9.f, 15.5f, 15.f);
+            break;
+
+        case Icon::Jump:
+            p.Dot(4.5f, 14.5f, 1.75f);
+            p.Arc(11.25f, 13.5f, 6.75f, 0.52f, 1.f);
+            p.Path({{14.5f, 10.75f}, {18.f, 14.5f}, {21.5f, 10.75f}});
+            p.Line(3.f, 20.f, 21.f, 20.f);
+            break;
+
+        case Icon::Road:
+            p.Path({{8.f, 3.5f}, {3.f, 20.5f}});
+            p.Path({{16.f, 3.5f}, {21.f, 20.5f}});
+            p.Line(12.f, 3.5f, 12.f, 6.5f);
+            p.Line(12.f, 9.5f, 12.f, 13.f);
+            p.Line(12.f, 16.f, 12.f, 20.5f);
+            break;
+
+        case Icon::Storm:
+            CloudOutline(p, -4.f);
+            p.Poly({{13.5f, 11.5f}, {13.f, 15.5f}, {16.f, 15.5f}, {10.5f, 22.5f}, {11.25f, 17.5f}, {8.5f, 17.5f}});
+            p.Line(6.5f, 17.5f, 5.f, 20.5f);
+            p.Line(18.5f, 17.5f, 17.f, 20.5f);
+            break;
+
+        case Icon::Campfire:
+            p.Path({{12.f, 2.5f}, {16.75f, 7.5f}, {16.75f, 11.5f}, {14.25f, 14.5f}, {9.75f, 14.5f}, {7.25f, 11.5f}, {7.25f, 8.f},
+                    {9.75f, 9.f}},
+                   true);
+            p.Line(3.5f, 17.f, 20.5f, 21.f);
+            p.Line(20.5f, 17.f, 3.5f, 21.f);
+            break;
+
+        case Icon::Wolf:
+            p.Path({{4.f, 3.f}, {9.f, 7.f}, {15.f, 7.f}, {20.f, 3.f}, {20.5f, 12.f}, {15.5f, 16.5f}, {14.f, 21.f}, {10.f, 21.f},
+                    {8.5f, 16.5f}, {3.5f, 12.f}},
+                   true);
+            p.Poly({{7.f, 10.25f}, {10.5f, 12.25f}, {8.75f, 13.25f}});
+            p.Poly({{17.f, 10.25f}, {15.25f, 13.25f}, {13.5f, 12.25f}});
+            p.Poly({{10.f, 17.5f}, {14.f, 17.5f}, {12.f, 20.f}});
+            break;
+
+        case Icon::Horde:
+            // Three behind and two in front.
+            for (const ImVec2& at : {ImVec2(4.5f, 4.75f), ImVec2(12.f, 4.75f), ImVec2(19.5f, 4.75f), ImVec2(8.25f, 13.75f),
+                                     ImVec2(15.75f, 13.75f)}) {
+                p.Dot(at.x, at.y, 2.f);
+                p.dl->PathClear();
+                p.dl->PathArcTo(p.At(at.x, at.y + 6.f), 3.25f * p.unit, kPi, kPi * 2.f, 12);
+                p.dl->PathFillConvex(p.col);
+            }
+            break;
+
+        case Icon::Helicopter:
+            p.Line(2.5f, 4.f, 17.5f, 4.f);
+            p.Line(10.f, 4.f, 10.f, 8.f);
+            p.Path({{7.f, 8.f}, {13.f, 8.f}, {15.f, 10.5f}, {21.5f, 10.5f}, {21.5f, 12.5f}, {15.f, 13.75f}, {13.f, 16.f},
+                    {6.f, 16.f}, {3.f, 13.5f}},
+                   true);
+            p.Line(21.5f, 7.f, 21.5f, 12.f);
+            p.Line(3.5f, 12.5f, 9.f, 12.5f);
+            p.Line(9.f, 8.f, 9.f, 12.5f);
+            p.Line(7.f, 16.f, 7.f, 20.f);
+            p.Line(12.5f, 16.f, 12.5f, 20.f);
+            p.Line(4.f, 20.f, 16.f, 20.f);
+            break;
+
+        case Icon::Crate:
+            p.Rect(3.5f, 4.f, 17.f, 16.f, 1.f);
+            p.Line(3.5f, 8.f, 20.5f, 8.f);
+            p.Line(3.5f, 16.f, 20.5f, 16.f);
+            p.Line(5.f, 8.5f, 19.f, 15.5f);
+            p.Line(19.f, 8.5f, 5.f, 15.5f);
+            break;
+
+        case Icon::Toolbox:
+            p.Rect(3.f, 8.5f, 18.f, 11.5f, 1.5f);
+            p.Path({{8.f, 8.5f}, {8.f, 4.5f}, {16.f, 4.5f}, {16.f, 8.5f}});
+            p.Line(3.f, 13.f, 21.f, 13.f);
+            p.Rect(6.5f, 11.f, 3.f, 5.f, 0.5f, true);
+            p.Rect(14.5f, 11.f, 3.f, 5.f, 0.5f, true);
+            break;
+
+        case Icon::Binoculars:
+            // Solid barrels over open lenses, since six outlines side by side close up at rail size.
+            p.Circle(6.5f, 16.f, 4.f);
+            p.Circle(17.5f, 16.f, 4.f);
+            p.Poly({{5.f, 3.5f}, {9.5f, 3.5f}, {10.9f, 13.75f}, {2.1f, 13.75f}});
+            p.Poly({{14.5f, 3.5f}, {19.f, 3.5f}, {21.9f, 13.75f}, {13.1f, 13.75f}});
+            p.Line(9.5f, 9.5f, 14.5f, 9.5f);
+            break;
+
+        case Icon::Flashlight: {
+            // Along the beam and across it.
+            const auto at = [](float t, float s) {
+                return ImVec2(4.f + (t + s) * 0.7071f, 20.f + (s - t) * 0.7071f);
+            };
+            p.Path({at(0.f, -2.25f), at(8.5f, -2.25f), at(11.5f, -4.75f), at(15.f, -4.75f), at(15.f, 4.75f), at(11.5f, 4.75f),
+                    at(8.5f, 2.25f), at(0.f, 2.25f)},
+                   true);
+            p.Path({at(11.5f, -4.5f), at(11.5f, 4.5f)});
+            p.Path({at(18.f, 0.f), at(22.f, 0.f)});
+            p.Path({at(18.f, -4.f), at(21.f, -5.25f)});
+            p.Path({at(18.f, 4.f), at(21.f, 5.25f)});
+            break;
+        }
+
+        case Icon::Pistol:
+            p.Path({{2.5f, 5.5f}, {21.5f, 5.5f}, {21.5f, 10.5f}, {11.5f, 10.5f}, {9.5f, 19.5f}, {3.5f, 19.5f}, {5.5f, 10.5f},
+                    {2.5f, 10.5f}},
+                   true);
+            p.Path({{10.75f, 14.5f}, {15.5f, 14.5f}, {15.5f, 10.5f}});
+            break;
+
+        case Icon::Silencer:
+            p.Path({{2.f, 6.5f}, {12.f, 6.5f}, {12.f, 12.f}, {9.5f, 12.f}, {7.75f, 19.f}, {2.75f, 19.f}, {4.25f, 12.f},
+                    {2.f, 12.f}},
+                   true);
+            p.Rect(12.5f, 7.f, 10.f, 4.5f, 1.f, true);
+            break;
+
+        case Icon::Rifle:
+            // Filled like the crossed swords, since an outline this thin closes up at rail size.
+            p.Poly({{1.5f, 9.f}, {6.5f, 8.5f}, {6.5f, 12.f}, {1.5f, 14.5f}});
+            p.Rect(6.f, 8.f, 10.f, 4.f, 0.5f, true);
+            p.Line(15.5f, 9.75f, 22.5f, 9.75f);
+            p.Line(20.5f, 7.5f, 20.5f, 9.75f);
+            p.Line(8.f, 5.5f, 13.f, 5.5f);
+            p.Line(10.5f, 5.5f, 10.5f, 8.f);
+            p.Poly({{6.5f, 11.5f}, {9.25f, 11.5f}, {8.f, 17.f}, {5.25f, 17.f}});
+            p.Poly({{11.25f, 11.5f}, {14.5f, 11.5f}, {16.25f, 18.5f}, {13.f, 18.5f}});
+            break;
+
+        case Icon::Magazine:
+            p.Path({{7.f, 8.5f}, {14.5f, 8.5f}, {15.f, 14.f}, {17.5f, 21.f}, {10.f, 21.f}, {7.5f, 15.f}}, true);
+            p.Poly({{7.f, 2.f}, {12.5f, 2.f}, {15.75f, 3.75f}, {12.5f, 5.5f}, {7.f, 5.5f}});
+            p.Line(7.5f, 14.f, 15.f, 14.f);
+            break;
+
+        case Icon::Molotov:
+            p.Path({{10.f, 9.f}, {10.f, 11.5f}, {7.f, 14.f}, {7.f, 21.f}, {17.f, 21.f}, {17.f, 14.f}, {14.f, 11.5f},
+                    {14.f, 9.f}},
+                   true);
+            p.Line(7.f, 17.f, 17.f, 17.f);
+            p.Poly({{12.75f, 1.f}, {15.25f, 4.f}, {14.f, 6.5f}, {10.f, 6.5f}, {8.75f, 4.f}});
+            break;
+
+        case Icon::Trap:
+            // Two jaws on a hinge at each side, with the teeth of one between the teeth of the other.
+            p.Arc(12.f, 12.f, 8.5f, 0.54f, 0.96f);
+            p.Arc(12.f, 12.f, 8.5f, 0.04f, 0.46f);
+            p.Poly({{5.5f, 6.25f}, {9.5f, 4.f}, {7.5f, 11.25f}});
+            p.Poly({{10.f, 4.f}, {14.f, 4.f}, {12.f, 11.25f}});
+            p.Poly({{14.5f, 4.f}, {18.5f, 6.25f}, {16.5f, 11.25f}});
+            p.Poly({{9.75f, 12.75f}, {11.75f, 20.f}, {7.75f, 19.25f}});
+            p.Poly({{14.25f, 12.75f}, {16.25f, 19.25f}, {12.25f, 20.f}});
+            p.Dot(3.f, 12.f, 1.75f);
+            p.Dot(21.f, 12.f, 1.75f);
+            break;
+
+        case Icon::Syringe: {
+            // Along the needle and across it.
+            const auto at = [](float t, float s) {
+                return ImVec2(2.5f + (t + s) * 0.7071f, 21.5f + (s - t) * 0.7071f);
+            };
+            p.Path({at(0.f, 0.f), at(7.f, 0.f)});
+            p.Path({at(7.f, -3.f), at(18.f, -3.f), at(18.f, 3.f), at(7.f, 3.f)}, true);
+            p.Path({at(18.f, 0.f), at(23.5f, 0.f)});
+            p.Path({at(23.5f, -3.f), at(23.5f, 3.f)});
+            p.Poly({at(7.f, -2.5f), at(13.f, -2.5f), at(13.f, 2.5f), at(7.f, 2.5f)});
+            break;
+        }
+
+        case Icon::Engine:
+            p.Path({{6.5f, 9.f}, {14.f, 9.f}, {17.f, 12.f}, {17.f, 19.f}, {9.5f, 19.f}, {6.5f, 16.5f}}, true);
+            p.Line(7.5f, 5.f, 14.5f, 5.f);
+            p.Line(11.f, 5.f, 11.f, 9.f);
+            p.Line(2.5f, 9.5f, 2.5f, 16.f);
+            p.Line(2.5f, 12.75f, 6.5f, 12.75f);
+            p.Line(21.5f, 11.5f, 21.5f, 19.f);
+            p.Line(17.f, 15.25f, 21.5f, 15.25f);
+            break;
+
+        case Icon::Exhaust:
+            p.Path({{3.f, 3.f}, {3.f, 15.5f}, {6.f, 15.5f}});
+            p.Rect(6.f, 11.5f, 11.f, 8.f, 1.5f);
+            p.Line(10.f, 11.5f, 10.f, 19.5f);
+            p.Line(17.f, 15.5f, 21.5f, 15.5f);
+            p.Dot(20.f, 11.f, 1.5f);
+            p.Dot(16.75f, 7.75f, 1.75f);
+            p.Dot(20.25f, 4.75f, 2.1f);
+            break;
+
+        case Icon::FuelTank:
+            p.dl->PathClear();
+            p.dl->PathLineTo(p.At(2.f, 15.5f));
+            p.dl->PathBezierCubicCurveTo(p.At(7.f, 14.f), p.At(9.f, 7.5f), p.At(15.f, 7.5f), 16);
+            p.dl->PathBezierCubicCurveTo(p.At(19.f, 7.5f), p.At(21.5f, 10.f), p.At(21.5f, 13.f), 12);
+            p.dl->PathBezierCubicCurveTo(p.At(21.5f, 16.5f), p.At(19.5f, 19.f), p.At(16.f, 19.f), 12);
+            p.dl->PathBezierCubicCurveTo(p.At(11.f, 19.f), p.At(8.f, 16.5f), p.At(2.f, 15.5f), 16);
+            p.dl->PathStroke(p.col, 0, p.stroke);
+            p.Rect(12.5f, 3.75f, 5.f, 2.5f, 0.75f, true);
+            p.Poly({{15.5f, 9.75f}, {17.75f, 13.25f}, {17.f, 15.75f}, {14.f, 15.75f}, {13.25f, 13.25f}});
+            break;
+
+        case Icon::Frame:
+            p.Path({{16.75f, 6.f}, {7.5f, 8.f}, {10.f, 18.5f}, {16.f, 18.5f}, {18.5f, 10.5f}});
+            p.Path({{15.75f, 2.5f}, {19.5f, 13.f}});
+            p.Path({{8.5f, 12.f}, {4.75f, 17.f}});
+            p.Path({{10.f, 18.5f}, {5.5f, 18.5f}});
+            p.Dot(4.f, 18.5f, 2.25f);
+            break;
+
+        case Icon::Tyre:
+            p.Circle(12.f, 12.f, 8.6f);
+            p.Circle(12.f, 12.f, 7.5f);
+            for (int i = 0; i < 5; ++i) {
+                const float a = -kPi * 0.5f + static_cast<float>(i) * kPi * 0.4f;
+                p.Line(12.f, 12.f, 12.f + std::cos(a) * 7.f, 12.f + std::sin(a) * 7.f);
+            }
+            p.Dot(12.f, 12.f, 2.f);
+            break;
+
+        case Icon::Suspension:
+            p.Circle(12.f, 3.25f, 1.6f);
+            p.Circle(12.f, 20.75f, 1.6f);
+            p.Line(6.5f, 6.f, 17.5f, 6.f);
+            p.Line(7.f, 11.f, 17.f, 8.75f);
+            p.Line(7.f, 15.25f, 17.f, 13.f);
+            p.Line(6.5f, 18.f, 17.5f, 18.f);
+            break;
+
+        case Icon::Nitrous:
+            p.Rect(6.5f, 8.f, 11.f, 13.5f, 4.f);
+            p.Line(12.f, 3.f, 12.f, 8.f);
+            p.Line(8.5f, 3.f, 15.5f, 3.f);
+            p.Poly({{13.25f, 10.5f}, {12.5f, 14.f}, {15.f, 14.f}, {11.f, 19.f}, {11.5f, 15.5f}, {9.f, 15.5f}});
+            break;
+
+        case Icon::Saddlebag:
+            p.Path({{6.f, 8.f}, {6.f, 4.f}, {18.f, 4.f}, {18.f, 8.f}});
+            for (const float x : {2.5f, 13.5f}) {
+                p.Rect(x, 8.f, 8.f, 12.f, 2.f);
+                p.Line(x, 12.f, x + 8.f, 12.f);
+                p.Rect(x + 2.75f, 11.5f, 2.5f, 4.5f, 0.5f, true);
+            }
+            break;
+
+        case Icon::Headlight:
+            p.dl->PathClear();
+            p.dl->PathArcTo(p.At(10.5f, 12.f), 7.5f * p.unit, kPi * 0.5f, kPi * 1.5f, 24);
+            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
+            p.Line(14.5f, 6.f, 21.5f, 5.f);
+            p.Line(14.5f, 12.f, 21.5f, 12.f);
+            p.Line(14.5f, 18.f, 21.5f, 19.f);
+            break;
+
+        case Icon::Handlebars:
+            p.Path({{2.f, 9.5f}, {6.f, 9.5f}, {8.5f, 4.5f}, {15.5f, 4.5f}, {18.f, 9.5f}, {22.f, 9.5f}});
+            p.Rect(1.f, 7.75f, 5.f, 3.5f, 1.f, true);
+            p.Rect(18.f, 7.75f, 5.f, 3.5f, 1.f, true);
+            p.Line(12.f, 4.5f, 12.f, 9.f);
+            p.Circle(12.f, 14.f, 5.f);
+            p.Dot(12.f, 14.f, 1.75f);
+            break;
+
+        case Icon::Jerrycan:
+            p.Path({{4.5f, 7.f}, {13.5f, 7.f}, {19.5f, 11.5f}, {19.5f, 21.f}, {4.5f, 21.f}}, true);
+            p.Path({{6.f, 7.f}, {6.f, 3.f}, {12.f, 3.f}, {12.f, 7.f}});
+            p.Path({{17.f, 8.5f}, {19.5f, 5.5f}});
+            p.Line(8.f, 11.f, 16.f, 17.5f);
+            p.Line(16.f, 11.f, 8.f, 17.5f);
+            break;
+
+        case Icon::SprayCan:
+            p.Path({{5.f, 21.f}, {5.f, 12.f}, {7.5f, 9.f}, {12.5f, 9.f}, {15.f, 12.f}, {15.f, 21.f}}, true);
+            p.Line(5.f, 13.5f, 15.f, 13.5f);
+            p.Rect(8.f, 4.f, 4.f, 4.5f, 0.5f, true);
+            p.Dot(15.5f, 5.5f, 1.2f);
+            p.Dot(19.f, 3.5f, 1.2f);
+            p.Dot(19.f, 7.5f, 1.2f);
+            break;
+
+        case Icon::Decal:
+            p.Path({{4.f, 4.f}, {20.f, 4.f}, {20.f, 13.5f}, {13.5f, 20.f}, {4.f, 20.f}}, true);
+            p.Path({{20.f, 13.5f}, {13.5f, 13.5f}, {13.5f, 20.f}});
+            Sparkle(p, 9.75f, 9.75f, 4.f);
+            break;
+
         case Icon::Keyboard:
             p.Rect(2.5f, 6.f, 19.f, 12.f, 2.f);
             for (const float x : {6.f, 9.5f, 13.f, 16.5f}) p.Dot(x, 9.5f, 0.9f);
@@ -962,6 +1400,55 @@ constexpr IconName kNames[] = {
     {"book", Icon::Book, "Game"},
     {"chat", Icon::Chat, "Game"},
     {"trophy", Icon::Trophy, "Game"},
+    {"footsteps", Icon::Footsteps, "Game"},
+    {"handshake", Icon::Handshake, "Game"},
+    {"skill-tree", Icon::SkillTree, "Game"},
+    {"rank", Icon::Rank, "Game"},
+    {"medal", Icon::Medal, "Game"},
+    {"infinity", Icon::Infinity, "Game"},
+    {"chart", Icon::Chart, "Game"},
+    {"hourglass", Icon::Hourglass, "Game"},
+    {"calendar", Icon::Calendar, "Game"},
+    {"clipboard", Icon::Clipboard, "Game"},
+    {"envelope", Icon::Envelope, "Game"},
+    {"bookmark", Icon::Bookmark, "Game"},
+    {"pin", Icon::Pin, "Game"},
+    {"cassette", Icon::Cassette, "Game"},
+    {"microphone", Icon::Microphone, "Game"},
+    {"radio", Icon::Radio, "Game"},
+    {"beacon", Icon::Beacon, "Game"},
+    {"mute", Icon::Mute, "Game"},
+    {"jump", Icon::Jump, "Game"},
+    {"road", Icon::Road, "Game"},
+    {"storm", Icon::Storm, "Game"},
+    {"campfire", Icon::Campfire, "Game"},
+    {"wolf", Icon::Wolf, "Game"},
+    {"horde", Icon::Horde, "Game"},
+    {"helicopter", Icon::Helicopter, "Game"},
+    {"crate", Icon::Crate, "Game"},
+    {"toolbox", Icon::Toolbox, "Game"},
+    {"binoculars", Icon::Binoculars, "Game"},
+    {"flashlight", Icon::Flashlight, "Game"},
+    {"pistol", Icon::Pistol, "Game"},
+    {"silencer", Icon::Silencer, "Game"},
+    {"rifle", Icon::Rifle, "Game"},
+    {"magazine", Icon::Magazine, "Game"},
+    {"molotov", Icon::Molotov, "Game"},
+    {"trap", Icon::Trap, "Game"},
+    {"syringe", Icon::Syringe, "Game"},
+    {"engine", Icon::Engine, "Game"},
+    {"exhaust", Icon::Exhaust, "Game"},
+    {"fuel-tank", Icon::FuelTank, "Game"},
+    {"frame", Icon::Frame, "Game"},
+    {"tyre", Icon::Tyre, "Game"},
+    {"suspension", Icon::Suspension, "Game"},
+    {"nitrous", Icon::Nitrous, "Game"},
+    {"saddlebag", Icon::Saddlebag, "Game"},
+    {"headlight", Icon::Headlight, "Game"},
+    {"handlebars", Icon::Handlebars, "Game"},
+    {"jerrycan", Icon::Jerrycan, "Game"},
+    {"spray-can", Icon::SprayCan, "Game"},
+    {"decal", Icon::Decal, "Game"},
     {"keyboard", Icon::Keyboard, "Devices"},
     {"monitor", Icon::Monitor, "Devices"},
     {"gamepad", Icon::Gamepad, "Devices"},
@@ -978,6 +1465,9 @@ constexpr std::pair<std::string_view, Icon> kAliases[] = {
     {"alert", Icon::Warning},   {"triangle-alert", Icon::Warning}, {"rotate-ccw", Icon::Refresh},
     {"controller", Icon::Gamepad}, {"motorcycle", Icon::Bike}, {"hut", Icon::Cabin},
     {"nest", Icon::Hive},       {"ammo", Icon::Bullet},      {"brush", Icon::Paint},     {"message", Icon::Chat},
+    {"suppressor", Icon::Silencer}, {"clip", Icon::Magazine}, {"tire", Icon::Tyre},      {"wheel", Icon::Tyre},
+    {"nitro", Icon::Nitrous},   {"shock", Icon::Suspension}, {"sticker", Icon::Decal},   {"mail", Icon::Envelope},
+    {"trust", Icon::Handshake}, {"walkie-talkie", Icon::Radio}, {"chopper", Icon::Helicopter}, {"injector", Icon::Syringe},
 };
 
 }  // namespace
