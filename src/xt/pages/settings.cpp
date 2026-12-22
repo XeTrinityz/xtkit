@@ -125,7 +125,7 @@ namespace xt::pages
         auto* welcomed = Make<Toggle>("settings.menu.welcomed", "Welcomed", "Whether the welcome has been seen.");
         welcomed->preference = true;
         // No row either. What the welcome lists, the same rows as in Settings, so a choice made there is the setting.
-        auto* done = Make<Button>("settings.menu.welcome.done", "Done", "All of it can be changed later in Settings.",
+        auto* done = Make<Button>("settings.menu.welcome.done", "Done", "Change any of it later in Settings.",
             [welcomed] {
                 if (!welcomed->On())
                     welcomed->Step(1);

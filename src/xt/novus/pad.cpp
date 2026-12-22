@@ -810,6 +810,9 @@ namespace xt::novus::pad
             case Action::Back:
                 if (press.repeat)
                     break;
+                // The welcome stays until Done, so Back does nothing there.
+                if (top.of == WelcomeRow())
+                    break;
                 if (stack.size() > 1)
                     stack.pop_back();
                 else
@@ -1263,7 +1266,9 @@ namespace xt::novus::pad
                 if (!focused->options.empty() && !Opens(focused))
                     list.push_back({Hint::Options, "Options"});
             }
-            list.push_back({Hint::Back, stack.size() > 1 ? "Back" : "Close"});
+            // The welcome stays until Done, so there's no going back from it.
+            if (top.of != WelcomeRow())
+                list.push_back({Hint::Back, stack.size() > 1 ? "Back" : "Close"});
             // LB and RB show on the line under the title, beside the tab they change.
             return list;
         }
@@ -1965,21 +1970,21 @@ namespace xt::novus::pad
 
         if (open && !wasOpen && stack.empty())
             Root();
-        // The first time, the menu opens on the welcome, a list of the choices worth making up front.
+        // Until Done is pressed, the menu opens on the welcome, a list of the choices worth making up front. Closing the
+        // menu or switching layouts doesn't count as seen, so it comes back.
         static const auto welcomed = dynamic_cast<xt::Toggle*>(catalog::Find("settings.menu.welcomed"));
-        if (open && !wasOpen && welcomed && !welcomed->On() && WelcomeRow())
+        // It stays in the stack while the menu fades out, so the fade shows the welcome and not the page list.
+        if (welcoming && ((!open && shown < 0.01f) ||
+                             std::none_of(stack.begin(), stack.end(), [](const Level& level) { return level.of == WelcomeRow(); })))
+        {
+            welcoming = false;
+            std::erase_if(stack, [](const Level& level) { return level.of == WelcomeRow(); });
+        }
+        if (open && !welcoming && welcomed && !welcomed->On() && WelcomeRow())
         {
             Root();
             stack.push_back({Kind::Sub, 0, 0, WelcomeRow(), 0});
             welcoming = true;
-        }
-        // Leaving it any way counts as seen, so it never comes back to nag.
-        if (welcoming && (!open || std::none_of(stack.begin(), stack.end(), [](const Level& level) { return level.of == WelcomeRow(); })))
-        {
-            welcoming = false;
-            std::erase_if(stack, [](const Level& level) { return level.of == WelcomeRow(); });
-            if (welcomed && !welcomed->On())
-                welcomed->Step(1);
         }
         wasOpen = open;
         if (!open)

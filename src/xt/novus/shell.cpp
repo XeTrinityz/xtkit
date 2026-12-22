@@ -515,8 +515,10 @@ namespace xt::novus
                 // Middle Mouse is the one to recommend, so it's picked unless they already chose a key of their own.
                 if (input::CursorKeyName() == "F2")
                     input::SetCursorKey("MOUSE3");
-                ModalOpen(Id);
             }
+            // Until Done is pressed. Closing the menu or switching layouts puts it away, and it opens again here.
+            if (!ModalIsOpen(Id))
+                ModalOpen(Id);
 
             if (state.capturing)
                 if (const std::string name = input::TakeCapturedKey(); !name.empty())
@@ -539,7 +541,9 @@ namespace xt::novus
                 std::vector<const char*> names;
                 for (const std::string& option : layout->Options())
                     names.push_back(option.c_str());
-                if (Segmented("Layout", &index, names.data(), static_cast<int>(names.size())))
+                // The heading on its own line, so the three choices get the whole width and the word isn't cut.
+                Overline("Layout");
+                if (Segmented("##layout", &index, names.data(), static_cast<int>(names.size())))
                     layout->Pick(index);
                 Spacer(t.space.xs);
                 MutedWrapped("Auto follows what you used last, keyboard and mouse or a controller.");

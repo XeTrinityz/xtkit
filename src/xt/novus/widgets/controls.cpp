@@ -1475,7 +1475,11 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
     for (int i = 0; i < count; ++i) {
         widest = std::max(widest, MeasureText(t.type.small, names[i]).x);
     }
-    const float cellW = widest + t.space.lg * 1.4f;
+    // With no label shown, like under a heading of its own, the group fills the row.
+    const bool bare = TrLabel(label).empty();
+    float cellW = widest + t.space.lg * 1.4f;
+    if (bare)
+        cellW = std::max(cellW, (ImGui::GetContentRegionAvail().x - t.space.md * 2.f) / static_cast<float>(count));
     const float groupW = cellW * count;
 
     // The description goes inside the row. Drawn after it, it would read as a
@@ -1488,6 +1492,17 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
 
     Row r;
     if (!BeginRow(label, height, groupW, r, /*clickableRow=*/false)) return false;
+
+    // With the focus ring on it, Left and Right pick and Enter moves on, wrapping round.
+    bool changed = false;
+    if (g_rowFocused) {
+        const int before = *value;
+        if (const int step = focus::Step())
+            *value = std::clamp(*value + step, 0, count - 1);
+        if (r.keyed || focus::Pressed(r.id))
+            *value = (*value + 1) % count;
+        changed = *value != before;
+    }
 
     if (description) {
         // Top-aligned here. RowLabel centres, which only suits one line.
@@ -1529,7 +1544,6 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
         r.dl->AddRect(pillMin, pillMax, t.color.stroke, t.radius.md - Px(2.f), 0, 1.f);
     }
 
-    bool changed = false;
     for (int i = 0; i < count; ++i) {
         const ImRect cell(ImVec2(group.Min.x + cellW * i, group.Min.y),
                           ImVec2(group.Min.x + cellW * (i + 1), group.Max.y));
