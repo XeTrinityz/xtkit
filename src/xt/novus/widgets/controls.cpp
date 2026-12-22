@@ -227,7 +227,7 @@ float ButtonWidth(const char* label, ButtonStyle, bool hasIcon) {
            ButtonGlyphWidth(hasIcon) + Px(16.f) * 2.f;
 }
 
-bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon) {
+bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, const char* value) {
     const Theme& t = T();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     if (w->SkipItems) return false;
@@ -337,11 +337,16 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon) {
     // Measured from `actual`, not `max.x - min.x`. Subtracting screen coordinates
     // loses a hair of float precision, and the corners are inset while held.
     // Either one can truncate a label that fits exactly.
-    const float room = std::max(actual.x - Px(16.f) * 2.f, Px(8.f));
+    // The label comes first. A value only shows when both fit whole.
+    const float valueNeeds = value && *value ? ButtonLabelWidth(value) : 0.f;
+    const bool valued = valueNeeds > 0.f &&
+                        textW + labelGlyph + iconGap + valueNeeds + t.space.md + Px(16.f) * 2.f <= actual.x;
+    const float valueW = valued ? valueNeeds : 0.f;
+    const float room = std::max(actual.x - Px(16.f) * 2.f - (valued ? valueW + t.space.md : 0.f), Px(8.f));
     const float drawTextW = std::min(textW, std::max(room - iconSize - iconGap, 0.f));
 
     const float contentW = drawTextW + iconSize + iconGap;
-    float x = min.x + ((max.x - min.x) - contentW) * 0.5f;
+    float x = valued ? min.x + Px(16.f) : min.x + ((max.x - min.x) - contentW) * 0.5f;
     const float cy = (min.y + max.y) * 0.5f;
 
     if (!icon.Empty()) {
@@ -352,6 +357,10 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon) {
     // Centred on the ink so it lines up with the icon. See TextTopForCentre.
     const float textTop = TextTopForCentre(labelSize, cy, TextWeight::Semibold);
     DrawStringClipped(dl, labelSize, ImVec2(x, textTop), labelCol, text, drawTextW, TextWeight::Semibold);
+    if (valued) {
+        DrawStringClipped(dl, labelSize, ImVec2(max.x - Px(16.f) - valueW, textTop), Col::Alpha(labelCol, 0.7f), value,
+                          valueW, TextWeight::Semibold);
+    }
 
     return pressed;
 }
@@ -1564,6 +1573,59 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
                    names[i], nullptr, active ? TextWeight::Semibold : TextWeight::Regular);
     }
 
+    return changed;
+}
+
+float SegmentedFieldWidth(const char* const* names, int count) {
+    const Theme& t = T();
+    float widest = 0.f;
+    for (int i = 0; i < count; ++i) widest = std::max(widest, MeasureText(t.type.small, names[i]).x);
+    return (widest + t.space.md * 1.4f) * static_cast<float>(count);
+}
+
+bool SegmentedField(const char* id, int* value, const char* const* names, int count) {
+    const Theme& t = T();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w->SkipItems || count <= 0) return false;
+
+    const ImGuiID gid = w->GetID(id);
+    const float width = SegmentedFieldWidth(names, count);
+    const float cellW = width / static_cast<float>(count);
+    const ImVec2 size(width, ControlHeight() * 0.84f);
+    const ImRect group(w->DC.CursorPos, w->DC.CursorPos + size);
+    ImGui::ItemSize(size);
+    const bool focused = focus::Item(gid, group.Min, group.Max, focus::Kind::Value);
+    if (!ImGui::ItemAdd(group, gid)) return false;
+
+    bool changed = false;
+    const int before = *value;
+    if (focused) {
+        if (const int step = focus::Step()) *value = std::clamp(*value + step, 0, count - 1);
+        if (focus::Pressed(gid)) *value = (*value + 1) % count;
+    }
+
+    ImDrawList* dl = w->DrawList;
+    dl->AddRectFilled(group.Min, group.Max, t.color.well, t.radius.md);
+    dl->AddRect(group.Min, group.Max, t.color.strokeSoft, t.radius.md, 0, 1.f);
+    if (*value >= 0 && *value < count) {
+        const float sel = Anim::ToSnapFirst(SubId(gid, 7), static_cast<float>(*value), t.motion.base);
+        const float pad = Px(3.f);
+        const ImVec2 pillMin(group.Min.x + sel * cellW + pad, group.Min.y + pad);
+        const ImVec2 pillMax(pillMin.x + cellW - pad * 2.f, group.Max.y - pad);
+        GradientRect(dl, pillMin, pillMax, Col::White(0.11f), Col::White(0.05f), t.radius.md - Px(2.f));
+        dl->AddRect(pillMin, pillMax, t.color.stroke, t.radius.md - Px(2.f), 0, 1.f);
+    }
+    for (int i = 0; i < count; ++i) {
+        const ImRect cell(ImVec2(group.Min.x + cellW * i, group.Min.y), ImVec2(group.Min.x + cellW * (i + 1), group.Max.y));
+        bool hovered = false, held = false;
+        if (SubControl(cell, SubId(gid, 20u + static_cast<unsigned>(i)), &hovered, &held)) *value = i;
+        const ImVec2 ts = MeasureText(t.type.small, names[i]);
+        const bool active = *value == i;
+        DrawString(dl, t.type.small, ImVec2(cell.GetCenter().x - ts.x * 0.5f, cell.GetCenter().y - ts.y * 0.5f),
+                   active ? t.color.ink : (hovered ? t.color.inkMute : t.color.inkFaint), names[i], nullptr,
+                   active ? TextWeight::Semibold : TextWeight::Regular);
+    }
+    changed = *value != before;
     return changed;
 }
 

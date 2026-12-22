@@ -13,6 +13,7 @@
 #include <windows.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include "xt/features/browser.h"
 #include "xt/features/catalog.h"
@@ -104,6 +105,16 @@ namespace xt::novus
         {
             if (!text.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
                 Tooltip(text.c_str());
+        }
+
+        // The pointer is on the last item, a whole row drawn in a group. A plain rect test, since the controls inside
+        // the row take the hover from the group. `resting` waits for the pointer to stop, as a tooltip does.
+        bool RowHovered(bool resting)
+        {
+            if (!ImGui::IsWindowHovered() || ImGui::IsAnyItemActive() ||
+                !ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()))
+                return false;
+            return !resting || GImGui->MouseStationaryTimer >= ImGui::GetStyle().HoverStationaryDelay;
         }
 
         // A locked row keeps its label readable, shows why under it, dims only its control and drops its changes.
@@ -279,8 +290,9 @@ namespace xt::novus
             // Its own dialog per button. Two buttons in one grid would otherwise draw into the same one.
             const std::string confirmId = "##confirm" + button->Id();
             const ButtonStyle style = button->danger ? ButtonStyle::Danger : button->primary ? ButtonStyle::Primary : ButtonStyle::Subtle;
-            const bool pressed = Button(button->Label().c_str(), style,
-                ImVec2(width, 0.0f));
+            // What it acts on, like your health beside Heal Now, sits on the button's right.
+            const std::string value = button->ValueText();
+            const bool pressed = Button(button->Label().c_str(), style, ImVec2(width, 0.0f), {}, value.c_str());
             if (!reason.empty())
                 DimEnd(first, 0.45f);
             HelpTip(reason.empty() ? button->Help() : reason);
@@ -317,8 +329,66 @@ namespace xt::novus
 
             const panels::IdScope scope(index);
             PushColumnWidth(width);
+            // Live values on the right of the header band, each a glyph and its number.
+            const auto stats = [&section] {
+                const Theme& t = T();
+                const float glyph = Px(16.0f);
+                std::vector<std::pair<IconRef, std::string>> shown;
+                float width = 0;
+                for (const auto& stat : section.stats)
+                {
+                    std::string value = stat.value ? stat.value->ValueText() : std::string();
+                    if (value.empty())
+                        continue;
+                    width += (width > 0 ? t.space.md : 0.0f) + glyph + t.space.xs + MeasureText(t.type.small, value.c_str()).x;
+                    shown.emplace_back(IconRef(look::Glyph(stat.symbol)), std::move(value));
+                }
+                // The mode first, so it takes the right edge and the values sit before it.
+                if (const auto mode = section.mode)
+                {
+                    std::vector<const char*> names;
+                    for (const std::string& option : mode->Options())
+                        names.push_back(option.c_str());
+                    const int count = static_cast<int>(names.size());
+                    if (CardHeaderBegin(SegmentedFieldWidth(names.data(), count)))
+                    {
+                        // Locked, it dims like a locked row's control, and why shows on hover since the header has
+                        // no room to say.
+                        const std::string reason = mode->Blocked();
+                        const panels::IdScope modeScope(mode->Id());
+                        int index = mode->Index();
+                        const int first = reason.empty() ? 0 : DimBegin();
+                        ImGui::BeginGroup();
+                        if (SegmentedField("##mode", &index, names.data(), count) && reason.empty())
+                            mode->Pick(index);
+                        ImGui::EndGroup();
+                        if (!reason.empty())
+                            DimEnd(first, 0.45f);
+                        const std::string tip = reason.empty() ? mode->Help() : reason;
+                        if (!tip.empty() && RowHovered(true))
+                            Tooltip(tip.c_str());
+                        CardHeaderEnd();
+                    }
+                }
+                if (shown.empty() || !CardHeaderBegin(width))
+                    return;
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const float cy = at.y + ControlHeight() * 0.5f;
+                float x = at.x;
+                for (const auto& [icon, value] : shown)
+                {
+                    DrawIconRef(dl, icon, ImVec2(x + glyph * 0.5f, cy), glyph, t.color.inkMute, 1.1f);
+                    x += glyph + t.space.xs;
+                    DrawString(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, cy, TextWeight::Semibold)), t.color.ink,
+                        value.c_str(), nullptr, TextWeight::Semibold);
+                    x += MeasureText(t.type.small, value.c_str()).x + t.space.md;
+                }
+                CardHeaderEnd();
+            };
             CardBegin(section.heading.empty() ? nullptr : section.heading.c_str(), look::IconOf(section),
-                look::ToneOf(section), static_cast<int>(rows.size() + buttons.size()), fixedHeight);
+                look::ToneOf(section), static_cast<int>(rows.size() + buttons.size()), fixedHeight, CardHeader::Leading,
+                stats);
             if (section.status)
             {
                 const std::string status = section.status->ValueText();
@@ -338,6 +408,9 @@ namespace xt::novus
                 const bool alone = i + 1 == buttons.size() && i % 2 == 0;
                 if (i % 2 == 1)
                     ImGui::SameLine(0.0f, gap);
+                // Lines of buttons as far apart as the two in a line.
+                else if (i > 0)
+                    Spacer(gap - ImGui::GetStyle().ItemSpacing.y);
                 DrawButton(buttons[i], alone ? full : half);
             }
 

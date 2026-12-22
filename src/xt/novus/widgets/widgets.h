@@ -68,8 +68,9 @@ enum class ButtonStyle {
 
 // `size` follows ImGui on both axes. 0 sizes to the content, -1 fills the content region,
 // and -N leaves N-1 behind.
+// A `value`, like a live count, sits on the right with the label on the left, when both fit whole.
 bool Button(const char* label, ButtonStyle style = ButtonStyle::Secondary,
-            ImVec2 size = ImVec2(0, 0), IconRef icon = {});
+            ImVec2 size = ImVec2(0, 0), IconRef icon = {}, const char* value = nullptr);
 
 // The height every inline control shares, so buttons, fields and dropdowns line up.
 [[nodiscard]] float ControlHeight();
@@ -164,6 +165,11 @@ bool ColorPicker(const char* id, float rgba[4], bool hasAlpha, const char* note 
 // Toggle's. Put a caveat about the row there rather than in a caption after it.
 bool Segmented(const char* label, int* value, const char* const* names, int count,
                const char* description = nullptr);
+
+// The same choice with no row around it, `SegmentedFieldWidth` wide, like in a card's header band. Left, Right and Enter
+// work on it from the focus ring.
+bool SegmentedField(const char* id, int* value, const char* const* names, int count);
+[[nodiscard]] float SegmentedFieldWidth(const char* const* names, int count);
 
 // Dropdown: for 5+ options, or when the labels are long.
 bool Dropdown(const char* label, int* value, const char* const* names, int count);

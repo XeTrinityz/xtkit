@@ -20,15 +20,41 @@ namespace xt
 // its old id when it moves to another page or tab.
 namespace xt::catalog
 {
+    // A live value from the game in a card's header, like your health, with a glyph before it.
+    struct Stat
+    {
+        Readout* value = nullptr;
+        std::string symbol;
+    };
+
     struct Section
     {
         std::string heading;
         // Shown live beside the heading. It isn't a row, so it never takes focus.
         Readout* status = nullptr;
+        // Shown live on the right of the header, after any status. Neither is a row.
+        std::vector<Stat> stats;
+        // A choice that sets what the card's rows do, like Refill or Empty. It sits in the header in the keyboard and
+        // mouse layout, and as the card's first row on a pad.
+        Choice* mode = nullptr;
         std::vector<Feature*> rows;
         // The card's icon by name, like "shield", and its hue, like "rose", for layouts that show them. Empty picks one.
         std::string symbol;
         std::string tone;
+
+        // Adds a live value to the header, like Show(health, "heart"). The readout is read the way any readout is, while
+        // the menu is open.
+        Section& Show(Readout* value, std::string glyph)
+        {
+            stats.push_back({value, std::move(glyph)});
+            return *this;
+        }
+
+        Section& Mode(Choice* choice)
+        {
+            mode = choice;
+            return *this;
+        }
 
         // Gives the card its glyph and hue, like Look("shield", "rose").
         Section& Look(std::string glyph, std::string hue)

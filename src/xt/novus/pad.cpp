@@ -203,7 +203,12 @@ namespace xt::novus::pad
                 const auto& tab = pages[level.page].tabs[level.tab];
                 const auto add = [&](const catalog::Section& section) {
                     bool headed = false;
-                    for (xt::Feature* row : section.rows)
+                    // A pad can't reach the header, so a card's mode is its first row.
+                    std::vector<xt::Feature*> rows;
+                    if (section.mode)
+                        rows.push_back(section.mode);
+                    rows.insert(rows.end(), section.rows.begin(), section.rows.end());
+                    for (xt::Feature* row : rows)
                     {
                         if (Hidden(row))
                             continue;
@@ -1861,6 +1866,17 @@ namespace xt::novus::pad
                         DrawIconTile(dl, ImVec2(a.x + S(12), cy - tile * 0.5f), ImVec2(a.x + S(12) + tile, cy + tile * 0.5f),
                             look::ToneOf(*entry.section), look::IconOf(*entry.section), S(10));
                         float headingRight = b.x - S(14);
+                        for (auto stat = entry.section->stats.rbegin(); stat != entry.section->stats.rend(); ++stat)
+                        {
+                            const std::string value = stat->value ? stat->value->ValueText() : std::string();
+                            if (value.empty())
+                                continue;
+                            headingRight -= TextRight(dl, value, headingRight, cy, S(CaptionSize), t.color.ink, Weight::Medium) +
+                                            S(6);
+                            DrawIconCentred(dl, look::Glyph(stat->symbol), ImVec2(headingRight - S(8), cy), S(16),
+                                t.color.inkMute, 1.3f);
+                            headingRight -= S(16) + S(14);
+                        }
                         if (entry.section->status)
                             headingRight -= TextRight(dl, entry.section->status->ValueText(), headingRight, cy, S(CaptionSize),
                                                 t.color.inkMute, Weight::Medium) +
