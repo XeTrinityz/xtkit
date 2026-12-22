@@ -29,6 +29,30 @@ namespace xt::scan
     // The first match of the pattern between `from` and `from + window`, which must lie in .text.
     std::optional<uintptr_t> Near(uintptr_t from, size_t window, std::string_view pattern);
 
+    // Find, with a warning in the log on a miss. `what` names the thing looked for and `loss` says what stops working
+    // without it, like "scan: weapon dirt not found, Always Clean won't work".
+    std::optional<uintptr_t> Need(std::string_view what, std::string_view pattern, std::string_view loss);
+
+    // Global, with the same warning in place of its own lines.
+    std::optional<uintptr_t> NeedGlobal(std::string_view what, std::string_view pattern, int dispOffset, int length,
+        std::string_view loss);
+
+    // Every 8-byte slot in the exe's .rdata that holds `value`, like each vtable that lists a function.
+    std::vector<uintptr_t> Pointers(uintptr_t value);
+
+    // How many Need and NeedGlobal calls there were so far and how many of them missed, for a line in the log once a
+    // mod has looked for everything.
+    struct Tally
+    {
+        int needed = 0;
+        int missed = 0;
+    };
+    Tally Needed();
+
+    // Whether a Need or NeedGlobal for `what` missed, so a row that depends on it can lock. Any thread, and cheap while
+    // nothing has missed.
+    bool Missed(std::string_view what);
+
     bool InText(uintptr_t address);
     uintptr_t ImageBase();
 }

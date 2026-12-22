@@ -1,7 +1,9 @@
 #include "xt/core/scan.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <windows.h>
@@ -18,19 +20,35 @@ namespace xt::scan
             const uint8_t* end = nullptr;
         };
 
+        std::atomic<int> needed = 0;
+        std::atomic<int> missed = 0;
+        std::mutex missLock;
+        std::vector<std::string> misses;
+
+        void Miss(std::string_view what)
+        {
+            std::scoped_lock guard(missLock);
+            misses.emplace_back(what);
+            ++missed;
+        }
+
+        // One of the exe's sections by name, or an empty range.
+        Range Section(const char* name)
+        {
+            const auto base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
+            const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+            const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+            const auto* section = IMAGE_FIRST_SECTION(nt);
+            for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section)
+                if (std::strncmp(reinterpret_cast<const char*>(section->Name), name, IMAGE_SIZEOF_SHORT_NAME) == 0)
+                    return Range{base + section->VirtualAddress,
+                        base + section->VirtualAddress + section->Misc.VirtualSize};
+            return Range{};
+        }
+
         const Range& Text()
         {
-            static const Range range = [] {
-                const auto base = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
-                const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-                const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-                const auto* section = IMAGE_FIRST_SECTION(nt);
-                for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section)
-                    if (std::memcmp(section->Name, ".text", 6) == 0)
-                        return Range{base + section->VirtualAddress,
-                            base + section->VirtualAddress + section->Misc.VirtualSize};
-                return Range{};
-            }();
+            static const Range range = Section(".text");
             return range;
         }
 
@@ -214,5 +232,69 @@ namespace xt::scan
 
         log::Info("scan {} at +{:#x} ({} hits)", name, target - ImageBase(), hits.size());
         return target;
+    }
+
+    std::optional<uintptr_t> Need(std::string_view what, std::string_view pattern, std::string_view loss)
+    {
+        ++needed;
+        int matches = 0;
+        const auto found = Find(pattern, &matches);
+        if (found)
+            return found;
+        Miss(what);
+        if (matches == 0)
+            log::Warn("scan: {} not found, {}", what, loss);
+        else
+            log::Warn("scan: {} matched {} times, {}", what, matches, loss);
+        return std::nullopt;
+    }
+
+    std::optional<uintptr_t> NeedGlobal(std::string_view what, std::string_view pattern, int dispOffset, int length,
+        std::string_view loss)
+    {
+        ++needed;
+        const auto hits = All(pattern);
+        std::optional<uintptr_t> target;
+        if (!hits.empty())
+        {
+            target = Rip(hits[0], dispOffset, length);
+            for (const auto hit : hits)
+                if (Rip(hit, dispOffset, length) != *target)
+                {
+                    target.reset();
+                    break;
+                }
+        }
+        if (target)
+            return target;
+        Miss(what);
+        if (hits.empty())
+            log::Warn("scan: {} not found, {}", what, loss);
+        else
+            log::Warn("scan: {} names more than one address, {}", what, loss);
+        return std::nullopt;
+    }
+
+    std::vector<uintptr_t> Pointers(uintptr_t value)
+    {
+        std::vector<uintptr_t> found;
+        const Range data = Section(".rdata");
+        for (auto at = data.begin; at && at + sizeof(value) <= data.end; at += sizeof(value))
+            if (std::memcmp(at, &value, sizeof(value)) == 0)
+                found.push_back(reinterpret_cast<uintptr_t>(at));
+        return found;
+    }
+
+    Tally Needed()
+    {
+        return {needed.load(), missed.load()};
+    }
+
+    bool Missed(std::string_view what)
+    {
+        if (missed.load(std::memory_order_relaxed) == 0)
+            return false;
+        std::scoped_lock guard(missLock);
+        return std::find(misses.begin(), misses.end(), what) != misses.end();
     }
 }
