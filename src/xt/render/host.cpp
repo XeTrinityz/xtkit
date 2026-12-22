@@ -10,6 +10,7 @@
 #include <imgui_impl_win32.h>
 
 #include "xt/core/log.h"
+#include "xt/features/catalog.h"
 #include "xt/input/actions.h"
 #include "xt/input/oscursor.h"
 #include "xt/input/dinput.h"
@@ -213,6 +214,30 @@ namespace xt::render
         }
     }
 
+    namespace
+    {
+        // The Opacity setting, on everything the menu and its toasts drew. The mod's overlay, on the background list,
+        // keeps its own.
+        void Fade(ImDrawData* data)
+        {
+            static const auto opacity = dynamic_cast<const Slider*>(catalog::Find("settings.menu.opacity"));
+            const float share = opacity ? opacity->Value() / 100.0f : 1.0f;
+            if (!data || share >= 0.999f)
+                return;
+            const ImDrawList* background = ImGui::GetBackgroundDrawList();
+            for (ImDrawList* list : data->CmdLists)
+            {
+                if (list == background)
+                    continue;
+                for (ImDrawVert& vertex : list->VtxBuffer)
+                {
+                    const auto alpha = static_cast<float>((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) * share;
+                    vertex.col = (vertex.col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(alpha + 0.5f) << IM_COL32_A_SHIFT);
+                }
+            }
+        }
+    }
+
     void host::Present(void* surface, HWND target, Maker make)
     {
         std::scoped_lock guard(lock);
@@ -293,6 +318,7 @@ namespace xt::render
         if (overlay)
             overlay(ImGui::GetBackgroundDrawList(), ImGui::GetIO().DisplaySize);
         ImGui::Render();
+        Fade(ImGui::GetDrawData());
         if (!Idle(ImGui::GetDrawData()) && !backend->Render())
         {
             log::Warn("render {} lost its device, starting over", backend->Name());

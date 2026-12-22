@@ -61,6 +61,9 @@ public:
     // `seconds` is a duration, not a time constant. Snaps on the first call.
     static float Ramp(ImGuiID id, float target, float seconds);
 
+    // The Animations setting. Off, every To, ToSnapFirst and Ramp lands on its target at once. Any thread.
+    static void SetEnabled(bool on);
+
     // Advances the frame and evicts stale entries. The shell calls it once per frame before any
     // widget runs.
     static void NewFrame(float dt);

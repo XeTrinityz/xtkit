@@ -12,6 +12,7 @@
 #include "xt/core/paths.h"
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
+#include "xt/novus/anim.h"
 
 namespace xt::pages
 {
@@ -91,7 +92,10 @@ namespace xt::pages
         auto* scale = Make<Slider>("settings.menu.scale", "Menu Scale", "How big the menu is.", 80.0f, 150.0f, 5.0f,
             100.0f, "%");
         scale->onRelease = true;
+        auto* opacity = Make<Slider>("settings.menu.opacity", "Opacity", "How solid the menu is.", 30.0f, 100.0f, 5.0f,
+            100.0f, "%");
         auto* motion = Make<Toggle>("settings.menu.motion", "Animations", "Slides and fades in the menu.", true);
+        motion->changed = [motion] { novus::Anim::SetEnabled(motion->On()); };
 
         // [keys] toggle holds it, so the row itself isn't saved. settings::Load shows the saved key on it.
         auto* openKey = Make<Choice>("settings.menu.openkey", "Open Key", "The key that opens and closes the menu.",
@@ -111,7 +115,7 @@ namespace xt::pages
         side->hidden = [] { return input::KeyboardLayout(); };
         prompts->hidden = [] { return input::KeyboardLayout(); };
 
-        for (Feature* row : {static_cast<Feature*>(scale), static_cast<Feature*>(motion),
+        for (Feature* row : {static_cast<Feature*>(scale), static_cast<Feature*>(opacity), static_cast<Feature*>(motion),
                  static_cast<Feature*>(openKey), static_cast<Feature*>(side), static_cast<Feature*>(prompts)})
             row->preference = true;
 
@@ -132,7 +136,7 @@ namespace xt::pages
         welcome->preference = true;
         welcome->options = {layout, prompts, side, done};
 
-        Add(general, "Menu", {layout, scale, motion, openKey}).Look("sliders", "blue");
+        Add(general, "Menu", {layout, scale, opacity, motion, openKey}).Look("sliders", "blue");
         Add(general, "Controller", {side, prompts}).Look("gamepad", "purple");
         AddAbout(page);
         return page;

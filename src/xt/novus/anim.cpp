@@ -1,6 +1,7 @@
 #include "xt/novus/anim.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <unordered_map>
 
@@ -16,6 +17,7 @@ struct Entry {
 std::unordered_map<ImGuiID, Entry> g_state;
 uint32_t g_frame = 0;
 float g_dt = 1.f / 60.f;
+std::atomic<bool> g_enabled = true;
 
 constexpr uint32_t kEvictAfterFrames = 60;
 
@@ -29,7 +31,7 @@ float Step(ImGuiID id, float target, float seconds, bool snapFirst) {
         if (snapFirst) return e.value;
     }
 
-    if (seconds <= 0.f) {
+    if (seconds <= 0.f || !g_enabled.load(std::memory_order_relaxed)) {
         e.value = target;
         return e.value;
     }
@@ -62,7 +64,7 @@ float Anim::Ramp(ImGuiID id, float target, float seconds) {
         e.value = target;
         return e.value;
     }
-    if (seconds <= 0.f) {
+    if (seconds <= 0.f || !g_enabled.load(std::memory_order_relaxed)) {
         e.value = target;
         return e.value;
     }
@@ -86,6 +88,8 @@ void Anim::NewFrame(float dt) {
                                                                     : std::next(it);
     }
 }
+
+void Anim::SetEnabled(bool on) { g_enabled = on; }
 
 void Anim::Clear() { g_state.clear(); }
 
