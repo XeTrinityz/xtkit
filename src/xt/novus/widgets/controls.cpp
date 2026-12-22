@@ -1697,7 +1697,18 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
     bool changed = false;
     if (open) {
         const float rowH = t.type.body + t.space.sm * 1.9f;
-        const float plateW = field.GetWidth();
+        const float screenW = ImGui::GetIO().DisplaySize.x;
+        const float edge = Px(6.f);
+
+        // At least as wide as the longest entry, so names aren't cut. It may
+        // outgrow the field but never the screen.
+        float widest = 0.f;
+        for (int i = 0; i < count; ++i)
+            widest = std::max(widest, MeasureText(t.type.body, names[i], nullptr, TextWeight::Semibold).x);
+        const float plateW = std::min(
+            std::max(field.GetWidth(), std::ceil(widest + t.space.sm * 2.f + t.space.xs + t.type.body + Px(8.f))),
+            screenW - edge * 2.f);
+        const float plateLeft = std::clamp(field.Min.x, edge, std::max(edge, screenW - edge - plateW));
 
         // The plate is capped and long lists scroll inside it. The cap is a share
         // of the viewport, rounded down to a whole row so it never ends mid-entry.
@@ -1717,7 +1728,7 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
         const bool below = field.Max.y + Px(6.f) + plateH < screenH;
         const float plateTop = below ? field.Max.y + Px(6.f) : field.Min.y - Px(6.f) - plateH;
 
-        ImGui::SetNextWindowPos(ImVec2(field.Min.x - margin, plateTop - margin));
+        ImGui::SetNextWindowPos(ImVec2(plateLeft - margin, plateTop - margin));
         ImGui::SetNextWindowSize(ImVec2(plateW + margin * 2.f, plateH + margin * 2.f));
 
         // ImGui's popup chrome is off and we draw our own. PopupBorderSize, not
@@ -1786,7 +1797,7 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
                                   ImVec2(rowMin.x + t.space.sm,
                                          TextTopForCentre(t.type.body, rowCentre.y)),
                                   isCurrent ? t.color.ink : t.color.inkMute, names[i],
-                                  (rowMax.x - rowMin.x) - t.space.sm * 2.f - t.type.body,
+                                  (rowMax.x - rowMin.x) - t.space.sm * 2.f - t.space.xs - t.type.body,
                                   isCurrent ? TextWeight::Semibold : TextWeight::Regular);
 
                 if (isCurrent) {
@@ -1826,11 +1837,21 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
 
 }   // namespace
 
+float DropdownFieldWidth(const char* text) {
+    const Theme& t = T();
+    // Matches the text clip in DropdownAt.
+    return std::ceil(t.space.md + MeasureText(t.type.body, Tr(text)).x + t.space.sm + t.type.body * 1.2f);
+}
+
 bool Dropdown(const char* label, int* value, const char* const* names, int count) {
     const Theme& t = T();
-    if (count <= 0) return false;
+    if (count <= 0 || !names || !value) return false;
 
-    const float fieldW = Px(180.f);
+    // Grows to show the whole selection, but the label keeps half the row.
+    // BeginRow adds lg and the field ends md short of the row, hence the difference.
+    const float fieldW = std::clamp(
+        DropdownFieldWidth(names[std::clamp(*value, 0, count - 1)]) - (t.space.lg - t.space.md), Px(180.f),
+        std::max(Px(180.f), ImGui::GetContentRegionAvail().x * 0.5f));
     const float height = RowHeight(false);
 
     Row r;

@@ -182,6 +182,8 @@ bool DropdownField(const char* id, int* value, const char* const* names, int cou
                    float width = 0.f, const char* tooltip = nullptr);
 bool DropdownField(const char* id, int* value, const std::vector<std::string>& names,
                    float width = 0.f, const char* tooltip = nullptr);
+// The field width that shows `text` whole, chevron and padding included.
+[[nodiscard]] float DropdownFieldWidth(const char* text);
 
 // Text field. ImGui::InputText only supplies IME, selection, clipboard and undo. Its frame is
 // drawn at alpha 0 and the visuals are drawn here.

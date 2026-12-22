@@ -176,11 +176,19 @@ namespace xt::novus
             const float gap = t.space.sm;
 
             const float iconW = height;
-            const float sortW = Px(SortWidth);
+            float sortW = Px(SortWidth);
+            if (browser.sort && !browser.sort->Options().empty())
+            {
+                const std::vector<std::string>& options = browser.sort->Options();
+                const int at = std::clamp(browser.sort->Index(), 0, static_cast<int>(options.size()) - 1);
+                // Wide enough for the whole sort name, within reason.
+                sortW = std::clamp(DropdownFieldWidth(options[static_cast<size_t>(at)].c_str()), sortW, Px(SortWidth * 1.5f));
+            }
             const std::string count = std::format("{} shown", browser.Shown().size());
             const float countW = MeasureText(t.type.small, count.c_str()).x;
             const float rightW = countW + t.space.md + sortW + gap + iconW * 2.0f + t.space.xs;
             float room = width - rightW - t.space.lg;
+            const float stripEnd = origin.x + room;
 
             const int categories = static_cast<int>(browser.categories.size());
             const auto nameOf = [&](int which) { return which < 0 ? std::string("All") : CategoryOf(browser, which)->name; };
@@ -219,8 +227,11 @@ namespace xt::novus
                     if (rest[i] == browser.Category())
                         picked = static_cast<int>(i) + 1;
                 }
+                // As wide as the picked name needs, up to what's left of the strip.
+                const float moreW = std::clamp(DropdownFieldWidth(names[static_cast<size_t>(picked)].c_str()), Px(MoreWidth),
+                    std::max(Px(MoreWidth), stripEnd - x));
                 ImGui::SetCursorScreenPos(ImVec2(x, origin.y));
-                if (DropdownField("##more", &picked, names, Px(MoreWidth), "More categories") && picked > 0)
+                if (DropdownField("##more", &picked, names, moreW, "More categories") && picked > 0)
                     browser.SetCategory(rest[static_cast<size_t>(picked - 1)]);
             }
 
