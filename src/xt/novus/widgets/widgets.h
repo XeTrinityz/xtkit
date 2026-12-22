@@ -137,6 +137,19 @@ bool SliderFloat(const char* label, float* value, float lo, float hi,
 void RowLockBegin(const char* reason);
 void RowLockEnd();
 
+// Leads the settings rows drawn between the two calls with a picture, like an item's own art,
+// in the ink of the row's label. With `keepRoom` a row with no picture leaves the same room, so
+// the labels in a card where only some rows have one still line up.
+void RowIconBegin(IconRef icon, bool keepRoom = false);
+void RowIconEnd();
+
+// For a widget that draws a row's label itself. The room the picture takes before text of
+// `size`, gap included, and the picture drawn in it from `pos.x`, centred on `pos.y`. Zero and
+// nothing outside RowIconBegin. In a locked row the picture fades with the control, so draw it
+// after the label.
+[[nodiscard]] float RowIconRoom(float size);
+void DrawRowIcon(ImDrawList* dl, ImVec2 pos, float size, ImU32 col);
+
 // `fmt` is a printf pattern for the readout with its unit, like "%d ms". The edit box still takes
 // a bare integer. Null means "%d".
 bool SliderInt(const char* label, int* value, int lo, int hi, const char* minText = nullptr,

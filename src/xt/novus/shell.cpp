@@ -154,15 +154,46 @@ namespace xt::novus
                 row->Step(step);
         }
 
-        void DrawRow(Feature* row, std::string_view query);
+        // Whether the row's label sits in the column a list's pictures share. A button holds its picture itself, a text
+        // field's label sits over its box and a heading stands apart, so those only make room for their own.
+        bool InColumn(const Feature* row)
+        {
+            return !dynamic_cast<const xt::Button*>(row) && !dynamic_cast<const xt::TextField*>(row) && !Opens(row);
+        }
+
+        // Whether any row in the list shows a picture. Then the ones without keep its room, so the labels line up.
+        bool Pictured(const std::vector<Feature*>& rows)
+        {
+            return std::any_of(rows.begin(), rows.end(), [](const Feature* row) {
+                return InColumn(row) && !(row->hidden && row->hidden()) && !look::IconOf(*row).Empty();
+            });
+        }
+
+        // The row's picture leads its label for as long as this lives.
+        struct PictureScope
+        {
+            PictureScope(const Feature* row, bool keepRoom)
+            {
+                RowIconBegin(look::IconOf(*row), keepRoom && InColumn(row));
+            }
+            ~PictureScope()
+            {
+                RowIconEnd();
+            }
+            PictureScope(const PictureScope&) = delete;
+            PictureScope& operator=(const PictureScope&) = delete;
+        };
+
+        void DrawRow(Feature* row, std::string_view query, bool pictures = false);
         bool DrawButton(xt::Button* button, float width, bool showValue = true);
 
         // A row's options under it, for a row with nothing of its own to open them with.
         void DrawInline(Feature* row)
         {
+            const bool pictures = Pictured(row->options);
             ImGui::Indent(T().space.md);
             for (Feature* option : row->options)
-                DrawRow(option, {});
+                DrawRow(option, {}, pictures);
             ImGui::Unindent(T().space.md);
         }
 
@@ -170,18 +201,21 @@ namespace xt::novus
         {
             if (!DisclosureBegin("##options", open, StableId(row->Id())))
                 return;
+            const bool pictures = Pictured(row->options);
             ImGui::Indent(T().space.lg);
             for (Feature* option : row->options)
-                DrawRow(option, {});
+                DrawRow(option, {}, pictures);
             ImGui::Unindent(T().space.lg);
             DisclosureEnd();
         }
 
-        void DrawRow(Feature* row, std::string_view query)
+        // `pictures` says a row beside this one has a picture, so this one keeps the room for it.
+        void DrawRow(Feature* row, std::string_view query, bool pictures)
         {
             if (!Visible(row, query))
                 return;
             const panels::IdScope scope(row->Id());
+            const PictureScope picture(row, pictures);
             const std::string& label = row->Label();
             const std::string& help = row->Help();
 
@@ -324,6 +358,7 @@ namespace xt::novus
                 return;
             bool ran = false;
             const float full = ImGui::GetContentRegionAvail().x;
+            const bool pictures = Pictured(button->options);
             for (Feature* option : button->options)
             {
                 if (option->hidden && option->hidden())
@@ -331,7 +366,7 @@ namespace xt::novus
                 if (const auto action = dynamic_cast<xt::Button*>(option))
                     ran |= DrawButton(action, full);
                 else
-                    DrawRow(option, {});
+                    DrawRow(option, {}, pictures);
             }
             // The options apart from the pair that closes the dialog, so Clear isn't read as part of it.
             Spacer(T().space.lg);
@@ -370,7 +405,8 @@ namespace xt::novus
             const float pencil = hasOptions ? ControlHeight() : 0.0f;
             const float gap = hasOptions ? T().space.xs : 0.0f;
             const bool pressed =
-                Button(button->Label().c_str(), style, ImVec2(width - pencil - gap, 0.0f), {}, value.c_str());
+                Button(button->Label().c_str(), style, ImVec2(width - pencil - gap, 0.0f), look::IconOf(*button),
+                    value.c_str());
             const bool rightClicked = hasOptions && ImGui::IsItemClicked(ImGuiMouseButton_Right);
             bool about = ImGui::IsItemHovered();
             if (!reason.empty())
@@ -490,8 +526,9 @@ namespace xt::novus
                 const std::string status = section.status->ValueText();
                 Faint(status.c_str());
             }
+            const bool pictures = Pictured(rows);
             for (Feature* row : rows)
-                DrawRow(row, query);
+                DrawRow(row, query, pictures);
 
             if (!rows.empty() && !buttons.empty())
                 Divider();

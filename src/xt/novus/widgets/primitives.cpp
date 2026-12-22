@@ -451,8 +451,10 @@ void Overline(const char* text) {
     const float size = t.type.micro;
     const float h = OverlineHeight();
 
-    const float used =
-        DrawTracked(dl, size, ImVec2(pos.x, pos.y + (h - size) * 0.5f), t.color.inkFaint, text);
+    const float iconRoom = RowIconRoom(size);
+    DrawRowIcon(dl, ImVec2(pos.x, pos.y + h * 0.5f), size, t.color.inkFaint);
+    const float used = iconRoom + DrawTracked(dl, size, ImVec2(pos.x + iconRoom, pos.y + (h - size) * 0.5f),
+                                              t.color.inkFaint, text);
     ImGui::Dummy(ImVec2(used, h));
 }
 

@@ -70,6 +70,27 @@ const char* g_lockReason = nullptr;
 int g_lockDimFrom = -1;
 // Whether the row drawn last has the focus ring. See RowFocused.
 bool g_rowFocused = false;
+// The picture the rows being drawn lead with, and whether its room is kept. See RowIconBegin.
+IconRef g_rowIcon;
+bool g_rowIconRoom = false;
+
+// The picture is a little taller than the text it leads.
+float RowIconSide(float size) { return std::round(size * 1.4f); }
+
+// How wide an icon is at a size. A wide game picture takes up to half as much again.
+float IconWidth(const IconRef& ref, float size) {
+    return std::clamp(xt::ui::icons::Extent(ref.game, size).x, size, std::round(size * 1.5f));
+}
+
+// DrawIconRef, with a wide game picture shrunk to stay inside `width`.
+void DrawIconWithin(ImDrawList* dl, const IconRef& ref, ImVec2 centre, float size, float width,
+                    ImU32 col, float weight = 1.f) {
+    if (ref.game && xt::ui::icons::Has(ref.game)) {
+        xt::ui::icons::Draw(ref.game, centre, size, col, width, dl);
+    } else {
+        DrawIconRef(dl, ref, centre, size, col, weight);
+    }
+}
 
 void MarkLockDim(ImDrawList* dl) {
     if (g_lockReason && g_lockDimFrom < 0) g_lockDimFrom = dl->VtxBuffer.Size;
@@ -167,11 +188,17 @@ bool SubControl(const ImRect& bb, ImGuiID id, bool* hovered, bool* held,
     return ImGui::ButtonBehavior(bb, id, hovered, held, flags);
 }
 
+// Where the ink of a row label drawn from `top` is centred, for the picture beside it.
+float LabelCentre(float top) {
+    return top - TextTopForCentre(T().type.h2, 0.f, TextWeight::Medium);
+}
+
 // Draw a row label, clipped so it can never run underneath its own control.
 // A locked row puts its label at the top with the lock line under it.
 void RowLabel(const Row& r, const char* label, float activeT) {
     const Theme& t = T();
-    const float x = r.bb.Min.x + t.space.lg;
+    const float left = r.bb.Min.x + t.space.lg;
+    const float x = left + RowIconRoom(t.type.h2);
     const float limit = std::max(r.controlLeft - x - t.space.sm, Px(24.f));
 
     // TrLabel cuts the "##id" suffix before the clip measures it.
@@ -183,13 +210,15 @@ void RowLabel(const Row& r, const char* label, float activeT) {
                           limit, TextWeight::Medium);
         DrawLockLine(r.dl, ImVec2(x, top + t.type.h2 * 1.4f + t.space.xs), limit);
         MarkLockDim(r.dl);
+        DrawRowIcon(r.dl, ImVec2(left, LabelCentre(top)), t.type.h2, t.color.inkFaint);
         return;
     }
 
-    DrawStringClipped(r.dl, t.type.h2,
-                      ImVec2(x, TextTopForCentre(t.type.h2, r.bb.GetCenter().y, TextWeight::Medium)),
-                      Col::Mix(t.color.inkMute, t.color.ink, std::max(activeT, 0.55f)),
-                      visible.c_str(), limit, TextWeight::Medium);
+    const float cy = r.bb.GetCenter().y;
+    const ImU32 ink = Col::Mix(t.color.inkMute, t.color.ink, std::max(activeT, 0.55f));
+    DrawRowIcon(r.dl, ImVec2(left, cy), t.type.h2, ink);
+    DrawStringClipped(r.dl, t.type.h2, ImVec2(x, TextTopForCentre(t.type.h2, cy, TextWeight::Medium)),
+                      ink, visible.c_str(), limit, TextWeight::Medium);
 }
 
 // Field chrome for NumberField, Dropdown and TextField. A low white wash, not
@@ -249,7 +278,7 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, con
     const bool labelled = !visible.empty();
     const float textW = labelled ? ButtonLabelWidth(text) : 0.f;
 
-    const float labelGlyph = icon.Empty() ? 0.f : Px(16.f);
+    const float labelGlyph = icon.Empty() ? 0.f : IconWidth(icon, Px(16.f));
     const float iconGap = (icon.Empty() || !labelled) ? 0.f : t.space.sm;
 
     // Zero width measures the label. Negative stretches, as in ImGui. -1 fills
@@ -264,8 +293,9 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, con
 
     // From the shorter side, so a wide icon-only button keeps a glyph that fits.
     const float iconSize = icon.Empty() ? 0.f
-                           : labelled   ? labelGlyph
+                           : labelled   ? Px(16.f)
                                         : std::min(actual.x, actual.y) * 0.55f;
+    const float iconW = labelled ? labelGlyph : iconSize;
 
     const ImRect bb(w->DC.CursorPos, w->DC.CursorPos + actual);
     ImGui::ItemSize(actual);
@@ -343,15 +373,15 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, con
                         textW + labelGlyph + iconGap + valueNeeds + t.space.md + Px(16.f) * 2.f <= actual.x;
     const float valueW = valued ? valueNeeds : 0.f;
     const float room = std::max(actual.x - Px(16.f) * 2.f - (valued ? valueW + t.space.md : 0.f), Px(8.f));
-    const float drawTextW = std::min(textW, std::max(room - iconSize - iconGap, 0.f));
+    const float drawTextW = std::min(textW, std::max(room - iconW - iconGap, 0.f));
 
-    const float contentW = drawTextW + iconSize + iconGap;
+    const float contentW = drawTextW + iconW + iconGap;
     float x = valued ? min.x + Px(16.f) : min.x + ((max.x - min.x) - contentW) * 0.5f;
     const float cy = (min.y + max.y) * 0.5f;
 
     if (!icon.Empty()) {
-        DrawIconRef(dl, icon, ImVec2(x + iconSize * 0.5f, cy), iconSize, labelCol, 1.1f);
-        x += iconSize + iconGap;
+        DrawIconWithin(dl, icon, ImVec2(x + iconW * 0.5f, cy), iconSize, iconW, labelCol, 1.1f);
+        x += iconW + iconGap;
     }
 
     // Centred on the ink so it lines up with the icon. See TextTopForCentre.
@@ -469,8 +499,9 @@ bool Toggle(const char* label, bool* value, const char* description, bool* expan
 
     // Worked out before the row opens, since the height depends on the wrap.
     const float avail = ImGui::GetContentRegionAvail().x;
+    const float iconRoom = RowIconRoom(t.type.h2);
     const float textLimit =
-        std::max(avail - t.space.lg * 2.f - controlW - t.space.md, Px(24.f));
+        std::max(avail - t.space.lg * 2.f - controlW - t.space.md - iconRoom, Px(24.f));
 
     const float height = RowHeightWrapped(description, textLimit);
 
@@ -503,18 +534,18 @@ bool Toggle(const char* label, bool* value, const char* description, bool* expan
     const float slide = std::clamp(Ease::OutBack(raw, 1.10f), -0.15f, 1.15f);
 
     const std::string visible = TrLabel(label);
-    const float labelX = r.bb.Min.x + t.space.lg;
+    const float labelX = r.bb.Min.x + t.space.lg + iconRoom;
     const bool twoLines = description || g_lockReason;
     const float labelY =
         twoLines ? r.bb.Min.y + t.space.md
                  : TextTopForCentre(t.type.h2, r.bb.GetCenter().y, TextWeight::Medium);
+    const ImU32 ink = g_lockReason ? t.color.inkFaint
+                                   : Col::Mix(t.color.inkMute, t.color.ink,
+                                              std::max({on, r.hoverT, 0.55f}));
 
     // Only the description wraps. A label is a few words and is clipped.
-    DrawStringClipped(r.dl, t.type.h2, ImVec2(labelX, labelY),
-                      g_lockReason ? t.color.inkFaint
-                                   : Col::Mix(t.color.inkMute, t.color.ink,
-                                              std::max({on, r.hoverT, 0.55f})),
-                      visible.c_str(), textLimit, TextWeight::Medium);
+    DrawStringClipped(r.dl, t.type.h2, ImVec2(labelX, labelY), ink, visible.c_str(), textLimit,
+                      TextWeight::Medium);
 
     const ImVec2 descPos(labelX, labelY + t.type.h2 * 1.4f + t.space.xs);
     if (g_lockReason) {
@@ -524,6 +555,7 @@ bool Toggle(const char* label, bool* value, const char* description, bool* expan
                     TextWeight::Regular, kDescLeading);
     }
     MarkLockDim(r.dl);
+    DrawRowIcon(r.dl, ImVec2(labelX - iconRoom, LabelCentre(labelY)), t.type.h2, ink);
 
     // The caret points down while shut and flips up as it opens. Stroked by hand
     // like Dropdown's, which is crisper than an atlas glyph at this size.
@@ -905,6 +937,31 @@ void RowLockEnd() {
     if (g_lockDimFrom >= 0) DimEnd(g_lockDimFrom, 0.45f);
     g_lockReason = nullptr;
     g_lockDimFrom = -1;
+}
+
+void RowIconBegin(IconRef icon, bool keepRoom) {
+    g_rowIcon = icon;
+    g_rowIconRoom = keepRoom || !icon.Empty();
+}
+
+void RowIconEnd() {
+    g_rowIcon = {};
+    g_rowIconRoom = false;
+}
+
+float RowIconRoom(float size) {
+    return g_rowIconRoom ? RowIconSide(size) + T().space.sm : 0.f;
+}
+
+void DrawRowIcon(ImDrawList* dl, ImVec2 pos, float size, ImU32 col) {
+    const float side = RowIconSide(size);
+    // A coloured picture only takes the tint's alpha, so a locked label's faint ink would leave
+    // it bright. A locked row's picture is drawn lit instead and fades with the row's control.
+    if (g_lockReason) {
+        MarkLockDim(dl);
+        col = T().color.ink;
+    }
+    DrawIconWithin(dl, g_rowIcon, ImVec2(pos.x + side * 0.5f, pos.y), side, side, col);
 }
 
 bool SliderHeld() { return g_sliderHeld; }
@@ -1495,8 +1552,9 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
     // label for the row below. Translated up front since the height depends on
     // the wrap.
     description = (description && *description && !g_lockReason) ? Tr(description) : nullptr;
+    const float iconRoom = RowIconRoom(t.type.h2);
     const float textLimit = std::max(
-        ImGui::GetContentRegionAvail().x - t.space.lg * 2.f - groupW - t.space.md, Px(24.f));
+        ImGui::GetContentRegionAvail().x - t.space.lg * 2.f - groupW - t.space.md - iconRoom, Px(24.f));
     const float height = description ? RowHeightWrapped(description, textLimit) : RowHeight(false);
 
     Row r;
@@ -1516,8 +1574,9 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
     if (description) {
         // Top-aligned here. RowLabel centres, which only suits one line.
         const std::string visible = TrLabel(label);
-        const float labelX = r.bb.Min.x + t.space.lg;
+        const float labelX = r.bb.Min.x + t.space.lg + iconRoom;
         const float labelY = r.bb.Min.y + t.space.md;
+        DrawRowIcon(r.dl, ImVec2(labelX - iconRoom, LabelCentre(labelY)), t.type.h2, t.color.ink);
         DrawStringClipped(r.dl, t.type.h2, ImVec2(labelX, labelY), t.color.ink, visible.c_str(),
                           textLimit, TextWeight::Medium);
         WrappedText(r.dl, description, t.type.small,
@@ -1868,7 +1927,8 @@ bool Dropdown(const char* label, int* value, const char* const* names, int count
     // label keeps half the row, and so does a locked one for its reason.
     // BeginRow adds lg and the field ends md short of the row, hence the difference.
     const float rowW = ImGui::GetContentRegionAvail().x;
-    const float labelW = MeasureText(t.type.h2, TrLabel(label).c_str(), nullptr, TextWeight::Medium).x;
+    const float labelW = RowIconRoom(t.type.h2) +
+                         MeasureText(t.type.h2, TrLabel(label).c_str(), nullptr, TextWeight::Medium).x;
     const float spare = g_lockReason ? 0.f : rowW - labelW - t.space.lg * 2.f - t.space.sm - Px(1.f);
     const float fieldW = std::clamp(
         DropdownFieldWidth(names[std::clamp(*value, 0, count - 1)]) - (t.space.lg - t.space.md), Px(180.f),
@@ -1971,12 +2031,20 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
     const char* visibleEnd = suffix ? suffix : label + std::strlen(label);
     if (visibleEnd != label) {
         const std::string visible(label, visibleEnd);
+        const float iconRoom = RowIconRoom(t.type.small);
+        const ImVec2 iconAt = ImGui::GetCursorScreenPos();
+        if (iconRoom > 0.f) ImGui::Indent(iconRoom);
         Faint(visible.c_str());
         if (g_lockReason) {
             const ImVec2 at = ImGui::GetCursorScreenPos();
             const float lineH = t.type.small * kDescLeading;
             DrawLockLine(w->DrawList, at, ImGui::GetContentRegionAvail().x);
             ImGui::Dummy(ImVec2(0.f, lineH));
+        }
+        if (iconRoom > 0.f) {
+            ImGui::Unindent(iconRoom);
+            DrawRowIcon(w->DrawList, ImVec2(iconAt.x, iconAt.y + SmallLineHeight() * 0.5f),
+                        t.type.small, t.color.inkFaint);
         }
         ImGui::Dummy(ImVec2(0.f, t.space.xs * 0.5f));
     }

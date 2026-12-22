@@ -1933,9 +1933,11 @@ void KeyValue(const char* key, const char* value, ImU32 valueColor) {
     const float valueW =
         value ? MeasureText(t.type.small, value, nullptr, TextWeight::Medium).x : 0.f;
     const float cy = pos.y + height * 0.5f - t.type.small * 0.5f;
+    const float iconRoom = RowIconRoom(t.type.small);
 
-    DrawStringClipped(dl, t.type.small, ImVec2(pos.x, cy), t.color.inkFaint, key,
-                      size.x - valueW - t.space.md);
+    DrawRowIcon(dl, ImVec2(pos.x, pos.y + height * 0.5f), t.type.small, t.color.inkFaint);
+    DrawStringClipped(dl, t.type.small, ImVec2(pos.x + iconRoom, cy), t.color.inkFaint, key,
+                      size.x - valueW - t.space.md - iconRoom);
 
     if (value) {
         DrawString(dl, t.type.small, ImVec2(pos.x + size.x - valueW, cy),
