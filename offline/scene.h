@@ -1,0 +1,20 @@
+#pragma once
+
+#include <span>
+
+// To add a scene, write a function that works the stage and give it a line in the table at the end of menu.cpp or
+// toasts.cpp. dev/offline.ps1 runs every scene there is, each in a process of its own, so none sees what another left.
+namespace offline
+{
+    struct Scene
+    {
+        // Picks it on the command line, and names its folder of pictures.
+        const char* name;
+        // Fills the catalog before the first frame. Settings goes on after it.
+        void (*pages)();
+        void (*play)();
+    };
+
+    std::span<const Scene> MenuScenes();
+    std::span<const Scene> ToastScenes();
+}

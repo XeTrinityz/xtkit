@@ -102,7 +102,9 @@ function(xtkit_hotload target)
     target_compile_features(${target}Dev PRIVATE cxx_std_20)
 endfunction()
 
-# A stand-in game to try the kit in. Only built here, not when a mod pulls the kit in.
+# A stand-in game to try the kit in, and the menu drawn to pictures with no window. Only built here, not when a mod
+# pulls the kit in.
 if(PROJECT_IS_TOP_LEVEL)
     add_subdirectory(sandbox)
+    add_subdirectory(offline)
 endif()

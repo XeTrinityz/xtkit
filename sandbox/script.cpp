@@ -10,11 +10,12 @@
 #include <sstream>
 #include <thread>
 
-#include <wincodec.h>
+#include <objbase.h>
 
 #include <imgui.h>
 
 #include "game.h"
+#include "png.h"
 #include "xt/core/paths.h"
 #include "xt/features/catalog.h"
 #include "xt/input/actions.h"
@@ -284,28 +285,7 @@ namespace sandbox::script
             for (size_t i = 3; i < pixels.size(); i += 4)
                 pixels[i] = 255;
 
-            IWICImagingFactory* factory = nullptr;
-            IWICStream* stream = nullptr;
-            IWICBitmapEncoder* encoder = nullptr;
-            IWICBitmapFrameEncode* frame = nullptr;
-            bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                          IID_PPV_ARGS(&factory))) &&
-                      SUCCEEDED(factory->CreateStream(&stream)) &&
-                      SUCCEEDED(stream->InitializeFromFilename(file.c_str(), GENERIC_WRITE)) &&
-                      SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
-                      SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
-                      SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
-                      SUCCEEDED(frame->SetSize(static_cast<UINT>(width), static_cast<UINT>(height)));
-            WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
-            ok = ok && SUCCEEDED(frame->SetPixelFormat(&format)) &&
-                 SUCCEEDED(frame->WritePixels(static_cast<UINT>(height), static_cast<UINT>(width) * 4,
-                     static_cast<UINT>(pixels.size()), pixels.data())) &&
-                 SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
-            for (IUnknown* object : {static_cast<IUnknown*>(frame), static_cast<IUnknown*>(encoder),
-                     static_cast<IUnknown*>(stream), static_cast<IUnknown*>(factory)})
-                if (object)
-                    object->Release();
-            return ok;
+            return png::Save(pixels, width, height, file);
         }
 
         // The window's client area as the compositor has it, so a window bigger than the screen still comes out whole.

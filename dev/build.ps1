@@ -1,4 +1,5 @@
-param([string]$Preset = 'release')
+# -Target builds only that one, like xtoffline.
+param([string]$Preset = 'release', [string]$Target = '')
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = & $vswhere -latest -products * -property installationPath
@@ -12,7 +13,8 @@ Push-Location (Split-Path $PSScriptRoot)
 try {
     & $cmake --preset $Preset
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    & $cmake --build --preset $Preset
+    $only = if ($Target) { @('--target', $Target) } else { @() }
+    & $cmake --build --preset $Preset @only
     exit $LASTEXITCODE
 }
 finally {

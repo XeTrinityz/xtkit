@@ -6,6 +6,7 @@ add_executable(xtsandbox
     glyphs.cpp
     items.cpp
     pages.cpp
+    png.cpp
     script.cpp
 )
 target_link_libraries(xtsandbox PRIVATE xtkit::xtkit windowscodecs)
