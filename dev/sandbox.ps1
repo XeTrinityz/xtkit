@@ -1,6 +1,9 @@
 # Plays every sandbox script on every kind of game input and prints what failed. Each run brings the sandbox window to
-# the front for a few seconds, so don't run it while playing.
-param([string]$Only = '')
+# the front for a few seconds, so the PC can't be used while it runs. The full suite takes a long time and is for rare
+# checks. -Quick plays a few scripts on the default setup only, for a check after each change.
+param([string]$Only = '', [switch]$Quick)
+
+$quickScripts = @('smoke', 'keys-mnk', 'pad-rows', 'browser-mnk')
 
 $root = Split-Path $PSScriptRoot
 $exe = Join-Path $root 'build\release\sandbox\Release\xtsandbox.exe'
@@ -26,7 +29,8 @@ $failed = 0
 foreach ($script in Get-ChildItem (Join-Path $root 'sandbox\scripts') -Filter *.txt) {
     $name = $script.BaseName
     if ($Only -and $name -ne $Only) { continue }
-    $runs = if ($padOnly -contains $name) { @('') } else { $setups }
+    if ($Quick -and $quickScripts -notcontains $name) { continue }
+    $runs = if ($Quick -or $padOnly -contains $name) { @('') } else { $setups }
     foreach ($setup in $runs) {
         $tag = if ($setup) { ($setup -replace '--', '' -replace ' ', '-') } else { 'default' }
         $out = Join-Path $root "build\runs\$name\$tag"
