@@ -56,7 +56,7 @@ expect game key W
 expect game key A
 expect game key S
 expect game key D
-expect game key SPACE
+expect game nokey SPACE
 expect game key ESC
 expect game nokey DOWN
 expect game nokey LEFT
