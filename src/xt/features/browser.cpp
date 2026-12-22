@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <format>
 #include <memory>
 
@@ -117,7 +118,10 @@ namespace xt
             if (primary.max)
                 amount->text = [most](float value) { return value > most ? std::string("Max") : std::string(); };
         }
+        // The browser's own lock comes first, so a mod only has to lock the browser.
         const auto needs = [this]() -> std::string {
+            if (std::string why = Blocked(); !why.empty())
+                return why;
             if (!SelectedEntry())
                 return "Pick something first";
             return Locked();
@@ -132,6 +136,7 @@ namespace xt
         options = {run};
         if (amount)
             options.push_back(amount);
+        options.insert(options.end(), picks.begin(), picks.end());
         if (secondary.run)
         {
             runSecond = Make<Button>(Id() + ".second", secondary.label, secondary.help, [this] { Run(true); });
@@ -149,9 +154,11 @@ namespace xt
                 std::vector<browse::Entry> list;
                 for (const int entry : Shown())
                     list.push_back(entries[static_cast<size_t>(entry)]);
+                if (*self)
+                    (*self)->Work();
                 game::Post([row = *self, list = std::move(list), count = Count(), job = bulk[i].run] {
                     const browse::Outcome outcome = job(list, count);
-                    if (row)
+                    if (row && !outcome.pending)
                         row->Flash(outcome.text, outcome.failed);
                 });
             });
@@ -223,10 +230,25 @@ namespace xt
         });
     }
 
+    namespace
+    {
+        int64_t Now()
+        {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+    }
+
     const std::vector<int>& Browser::Shown()
     {
+        listedAt = Now();
         Refilter();
         return shown;
+    }
+
+    bool Browser::Listed() const
+    {
+        const int64_t at = listedAt;
+        return at && Now() - at < 1000;
     }
 
     int Browser::CountIn(int which) const
@@ -320,6 +342,12 @@ namespace xt
         return entry && lock ? lock(*entry) : std::string();
     }
 
+    std::vector<Feature*> Browser::More() const
+    {
+        const auto* entry = SelectedEntry();
+        return entry && more ? more(*entry) : std::vector<Feature*>();
+    }
+
     int Browser::Count() const
     {
         if (!amount)
@@ -332,13 +360,15 @@ namespace xt
     {
         const auto* entry = SelectedEntry();
         const browse::Action& action = second ? secondary : primary;
-        if (!entry || !action.run || !Locked().empty())
+        Feature* row = second ? static_cast<Feature*>(runSecond) : static_cast<Feature*>(run);
+        if (!entry || !action.run || !Locked().empty() || (row && row->Working()))
             return;
         MarkPressed();
-        Feature* row = second ? static_cast<Feature*>(runSecond) : static_cast<Feature*>(run);
+        if (row)
+            row->Work();
         game::Post([row, copy = *entry, count = Count(), job = action.run] {
             const browse::Outcome outcome = job(copy, count);
-            if (row)
+            if (row && !outcome.pending)
                 row->Flash(outcome.text, outcome.failed);
         });
     }

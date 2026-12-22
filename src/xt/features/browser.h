@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -57,6 +58,9 @@ namespace xt::browse
 
         std::string text;
         bool failed = false;
+        // The job isn't finished when the action returns, like a teleport that waits for the ground to load. Nothing
+        // is shown for it, and the mod flashes the row itself once it knows.
+        bool pending = false;
     };
 
     struct Category
@@ -117,6 +121,9 @@ namespace xt
         // Buttons for the whole list and not one entry, like Max All. The menu shows them with the browser's controls.
         // Finish adds a button here for each bulk action.
         std::vector<Button*> extras;
+        // Choices for the whole list and not one entry, like where a given item goes. The menu shows them with the
+        // browser's controls.
+        std::vector<Choice*> picks;
         // A second filter beside the categories, like Owned and Missing. Each entry names its own with Entry::state.
         std::vector<std::string> states;
         std::vector<browse::Bulk> bulk;
@@ -125,9 +132,15 @@ namespace xt
         std::function<bool(uint64_t key, ui::icons::Image& image)> art;
         // Why an entry can't be acted on right now, or empty. Render thread, for the selected entry only.
         std::function<std::string(const browse::Entry& entry)> lock;
+        // Rows for one entry alone, like a part's Health % or a stack's Repair. Render thread, for the selected entry
+        // only, asked again each frame. The mod keeps the rows alive. The menu shows them with the entry's actions.
+        std::function<std::vector<Feature*>(const browse::Entry& entry)> more;
 
         // Any thread. The whole list, taken up on the next frame.
         void Set(std::vector<browse::Entry> list);
+        // Any thread. Whether the menu drew the list in the last second, for a mod that only reads the game while its
+        // list shows.
+        bool Listed() const;
         void Sync() override;
         std::string ValueText() const override;
 
@@ -167,6 +180,8 @@ namespace xt
         const browse::Entry* SelectedEntry() const;
         // Why the selected entry can't be acted on, or empty.
         std::string Locked() const;
+        // The selected entry's own rows, or none.
+        std::vector<Feature*> More() const;
         int Count() const;
 
         // Runs an action on the selected entry on the game thread. Its result flashes on the browser.
@@ -187,6 +202,8 @@ namespace xt
     private:
         void Refilter();
 
+        // When the menu last asked for the shown list, in steady clock milliseconds.
+        std::atomic<int64_t> listedAt = 0;
         std::vector<browse::Entry> entries;
         std::vector<int> shown;
         std::vector<int> counts;
