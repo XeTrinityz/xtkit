@@ -4,6 +4,10 @@
 #include <atomic>
 #include <cmath>
 #include <utility>
+#include <vector>
+
+#include "xt/core/log.h"
+#include "xt/input/wndproc.h"
 
 namespace xt::input::camera
 {
@@ -79,6 +83,61 @@ namespace xt::input::camera
             return static_cast<float>(positive) - static_cast<float>(negative);
         }
 
+        // What the mouse's raw input was set to before the camera asked for it, to put back after.
+        bool rawAsked = false;
+        bool rawWas = false;
+        RAWINPUTDEVICE rawBefore{};
+        ULONGLONG rawChecked = 0;
+
+        // A game only asks Windows for raw mouse movement while it has the mouse to itself, and some stop once their
+        // own cursor has been out. The camera asks for it then, on the game's window, so looking around always works.
+        void AskForMouse()
+        {
+            rawChecked = GetTickCount64();
+            const HWND window = Window();
+            if (!window)
+                return;
+            UINT count = 0;
+            GetRegisteredRawInputDevices(nullptr, &count, sizeof(RAWINPUTDEVICE));
+            std::vector<RAWINPUTDEVICE> devices(count);
+            if (count)
+            {
+                const UINT got = GetRegisteredRawInputDevices(devices.data(), &count, sizeof(RAWINPUTDEVICE));
+                if (got == static_cast<UINT>(-1))
+                    return;
+                devices.resize(got);
+            }
+            const auto mouse = std::find_if(devices.begin(), devices.end(),
+                [](const RAWINPUTDEVICE& device) { return device.usUsagePage == 1 && device.usUsage == 2; });
+            // No target means whichever window has the keyboard, which is the game's.
+            if (mouse != devices.end() && (!mouse->hwndTarget || mouse->hwndTarget == window))
+                return;
+            if (!rawAsked)
+            {
+                rawWas = mouse != devices.end();
+                rawBefore = rawWas ? *mouse : RAWINPUTDEVICE{};
+            }
+            RAWINPUTDEVICE wanted{1, 2, 0, window};
+            if (!RegisterRawInputDevices(&wanted, 1, sizeof(wanted)))
+            {
+                log::Warn("camera: couldn't ask for raw mouse movement, error {}", GetLastError());
+                return;
+            }
+            if (!rawAsked)
+                log::Info("camera: the game wasn't reading raw mouse movement{}, so the camera asked for it",
+                    rawWas ? " on its window" : "");
+            rawAsked = true;
+        }
+
+        void GiveMouseBack()
+        {
+            if (!rawAsked)
+                return;
+            rawAsked = false;
+            RAWINPUTDEVICE before = rawWas ? rawBefore : RAWINPUTDEVICE{1, 2, RIDEV_REMOVE, nullptr};
+            RegisterRawInputDevices(&before, 1, sizeof(before));
+        }
+
         // The bigger of the keys and the stick, so either can drive the camera.
         float Larger(float a, float b)
         {
@@ -89,6 +148,10 @@ namespace xt::input::camera
     void SetCaptured(bool on)
     {
         captured = on;
+        if (on)
+            AskForMouse();
+        else
+            GiveMouseBack();
         mouseX = mouseY = 0;
         pads[0] = pads[1] = {};
         pressedTeleport = false;
@@ -101,6 +164,9 @@ namespace xt::input::camera
 
     Motion Take()
     {
+        // Again now and then, since the game can take its request back while the camera is on.
+        if (captured && GetTickCount64() - rawChecked > 500)
+            AskForMouse();
         const Pad& a = pads[0];
         const Pad& b = pads[1];
         const Pad pad{Larger(a.leftX, b.leftX), Larger(a.leftY, b.leftY), Larger(a.rightX, b.rightX),
