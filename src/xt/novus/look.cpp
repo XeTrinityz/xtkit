@@ -49,6 +49,11 @@ namespace xt::novus::look
         return IconRef(Icon::Sparkles);
     }
 
+    IconRef IconOf(const Feature& row)
+    {
+        return ui::icons::Has(row.icon) ? IconRef(Icon::None, row.icon) : IconRef();
+    }
+
     Tile ToneOf(const catalog::Section& section)
     {
         return ToneNamed(section.tone, section.heading);

@@ -11,6 +11,9 @@ namespace xt::novus::look
     Icon Glyph(std::string_view name);
     IconRef IconOf(const catalog::Page& page);
     IconRef IconOf(const catalog::Section& section);
+    // A row's own game picture, like an item's. Empty for a row without one and until the game's art is read, so a
+    // layout draws nothing and keeps no room for it.
+    IconRef IconOf(const Feature& row);
     // The hue the section named, or one picked from its heading that stays put.
     Tile ToneOf(const catalog::Section& section);
     // The hue `tone` names, or one picked from `name` that stays put.

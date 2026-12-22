@@ -63,6 +63,9 @@ namespace xt::novus::pad
         constexpr float CardTitleSize = 20;
         constexpr float CaptionSize = 15;
         constexpr float PromptLabelSize = 16;
+        constexpr float ArtSize = 30;
+        // As wide as a card heading's tile, which a row's picture sits under.
+        constexpr float ArtColumn = 34;
 
         enum class Kind
         {
@@ -1241,12 +1244,21 @@ namespace xt::novus::pad
         // prompts shows it whole then, and only then, so it never repeats what the row already says.
         const xt::Feature* cutFocus = nullptr;
 
-        void DrawFeature(ImDrawList* dl, xt::Feature* row, ImVec2 min, ImVec2 max, bool focused, float alpha)
+        bool HasArt(const xt::Feature* row)
+        {
+            return row && !look::IconOf(*row).Empty();
+        }
+
+        // `art` is set when a row of the card has a picture. Every row of that card then keeps the picture's column, so
+        // the labels line up with each other and with the card's title.
+        void DrawFeature(ImDrawList* dl, xt::Feature* row, ImVec2 min, ImVec2 max, bool focused, float alpha, bool art)
         {
             const Theme& t = T();
             const std::string blocked = row->Blocked();
             const bool locked = !blocked.empty();
             const float pad = S(16);
+            const float left = art ? min.x + S(12) + S(ArtColumn) + S(12) : min.x + pad;
+            const float inset = left - (min.x + pad);
             const float cy = (min.y + max.y) * 0.5f;
             const ImVec2 right(max.x - pad, cy);
             const float controlAlpha = alpha * (locked ? 0.45f : 1.0f);
@@ -1288,7 +1300,7 @@ namespace xt::novus::pad
             else if (const auto choice = dynamic_cast<xt::Choice*>(row))
             {
                 // The value gets what the label leaves. A label that leaves too little goes on two lines first.
-                const float room = right.x - (min.x + pad) - S(16);
+                const float room = right.x - left - S(16);
                 const float needs = Measure(FontOf(Weight::Medium), S(ValueSize), choice->Selected()).x + S(46);
                 float label = Measure(FontOf(Weight::Medium), S(LabelSize), row->Label()).x + S(2);
                 if (label + needs > room)
@@ -1316,19 +1328,23 @@ namespace xt::novus::pad
                 }
                 // A value gets whatever the label leaves, so a long readout isn't cut while the row has room.
                 const float labelNeeds = Measure(FontOf(Weight::Medium), S(LabelSize), row->Label()).x + S(24);
-                const float valueRoom = std::max(S(170), edge - (min.x + pad) - labelNeeds);
+                const float valueRoom = std::max(S(170), edge - left - labelNeeds);
                 const float used = text.empty() ? 0 : TextRight(dl, text, edge, cy, S(ValueSize), colour, Weight::Medium,
                                                                 Face::Body, valueRoom);
                 controlWidth = right.x - edge + used;
             }
 
             // The label, with the help or the reason it's locked under it.
-            const float labelWidth = max.x - min.x - pad * 2 - controlWidth - S(16);
+            const float labelWidth = max.x - min.x - pad * 2 - inset - controlWidth - S(16);
             const ImU32 labelColour = Col::Alpha(locked ? t.color.inkFaint : t.color.ink, alpha);
+            // A picture in its own colours only takes the alpha, so a locked one dims by that and not by the faint ink.
+            if (const IconRef icon = look::IconOf(*row); !icon.Empty())
+                ui::icons::Draw(icon.game, ImVec2(min.x + S(12) + S(ArtColumn) * 0.5f, cy), S(ArtSize),
+                    Col::Alpha(t.color.ink, controlAlpha), S(ArtColumn), dl);
             // Help shows under the label only when it fits whole. A lock reason that doesn't fit is cut short instead.
             // Either way the strip over the prompts has the focused row's in full.
             std::string under = locked ? blocked : row->Help();
-            const float underRoom = locked ? max.x - min.x - pad * 2 - S(20) : max.x - min.x - pad * 2 - controlWidth - S(16);
+            const float underRoom = locked ? max.x - min.x - pad * 2 - inset - S(20) : labelWidth;
             // A label on two lines takes the help's place.
             const bool longLabel = !locked && Measure(FontOf(Weight::Medium), S(LabelSize), row->Label()).x > labelWidth;
             if (!under.empty() && (longLabel || Measure(FontOf(Weight::Regular), S(HelpSize), under).x > underRoom))
@@ -1339,13 +1355,12 @@ namespace xt::novus::pad
                     under.clear();
             }
             if (under.empty())
-                TextLines(dl, Wrap(Weight::Medium, S(LabelSize), row->Label(), labelWidth, 2), min.x + pad, cy, S(LabelSize),
-                    S(24), labelColour);
+                TextLines(dl, Wrap(Weight::Medium, S(LabelSize), row->Label(), labelWidth, 2), left, cy, S(LabelSize), S(24),
+                    labelColour);
             else
             {
-                Text(dl, row->Label(), min.x + pad, cy - S(11), S(LabelSize), labelColour, Weight::Medium, Face::Body,
-                    labelWidth);
-                float x = min.x + pad;
+                Text(dl, row->Label(), left, cy - S(11), S(LabelSize), labelColour, Weight::Medium, Face::Body, labelWidth);
+                float x = left;
                 if (locked)
                 {
                     DrawIconCentred(dl, Icon::Lock, ImVec2(x + S(8), cy + S(12)), S(16), Col::Alpha(t.color.inkMute, alpha));
@@ -2400,9 +2415,16 @@ namespace xt::novus::pad
                     FocusRing(dl, a, b, S(12), S(2));
                 }
 
+                bool art = false;
                 for (size_t i = 0; i < entries.size(); ++i)
                 {
                     const Entry& entry = entries[i];
+                    if (entry.cardStart)
+                    {
+                        art = HasArt(entry.row);
+                        for (size_t j = i + 1; j < entries.size() && !entries[j].cardStart; ++j)
+                            art = art || HasArt(entries[j].row);
+                    }
                     const float rowTop = viewTop + placed[i].top - scroll;
                     if (rowTop + placed[i].height < viewTop - S(20) || rowTop > listBottom)
                         continue;
@@ -2426,7 +2448,7 @@ namespace xt::novus::pad
                                 a.x + S(16), cy, S(LabelSize), S(24), current ? t.color.ink : t.color.inkMute);
                     }
                     else if (entry.row)
-                        DrawFeature(dl, entry.row, a, b, static_cast<int>(i) == at, 1.0f);
+                        DrawFeature(dl, entry.row, a, b, static_cast<int>(i) == at, 1.0f, art);
                     else if (entry.heading)
                         Text(dl, entry.heading, a.x + S(16), (a.y + b.y) * 0.5f, S(CaptionSize), t.color.inkMute, Weight::SemiBold);
                     else
