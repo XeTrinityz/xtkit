@@ -29,6 +29,7 @@
 #include "xt/novus/support.h"
 #include "xt/novus/theme.h"
 #include "xt/novus/widgets/widgets.h"
+#include "xt/ui/gameart.h"
 #include "xt/ui/thumbs.h"
 
 namespace xt::novus::pad
@@ -134,6 +135,8 @@ namespace xt::novus::pad
             bool cardStart = false;
             // Which option, in a Pick level.
             int option = -1;
+            // A small heading with no section behind it.
+            const char* heading = nullptr;
         };
 
         // The pad is read from a couch, so its size follows the screen's height and not the desktop's DPI. The menu
@@ -166,6 +169,46 @@ namespace xt::novus::pad
         {
             row->Sync();
             return row->hidden && row->hidden();
+        }
+
+        // One of a browser's buttons for the whole list, not for the entry.
+        bool Extra(const xt::Browser* browser, const xt::Feature* row)
+        {
+            return browser && std::ranges::find(browser->extras, row) != browser->extras.end();
+        }
+
+        // Whether a browser's More has anything to list. The entry's own actions need an entry, the rest don't.
+        bool HasMore(const xt::Browser* browser)
+        {
+            return browser->SelectedEntry() ||
+                   std::ranges::any_of(browser->extras, [](xt::Button* extra) { return !Hidden(extra); });
+        }
+
+        // A browser's toolbar cells, left to right. The states filter sits beside the search when the browser has one.
+        std::vector<xt::Feature*> BarOf(const xt::Browser& browser)
+        {
+            std::vector<xt::Feature*> cells{browser.search};
+            if (browser.show)
+                cells.push_back(browser.show);
+            cells.push_back(browser.sort);
+            cells.push_back(browser.view);
+            return cells;
+        }
+
+        // Whether Y has a search, a category or a state to clear.
+        bool Filtered(const xt::Browser& browser)
+        {
+            return !browser.Query().empty() || browser.Category() >= 0 || browser.State() >= 0;
+        }
+
+        // The word for what Y does to a row right now, or null when it would change nothing.
+        const char* ResetWord(const xt::Feature* row)
+        {
+            if (!row || !row->Blocked().empty())
+                return nullptr;
+            if (const auto field = dynamic_cast<const xt::TextField*>(row))
+                return field->blank && !field->ValueText().empty() ? "Clear" : nullptr;
+            return row->IsDefault() ? nullptr : "Reset";
         }
 
         int OnIn(const catalog::Tab& tab)
@@ -238,10 +281,29 @@ namespace xt::novus::pad
                     }
                 break;
             case Kind::Sub:
+            {
+                const auto browser = dynamic_cast<const xt::Browser*>(level.of);
+                bool whole = false;
                 for (xt::Feature* option : level.of->options)
-                    if (!Hidden(option))
-                        entries.push_back({nullptr, level.page, level.tab, option, Focusable(option), entries.empty()});
+                {
+                    if (Hidden(option))
+                        continue;
+                    const bool extra = Extra(browser, option);
+                    // With nothing picked the entry's own actions have nothing to act on.
+                    if (browser && !extra && !browser->SelectedEntry())
+                        continue;
+                    // The buttons for the whole list get a card and a heading of their own, apart from the entry's.
+                    if (extra && !whole)
+                    {
+                        Entry heading{nullptr, level.page, level.tab, nullptr, false, true};
+                        heading.heading = "Whole list";
+                        entries.push_back(heading);
+                        whole = true;
+                    }
+                    entries.push_back({nullptr, level.page, level.tab, option, Focusable(option), entries.empty()});
+                }
                 break;
+            }
             }
             return entries;
         }
@@ -729,7 +791,9 @@ namespace xt::novus::pad
             const auto columnIn = [&](int other) {
                 return std::min(rows.first[static_cast<size_t>(other)] + column, rows.first[static_cast<size_t>(other) + 1] - 1);
             };
-            constexpr int Buttons = 3;
+            const auto bar = BarOf(*browser);
+            const int buttons = static_cast<int>(bar.size());
+            xt::Feature* cell = top.bar >= 0 && top.bar < buttons ? bar[static_cast<size_t>(top.bar)] : nullptr;
             switch (press.action)
             {
             case Action::Up:
@@ -738,7 +802,7 @@ namespace xt::novus::pad
                 if (row > 0)
                     top.focus = columnIn(row - 1);
                 else if (!press.repeat)
-                    top.bar = std::min(column, Buttons - 1);
+                    top.bar = std::min(column, buttons - 1);
                 break;
             case Action::Down:
                 if (top.bar >= 0)
@@ -751,7 +815,7 @@ namespace xt::novus::pad
             {
                 const int direction = press.action == Action::Left ? -1 : 1;
                 if (top.bar >= 0)
-                    top.bar = std::clamp(top.bar + direction, 0, Buttons - 1);
+                    top.bar = std::clamp(top.bar + direction, 0, buttons - 1);
                 else if (across > 1 && count > 0 && top.focus + direction >= rows.first[static_cast<size_t>(row)] &&
                          top.focus + direction < rows.first[static_cast<size_t>(row) + 1])
                     top.focus += direction;
@@ -760,24 +824,24 @@ namespace xt::novus::pad
             case Action::Select:
                 if (press.repeat)
                     break;
-                if (top.bar == 0)
+                if (cell == browser->search)
                     StartTyping(browser->search, false);
-                else if (top.bar == 1)
-                    stack.push_back({Kind::Pick, top.page, top.tab, browser->sort, browser->sort->Index()});
-                else if (top.bar == 2)
+                else if (cell == browser->view)
                 {
                     browser->view->Step(1);
                     top.focus = 0;
                 }
-                else if (count > 0 && browser->run->Blocked().empty())
+                else if (const auto choice = dynamic_cast<xt::Choice*>(cell))
+                    stack.push_back({Kind::Pick, top.page, top.tab, choice, choice->Index()});
+                else if (top.bar < 0 && count > 0 && browser->run->Blocked().empty())
                     Activate(browser->run, false);
                 break;
             case Action::Options:
-                if (top.bar < 0 && count > 0)
+                if (!press.repeat && HasMore(browser))
                     stack.push_back({Kind::Sub, top.page, top.tab, browser, 0});
                 break;
             case Action::Reset:
-                if (!browser->Query().empty() || browser->Category() >= 0)
+                if (Filtered(*browser))
                 {
                     browser->ClearFilters();
                     top.focus = 0;
@@ -834,8 +898,10 @@ namespace xt::novus::pad
             const int at = EntryOfFocus(entries, top.focus);
             xt::Feature* focused = at >= 0 ? entries[static_cast<size_t>(at)].row : nullptr;
             const bool usable = focused && focused->Blocked().empty();
-            // A row's options close once one runs, like a menu item. A browser entry's stay open, to spawn again.
-            const bool inSub = top.kind == Kind::Sub && !dynamic_cast<const xt::Browser*>(top.of);
+            // A row's options close once one runs, like a menu item. A browser entry's stay open, to spawn again. A
+            // button for the whole list closes them, so the list it changed is back in view.
+            const auto ofBrowser = dynamic_cast<const xt::Browser*>(top.of);
+            const bool inSub = top.kind == Kind::Sub && (!ofBrowser || Extra(ofBrowser, focused));
             if (top.kind == Kind::Pick)
             {
                 if (press.action == Action::Up || press.action == Action::Down)
@@ -901,7 +967,11 @@ namespace xt::novus::pad
                     StepRing(press.action == Action::PrevTab ? -1 : 1);
                 break;
             case Action::Reset:
-                if (usable && !focused->IsDefault())
+                if (!ResetWord(focused))
+                    break;
+                if (const auto field = dynamic_cast<xt::TextField*>(focused))
+                    field->Set({});
+                else
                     focused->Reset();
                 break;
             case Action::Options:
@@ -1115,7 +1185,11 @@ namespace xt::novus::pad
                 dl->AddLine(ImVec2(tick, right.y - S(8)), ImVec2(tick, right.y + S(8)), Col::White(0.35f * alpha), S(2));
             }
             dl->AddCircleFilled(ImVec2(fillX, right.y), S(9), Col::Alpha(Col::White(), alpha), 0);
-            TextRight(dl, slider->ValueText(), right.x, right.y, S(ValueSize), Col::Alpha(t.color.ink, alpha), Weight::Medium,
+            // A slider's own wording can be empty for the values it doesn't name, and those show the number.
+            std::string value = slider->ValueText();
+            if (value.empty())
+                value = std::format("{:g}{}", slider->Value(), slider->Unit());
+            TextRight(dl, value, right.x, right.y, S(ValueSize), Col::Alpha(t.color.ink, alpha), Weight::Medium,
                 Face::Display);
         }
 
@@ -1138,6 +1212,26 @@ namespace xt::novus::pad
             }
             DrawIconCentred(dl, Icon::ChevronLeft, ImVec2(edge - used - S(4) - chevron * 0.5f, right.y), chevron, mark, 1.3f);
             return used + (chevron + S(4)) * 2;
+        }
+
+        // How far through a list the view is, in the right gutter: a pill between two chevrons, like the other layout's
+        // scrollbar. Nothing when the list fits. An arrow with nowhere left to go dims.
+        void ScrollMark(ImDrawList* dl, float x, float top, float bottom, float scroll, float content)
+        {
+            const float most = content - (bottom - top);
+            if (most <= 1 || bottom - top < S(72))
+                return;
+            const Theme& t = T();
+            const float end = S(14);
+            const float track = bottom - top - end * 2;
+            const float pill = std::min(std::max(track * (bottom - top) / content, S(28)), track);
+            const float at = top + end + (track - pill) * std::clamp(scroll / most, 0.0f, 1.0f);
+            const float half = S(2);
+            dl->AddRectFilled(ImVec2(x - half, at), ImVec2(x + half, at + pill), Col::Alpha(t.color.accent, 0.55f), half);
+            DrawIconCentred(dl, Icon::ChevronUp, ImVec2(x, top + end * 0.5f), S(14),
+                Col::Alpha(t.color.accent, scroll > 1 ? 0.6f : 0.25f), 1.2f);
+            DrawIconCentred(dl, Icon::ChevronDown, ImVec2(x, bottom - end * 0.5f), S(14),
+                Col::Alpha(t.color.accent, scroll < most - 1 ? 0.6f : 0.25f), 1.2f);
         }
 
         // ---------------------------------------------------------------- rows
@@ -1376,8 +1470,8 @@ namespace xt::novus::pad
                     if (const xt::Browser* browser = BrowserOf(level.page, level.tab); browser && browser->Category() >= 0)
                         part += "  \xE2\x80\xBA  " + browser->categories[static_cast<size_t>(browser->Category())].name;
                 }
-                else if (const auto browser = dynamic_cast<const xt::Browser*>(level.of); browser && browser->SelectedEntry())
-                    part = browser->SelectedEntry()->name;
+                else if (const auto browser = dynamic_cast<const xt::Browser*>(level.of))
+                    part = browser->SelectedEntry() ? browser->SelectedEntry()->name : "More";
                 else if (level.kind == Kind::Sub || level.kind == Kind::Pick)
                     part = level.of->Label();
                 if (!part.empty())
@@ -1419,14 +1513,19 @@ namespace xt::novus::pad
                 if (!browser)
                     return {{Hint::Back, "Back"}};
                 if (top.bar >= 0)
-                    return {{Hint::Change, "Move"}, {Hint::Select, top.bar == 0 ? "Search" : top.bar == 1 ? "Sort" : "Switch"},
-                        {Hint::Back, "Back"}};
-                list.push_back({Hint::Move, "Move"});
+                {
+                    const auto bar = BarOf(*browser);
+                    const xt::Feature* cell = bar[static_cast<size_t>(std::min(top.bar, static_cast<int>(bar.size()) - 1))];
+                    list = {{Hint::Change, "Move"},
+                        {Hint::Select, cell == browser->search ? "Search" : cell == browser->view ? "Switch" : cell->Label()}};
+                }
+                else
+                    list.push_back({Hint::Move, "Move"});
                 if (browser->SelectedEntry() && browser->run->Blocked().empty())
                     list.push_back({Hint::Select, browser->run->Label()});
-                if (browser->SelectedEntry())
+                if (HasMore(browser))
                     list.push_back({Hint::Options, "More"});
-                if (!browser->Query().empty() || browser->Category() >= 0)
+                if (Filtered(*browser))
                     list.push_back({Hint::Reset, "Clear"});
                 list.push_back({Hint::Back, stack.size() > 1 ? "Back" : "Close"});
                 return list;
@@ -1451,8 +1550,8 @@ namespace xt::novus::pad
                                                                            : "Select";
                     list.push_back({Hint::Select, select});
                 }
-                if (usable && !button && !focused->IsDefault() && HoldsValue(focused) && !dynamic_cast<xt::Readout*>(focused))
-                    list.push_back({Hint::Reset, "Reset"});
+                if (const char* word = ResetWord(focused))
+                    list.push_back({Hint::Reset, word});
                 if (look::HasOptions(focused) && !Opens(focused))
                     list.push_back({Hint::Options, "Options"});
             }
@@ -1493,7 +1592,7 @@ namespace xt::novus::pad
             };
             if (!settle())
             {
-                std::erase_if(line, [](const Prompt& prompt) { return prompt.hint == Hint::Move; });
+                std::erase_if(line, [](const Prompt& prompt) { return prompt.label == "Move"; });
                 while (!settle() && line.size() > 1)
                     line.erase(line.end() - 2);
             }
@@ -1686,6 +1785,28 @@ namespace xt::novus::pad
         // An entry's art, or its category's tile when there is none.
         void EntryArt(ImDrawList* dl, xt::Browser& browser, const browse::Entry& entry, ImVec2 min, ImVec2 max)
         {
+            catalog::Section look = LookOf(browser, entry.category);
+            if (!entry.tone.empty())
+                look.tone = entry.tone;
+            if (entry.texture)
+            {
+                // The game's pictures are wide shapes on no tile, so one gets a quiet plate. The plate goes under the
+                // picture, but is only drawn once the picture is known to draw.
+                const float size = max.x - min.x;
+                const float inset = size * 0.1f;
+                const ThemeTile* tone = entry.tone.empty() ? nullptr : &Tone(look::ToneOf(look));
+                ImDrawListSplitter layers;
+                layers.Split(dl, 2);
+                layers.SetCurrentChannel(dl, 1);
+                const bool drawn = ui::gameart::Draw(entry.texture, ImVec2(min.x + inset, min.y + inset),
+                    ImVec2(max.x - inset, max.y - inset), tone ? tone->text : T().color.ink, dl);
+                layers.SetCurrentChannel(dl, 0);
+                if (drawn)
+                    dl->AddRectFilled(min, max, tone ? tone->soft : Col::White(0.06f), size * 0.22f);
+                layers.Merge(dl);
+                if (drawn)
+                    return;
+            }
             if (ui::thumbs::Draw(browser, entry.key, min, max, Col::White(), dl))
                 return;
             // A quiet pulsing tile while the art is read, so it doesn't flash the stand-in first.
@@ -1694,7 +1815,6 @@ namespace xt::novus::pad
                 dl->AddRectFilled(min, max, Col::White(0.04f + 0.03f * Anim::Pulse(1.2f)), (max.x - min.x) * 0.22f);
                 return;
             }
-            const catalog::Section look = LookOf(browser, entry.category);
             const IconRef icon = entry.symbol.empty() ? look::IconOf(look) : IconRef(look::Glyph(entry.symbol));
             DrawIconTile(dl, min, max, look::ToneOf(look), icon, (max.x - min.x) * 0.22f);
         }
@@ -1735,37 +1855,55 @@ namespace xt::novus::pad
             const float width = max.x - min.x;
             float y = min.y;
 
-            // The toolbar: search, sort and view.
+            // The toolbar: search, the states filter when there is one, sort and view.
             {
                 const float h = S(44);
                 const float gap = S(8);
                 const std::string query = browser->Query();
-                const std::string labels[] = {query.empty() ? std::format("Search {}", browser->CountIn(-1)) : query,
-                    browser->sort->Selected(), browser->view->Selected()};
-                const Icon glyphs[] = {Icon::Search, Icon::Sort, browser->Grid() ? Icon::Grid : Icon::List};
-                // Sort and view are as wide as their text, and search takes the rest but always shows its own.
+                const auto bar = BarOf(*browser);
+                const float gaps = gap * static_cast<float>(bar.size() - 1);
                 const auto needs = [&](const std::string& text) {
                     return std::ceil(Measure(FontOf(Weight::Medium), S(HelpSize), text).x) + S(52);
                 };
-                float viewW = 0;
-                for (const std::string& option : browser->view->Options())
-                    viewW = std::max(viewW, needs(option));
-                const float searchLeast = std::min(needs(labels[0]), S(150));
-                const float sortW = std::min(needs(labels[1]), width - gap * 2 - viewW - searchLeast);
-                const float widths[] = {width - gap * 2 - sortW - viewW, sortW, viewW};
+                const auto widest = [&](const xt::Choice* choice) {
+                    float most = 0;
+                    for (const std::string& option : choice->Options())
+                        most = std::max(most, needs(option));
+                    return most;
+                };
+                // Four cells leave the view only its glyph, which already says grid or list.
+                const bool four = browser->show != nullptr;
+                const std::string search = query.empty() ? std::format("Search {}", browser->CountIn(-1)) : query;
+                const float viewW = four ? h : widest(browser->view);
+                const float showW = four ? widest(browser->show) : 0.0f;
+                // Sort is as wide as its text, and search takes the rest but always shows its own.
+                const float fixed = gaps + viewW + showW;
+                const float sortW = std::min(needs(browser->sort->Selected()), width - fixed - std::min(needs(search), S(150)));
                 float x = left;
-                for (int i = 0; i < 3; ++i)
+                for (size_t i = 0; i < bar.size(); ++i)
                 {
-                    const ImVec2 a(x, y), b(x + widths[i], y + h);
+                    const xt::Feature* cell = bar[i];
+                    const bool isSearch = cell == browser->search, isView = cell == browser->view, isShow = cell == browser->show;
+                    const float w = isSearch ? width - fixed - sortW : isView ? viewW : isShow ? showW : sortW;
+                    const ImVec2 a(x, y), b(x + w, y + h);
+                    const float cy = (a.y + b.y) * 0.5f;
                     dl->AddRectFilled(a, b, Col::White(0.05f), S(12));
                     dl->AddRect(a, b, t.color.strokeSoft, S(12), 0, 1.0f);
-                    if (top.bar == i)
+                    if (top.bar == static_cast<int>(i))
                         FocusRing(dl, a, b, S(12), S(2));
-                    DrawIconCentred(dl, glyphs[i], ImVec2(a.x + S(20), (a.y + b.y) * 0.5f), S(18), t.color.inkMute, 1.2f);
-                    Text(dl, labels[i], a.x + S(36), (a.y + b.y) * 0.5f, S(HelpSize),
-                        i == 0 && query.empty() ? t.color.inkFaint : t.color.ink, Weight::Medium, Face::Body,
-                        widths[i] - S(44));
-                    x += widths[i] + gap;
+                    const Icon glyph = isSearch ? Icon::Search
+                                     : isShow   ? Icon::Filter
+                                     : isView   ? (browser->Grid() ? Icon::Grid : Icon::List)
+                                                : Icon::Sort;
+                    // A picked state lights its glyph, so a filtered list is plain from the toolbar.
+                    const bool lit = isShow && browser->State() >= 0;
+                    const bool bare = isView && four;
+                    DrawIconCentred(dl, glyph, ImVec2(bare ? (a.x + b.x) * 0.5f : a.x + S(20), cy), S(18),
+                        lit ? t.color.accent : bare ? t.color.ink : t.color.inkMute, 1.2f);
+                    if (!bare)
+                        Text(dl, isSearch ? search : static_cast<const xt::Choice*>(cell)->Selected(), a.x + S(36), cy, S(HelpSize),
+                            isSearch && query.empty() ? t.color.inkFaint : t.color.ink, Weight::Medium, Face::Body, w - S(44));
+                    x += w + gap;
                 }
                 y += h + S(12);
             }
@@ -1788,7 +1926,8 @@ namespace xt::novus::pad
                     const float x = a.x + S(16) + art + S(16);
                     const float right = b.x - S(16);
                     const catalog::Section look = LookOf(*browser, entry->category);
-                    const std::string times = browser->Count() > 1 ? std::format("x{}", browser->Count()) : std::string();
+                    const int doing = browser->Count();
+                    const std::string times = doing == browse::Max ? "Max" : doing > 1 ? std::format("x{}", doing) : std::string();
                     const float timesW = times.empty() ? 0.0f
                                                        : S(16) + Measure(FontOf(Weight::SemiBold, Face::Display), S(LabelSize), times,
                                                                      Face::Display).x;
@@ -2019,11 +2158,7 @@ namespace xt::novus::pad
                 Text(dl, why, (min.x + max.x) * 0.5f - extent.x * 0.5f, viewTop + S(96), S(LabelSize - 2), t.color.inkMute,
                     Weight::Medium);
             }
-            const float markX = max.x + (S(Gutter) * 0.5f);
-            if (scroll > 1)
-                DrawIconCentred(dl, Icon::ChevronUp, ImVec2(markX, viewTop + S(12)), S(16), t.color.inkMute, 1.3f);
-            if (scroll < contentHeight - viewHeight - 1)
-                DrawIconCentred(dl, Icon::ChevronDown, ImVec2(markX, listBottom - S(12)), S(16), t.color.inkMute, 1.3f);
+            ScrollMark(dl, max.x + S(Gutter) * 0.5f, viewTop, listBottom, scroll, contentHeight);
         }
 
         // The welcome's opening card: the mark and title the same as the other layout's welcome, and how to get back to
@@ -2188,7 +2323,7 @@ namespace xt::novus::pad
                         cards.push_back({cursor, 0.0f});
                         cursor += S(CardPad);
                     }
-                    const float h = entry.row || lists || picking ? itemHeight : S(SectionHead);
+                    const float h = entry.heading ? S(36) : entry.row || lists || picking ? itemHeight : S(SectionHead);
                     placed[i] = {cursor, h};
                     cursor += h;
                 }
@@ -2288,6 +2423,8 @@ namespace xt::novus::pad
                     }
                     else if (entry.row)
                         DrawFeature(dl, entry.row, a, b, static_cast<int>(i) == at, 1.0f);
+                    else if (entry.heading)
+                        Text(dl, entry.heading, a.x + S(16), (a.y + b.y) * 0.5f, S(CaptionSize), t.color.inkMute, Weight::SemiBold);
                     else
                     {
                         const float cy = (a.y + b.y) * 0.5f;
@@ -2339,13 +2476,8 @@ namespace xt::novus::pad
                 }
                 dl->PopClipRect();
 
-                // Marks in the right gutter when there's more of the list past either end.
-                const float markX = sheet.max.x - gutter * 0.5f;
-                const bool modal = confirm.row || typing.row;
-                if (scroll > 1 && !modal)
-                    DrawIconCentred(dl, Icon::ChevronUp, ImVec2(markX, viewTop + S(12)), S(16), t.color.inkMute, 1.3f);
-                if (scroll < contentHeight - viewHeight - 1 && !modal)
-                    DrawIconCentred(dl, Icon::ChevronDown, ImVec2(markX, listBottom - S(24)), S(16), t.color.inkMute, 1.3f);
+                if (!confirm.row && !typing.row)
+                    ScrollMark(dl, sheet.max.x - gutter * 0.5f, viewTop, viewTop + viewHeight, scroll, contentHeight);
             }
 
             if (confirm.row)
