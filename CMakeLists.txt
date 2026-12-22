@@ -38,6 +38,7 @@ add_library(xtkit STATIC
     src/xt/core/guard.cpp
     src/xt/core/hooks.cpp
     src/xt/core/log.cpp
+    src/xt/core/patch.cpp
     src/xt/core/paths.cpp
     src/xt/core/scan.cpp
     src/xt/core/tomlfile.cpp
@@ -62,6 +63,7 @@ add_library(xtkit STATIC
     src/xt/render/present.cpp
     src/xt/ui/icons.cpp
     src/xt/ui/gameart.cpp
+    src/xt/ui/markers.cpp
     src/xt/ui/thumbs.cpp
 )
 add_library(xtkit::xtkit ALIAS xtkit)

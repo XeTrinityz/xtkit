@@ -19,6 +19,7 @@
 #include "xt/novus/support.h"
 #include "xt/render/render.h"
 #include "xt/ui/icons.h"
+#include "xt/ui/markers.h"
 #include "xt/ui/thumbs.h"
 #include "xt/novus/menu.h"
 
@@ -315,6 +316,7 @@ namespace xt::render
             input::oscursor::Free();
         input::Tick();
         novus::menu::Frame(input::MenuOpen());
+        markers::Draw(ImGui::GetBackgroundDrawList(), ImGui::GetIO().DisplaySize);
         if (overlay)
             overlay(ImGui::GetBackgroundDrawList(), ImGui::GetIO().DisplaySize);
         ImGui::Render();
