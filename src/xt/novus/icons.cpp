@@ -825,27 +825,37 @@ void DrawIconRef(ImDrawList* dl, const IconRef& ref, ImVec2 centre, float size, 
 void DrawBrandMark(ImDrawList* dl, ImVec2 centre, float size, ImU32 from, ImU32 to) {
     if (!dl || size <= 0.f) return;
 
-    // A hex nut with a spark in it: the tinkering and the bit of magic every one of these mods is.
+    // T ? M, for "That <Game> Mod". The game is the question mark, since it's the part that changes.
     const float u = size / kGrid;
-    const float stroke = std::max(1.f, size * 0.10f);
-    const auto at = [&](float x, float y) { return ImVec2(centre.x + x * u, centre.y + y * u); };
-    {
-        const int first = dl->VtxBuffer.Size;
-        dl->PathClear();
-        for (int i = 0; i < 6; ++i) {
-            const float angle = kPi / 6.f + static_cast<float>(i) * kPi / 3.f;
-            dl->PathLineTo(at(std::cos(angle) * 9.f, std::sin(angle) * 9.f));
+    const auto at = [&](float x, float y) {
+        return ImVec2(centre.x + (x - 12.f) * u, centre.y + (y - 12.f) * u);
+    };
+    // Every corner gets a dot, not just the ends. ImGui mitres its joins, and they spike on the M's sharp turns.
+    const auto stroke = [&](std::initializer_list<ImVec2> pts, float width) {
+        const float w = width * u;
+        const ImVec2* prev = nullptr;
+        for (const ImVec2& p : pts) {
+            if (prev) dl->AddLine(at(prev->x, prev->y), at(p.x, p.y), from, w);
+            dl->AddCircleFilled(at(p.x, p.y), w * 0.5f, from, 0);
+            prev = &p;
         }
-        dl->PathStroke(from, ImDrawFlags_Closed, stroke);
-        GradientPaint(dl, first, at(0.f, -9.f), at(0.f, 9.f), from, to);
-    }
-    Pen spark;
-    spark.dl = dl;
-    spark.origin = ImVec2(centre.x - size * 0.5f, centre.y - size * 0.5f);
-    spark.unit = u;
-    spark.col = from;
-    spark.stroke = stroke;
-    Sparkle(spark, 12.f, 12.f, 4.6f);
+    };
+    const int first = dl->VtxBuffer.Size;
+
+    const float hook = 2.6f * u;
+    dl->PathClear();
+    dl->PathArcTo(at(13.9f, 6.9f), 4.1f * u, kPi, 2.f * kPi, 0);
+    dl->PathBezierCubicCurveTo(at(18.f, 10.8f), at(11.f, 9.8f), at(11.f, 14.f), 0);
+    dl->PathStroke(from, 0, hook);
+    dl->AddCircleFilled(at(9.8f, 6.9f), hook * 0.5f, from, 0);
+    dl->AddCircleFilled(at(11.f, 14.f), hook * 0.5f, from, 0);
+    dl->AddCircleFilled(at(11.f, 20.5f), 2.f * u, from, 0);
+
+    stroke({{2.5f, 2.5f}, {6.5f, 2.5f}}, 2.f);
+    stroke({{4.5f, 2.5f}, {4.5f, 11.5f}}, 2.f);
+    stroke({{16.5f, 21.5f}, {16.5f, 14.5f}, {19.f, 18.f}, {21.5f, 14.5f}, {21.5f, 21.5f}}, 2.f);
+
+    GradientPaint(dl, first, at(12.f, 0.f), at(12.f, 24.f), from, to);
 }
 
 }  // namespace xt::novus
