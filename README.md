@@ -55,9 +55,10 @@ XT_MOD({
 });
 ```
 
-The rest of `xt::Setup` is optional: `early` for hooks that must go in before the game makes its window, `loaded` for
-anything that depends on a saved setting, `ticks` for the mod's own work around the 20 Hz ticks, and `overlay` for
-markers drawn outside the menu. `xt::game::Post` runs a job on the game thread from anywhere. A loader that unloads
+The rest of `xt::Setup` is optional: `early` for hooks that must go in before the game makes its window, which runs
+inside DllMain, `settings` for the mod's own cards on the Settings page, `loaded` for anything that depends on a saved
+setting, `ticks` for the mod's own work around the 20 Hz ticks, and `overlay` for anything else drawn outside the
+menu. `xt::game::Post` runs a job on the game thread from anywhere. A loader that unloads
 mods calls the exported `xt_Shutdown`.
 
 The kit calls the mod "That <Game> Mod" and draws that title, its mark and the About page itself. Pages and cards use
@@ -92,6 +93,13 @@ doesn't know is logged at start.
 `xt::novus::menu::Show("Items", "Spawn")` puts the menu on a page's tab, like for a hotkey that opens a list.
 
 `xt::toast::Success("Saved")` and its Info, Warn and Error siblings show a short note in the corner from any thread.
+
+`xt::scan::Need` finds a pattern that must match once and logs what stops working when it doesn't.
+`xt::hooks::CreateAt` hooks a function found that way, and `xt::patch::Patch` swaps a few bytes of the game's code while
+a feature is on.
+
+`xt::markers::Set("enemies", list)` draws markers over the game, with a label, a distance fade and a bar. The mod gives
+the world positions and a projector that says where each lands on screen.
 
 A mod's overlay can draw the same button prompts the menu does, for the pad or keyboard in use, with
 `xt::novus::prompts::DrawRow`. A free camera's key hints are one call.
