@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -68,6 +69,12 @@ namespace xt
         std::string FlashText() const;
         bool FlashFailed() const;
 
+        // Any thread. Marks the row as busy with a job that ends later, like one that waits on the game. A button isn't
+        // pressed again while it's busy. Flash ends it, and so do ten seconds, so a job that never reports back can't
+        // lock its row for good.
+        void Work();
+        bool Working() const;
+
         // Render thread, every frame the row is listed, so a row can take up what another thread handed it.
         virtual void Sync()
         {
@@ -120,6 +127,7 @@ namespace xt
         mutable std::mutex labelLock;
         std::string help;
         std::atomic<uint64_t> pressedAt = 0;
+        std::atomic<uint64_t> workingSince = 0;
         mutable std::mutex flashLock;
         std::string flashText;
         bool flashFailed = false;
@@ -183,6 +191,9 @@ namespace xt
         // Names a value in place of the number and its unit, like Game at the lowest field of view. Empty shows the
         // number. Asked every frame the row is on screen, so it must be cheap. Render thread.
         std::function<std::string(float)> text;
+        // Reads a value typed the way `text` shows it, like 14:30, or nothing when it can't. Without it a typed value
+        // is a plain number. Render thread.
+        std::function<std::optional<float>(std::string_view)> parse;
         // A drag only takes hold when the slider is let go. For a value that moves the layout the slider sits in,
         // like the menu's scale, which would otherwise slide out from under the pointer.
         bool onRelease = false;

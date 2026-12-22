@@ -488,6 +488,8 @@ namespace xt
 
     void Button::Press()
     {
+        if (Working())
+            return;
         MarkPressed();
         stale = true;
         if (run)
@@ -582,6 +584,19 @@ namespace xt
             flashFailed = failed;
         }
         pressedAt = Now();
+        workingSince = 0;
+    }
+
+    void Feature::Work()
+    {
+        workingSince = std::max<uint64_t>(Now(), 1);
+    }
+
+    bool Feature::Working() const
+    {
+        constexpr uint64_t limitMs = 10000;
+        const uint64_t since = workingSince;
+        return since && Now() - since < limitMs;
     }
 
     std::string Feature::FlashText() const
