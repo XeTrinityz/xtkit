@@ -1,5 +1,7 @@
 #include "xt/input/pad.h"
 
+#include "xt/input/held.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -148,25 +150,22 @@ namespace xt::input::pad
         uint16_t merged = 0;
         // Buttons the menu acted on, hidden from the game until they are let go.
         uint16_t swallowed = 0;
-        // Whether the last read found the pad driving the menu. The left stick is the menu's then.
-        bool driving = false;
+        // The triggers as the game's last read saw them, 0 to 255, for held::Pulled. A reader that stops asking counts as
+        // letting go after StaleMs.
+        std::atomic<uint8_t> leftTrigger = 0;
+        std::atomic<uint8_t> rightTrigger = 0;
+        std::atomic<ULONGLONG> triggersAt = 0;
 
-        // The left stick as D-pad presses, the stronger axis only, so a diagonal doesn't move two ways. A direction
-        // already held lets go later than it took hold, so the edge doesn't chatter.
-        uint16_t StickButtons(float x, float y, uint16_t before)
+        void NoteTriggers(uint8_t left, uint8_t right)
         {
-            constexpr float On = 0.6f;
-            constexpr float Off = 0.4f;
-            const bool sideways = std::abs(x) > std::abs(y);
-            const float value = sideways ? x : y;
-            const uint16_t positive = sideways ? DPadRight : DPadUp;
-            const uint16_t negative = sideways ? DPadLeft : DPadDown;
-            if (value > ((before & positive) ? Off : On))
-                return positive;
-            if (-value > ((before & negative) ? Off : On))
-                return negative;
-            return 0;
+            leftTrigger = left;
+            rightTrigger = right;
+            triggersAt = GetTickCount64();
         }
+
+        // Whether the last read found the pad driving the menu. Only the D-pad moves it, so both sticks stay with the
+        // game and the player can still move.
+        bool driving = false;
 
         // Runs with the lock held on every read, after the reader put its own buttons in. A press seen by more than one
         // reader is one change in the merged mask, so it acts once and belongs to the reader that saw it first.
@@ -279,18 +278,15 @@ namespace xt::input::pad
             }
             Slot& slot = xbox[dll][user];
             slot.held = !connected ? uint16_t{0}
-                                   : static_cast<uint16_t>((state->Gamepad.wButtons & Known) |
-                                         StickButtons(state->Gamepad.sThumbLX / 32767.0f,
-                                             state->Gamepad.sThumbLY / 32767.0f, slot.held));
+                                   : static_cast<uint16_t>(state->Gamepad.wButtons & Known);
             slot.at = GetTickCount64();
             const uint16_t hidden = Update(input::Device::Xbox);
             if (connected)
             {
+                NoteTriggers(state->Gamepad.bLeftTrigger, state->Gamepad.bRightTrigger);
                 state->Gamepad.wButtons &= static_cast<WORD>(~hidden);
                 if (input::camera::Captured())
                     TakeXboxAxes(state->Gamepad);
-                else if (driving)
-                    state->Gamepad.sThumbLX = state->Gamepad.sThumbLY = 0;
             }
             return result;
         }
@@ -350,17 +346,14 @@ namespace xt::input::pad
             auto* buttons = static_cast<uint32_t*>(data);
             // The sticks come right after the buttons, 0 to 255 with 128 at rest and up at 0.
             auto* axes = static_cast<uint8_t*>(data) + sizeof(uint32_t);
-            const auto stick = [](uint8_t value) { return (static_cast<float>(value) - 128.0f) / 127.0f; };
-            const uint16_t before = found == sony.end() ? uint16_t{0} : found->second.held;
-            const auto held = static_cast<uint16_t>(FromSony(*buttons) | StickButtons(stick(axes[0]), -stick(axes[1]), before));
+            const auto held = FromSony(*buttons);
             if (found == sony.end())
                 log::Info("PlayStation pad handle {} reading", handle);
             sony[handle] = {held, GetTickCount64()};
             *buttons &= ~ToSony(Update(input::Device::PlayStation));
+            NoteTriggers(axes[4], axes[5]);
             if (input::camera::Captured())
                 TakeSonyAxes(axes);
-            else if (driving)
-                axes[0] = axes[1] = 128;
             return result;
         }
 
@@ -406,7 +399,7 @@ namespace xt::input::pad
         std::jthread poller;
 
         // DualShock 4 and DualSense number their buttons the same way.
-        uint16_t FromDirect(const DIJOYSTATE& state, uint16_t before)
+        uint16_t FromDirect(const DIJOYSTATE& state)
         {
             constexpr std::pair<int, uint16_t> Map[] = {{0, X}, {1, A}, {2, B}, {3, Y}, {4, LB}, {5, RB}, {9, Start},
                 {10, LeftStick}, {11, RightStick}, {13, Back}};
@@ -427,8 +420,7 @@ namespace xt::input::pad
                 if (hat >= 22500 && hat <= 31500)
                     result |= DPadLeft;
             }
-            const auto axis = [](LONG value) { return (static_cast<float>(value) - 32767.5f) / 32767.5f; };
-            return static_cast<uint16_t>(result | StickButtons(axis(state.lX), -axis(state.lY), before));
+            return result;
         }
 
         BOOL CALLBACK AddDirectPad(const DIDEVICEINSTANCEW* found, void*)
@@ -499,7 +491,7 @@ namespace xt::input::pad
                 pad->misses = 0;
                 std::scoped_lock hold(lock);
                 Slot& slot = sony[pad->handle];
-                slot = {FromDirect(state, slot.held), GetTickCount64()};
+                slot = {FromDirect(state), GetTickCount64()};
                 Update(input::Device::PlayStation);
                 ++pad;
             }
@@ -570,5 +562,15 @@ namespace xt::input::pad
     void Rescan()
     {
         lookForPads = true;
+    }
+}
+
+namespace xt::input::held
+{
+    bool Pulled(Trigger trigger)
+    {
+        if (!Focused() || GetTickCount64() - pad::triggersAt.load() > pad::StaleMs)
+            return false;
+        return (trigger == Trigger::Left ? pad::leftTrigger.load() : pad::rightTrigger.load()) > 127;
     }
 }

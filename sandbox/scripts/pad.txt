@@ -17,6 +17,7 @@ wait 200
 shot down3
 expect game nopad DOWN
 
+# The left stick stays with the game, so this doesn't move the menu.
 stick 0 -1 150
 wait 200
 shot stick1

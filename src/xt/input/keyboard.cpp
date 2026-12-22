@@ -8,6 +8,7 @@
 #include <imgui.h>
 
 #include "xt/input/actions.h"
+#include "xt/input/held.h"
 #include "xt/input/wndproc.h"
 #include "xt/render/render.h"
 
@@ -292,5 +293,15 @@ namespace xt::input::keyboard
     {
         return wantsText;
     }
+}
 
+namespace xt::input::held
+{
+    bool Key(UINT key)
+    {
+        if (!key || key >= 256 || !Focused())
+            return false;
+        std::scoped_lock guard(keyboard::lock);
+        return keyboard::Held(key);
+    }
 }
