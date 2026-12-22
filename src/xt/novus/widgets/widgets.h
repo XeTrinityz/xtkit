@@ -570,9 +570,6 @@ bool ActionCard(const char* id, IconRef icon, const char* title, const char* des
                 const char* buttonLabel, Tile tone = Tile::Blue, const char* tag = nullptr,
                 bool disabled = false, bool danger = false, float width = 0.f);
 
-// One activity log line. A tile, the message and a timestamp under it.
-void LogRow(IconRef icon, Tile tone, const char* message, const char* timestamp);
-
 // Indicators
 
 // A soft outlined chip for standing facts, with the icon in the hue's text tint.

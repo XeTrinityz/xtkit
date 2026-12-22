@@ -2090,66 +2090,6 @@ bool ActionCard(const char* id, IconRef icon, const char* title, const char* des
     return pressed;
 }
 
-// A tile, the message and an optional timestamp, centred on the row so a one-line row
-// doesn't have its tile floating above the text.
-void LogRow(IconRef icon, Tile tone, const char* message, const char* timestamp) {
-    // Usually already translated by Notify::Post. Asked again for records replayed from
-    // before a language change.
-    message = Tr(message);
-
-    const Theme& t = T();
-    ImGuiWindow* w = ImGui::GetCurrentWindow();
-    if (w->SkipItems) return;
-
-    const float width = ImGui::GetContentRegionAvail().x;
-    const float padX = t.space.md;
-    const float padY = t.space.md;
-    const float tile = Px(36.f);
-    const float gap = t.space.md;
-    const float textLeft = padX + tile + gap;
-    const float textW = std::max(width - textLeft - padX, Px(40.f));
-
-    // The timestamp runs on a 1.4 line box, a few pixels below the message.
-    constexpr float kStampLead = 1.4f;
-    const float stampGap = Px(4.f);
-    const float msgH = std::max(WrappedTextHeight(message, t.type.body, textW), t.type.body * 1.375f);
-    const float stampH = timestamp ? stampGap + t.type.mono * kStampLead : 0.f;
-    const float blockH = msgH + stampH;
-    const float height = padY + std::max(tile, blockH) + padY;
-
-    const ImVec2 origin = w->DC.CursorPos;
-    const ImVec2 max(origin.x + width, origin.y + height);
-    ImDrawList* dl = w->DrawList;
-
-    GlassRect(dl, origin, max, t.radius.md);
-
-    const float cy = origin.y + height * 0.5f;
-    // 0.74, not the tile default. The severity marks are bare, and a bare mark has to be
-    // larger to hold the same weight in the square.
-    DrawIconTile(dl, ImVec2(origin.x + padX, cy - tile * 0.5f),
-                 ImVec2(origin.x + padX + tile, cy + tile * 0.5f), tone, icon, Px(10.f), 0.f,
-                 0.74f);
-
-    const float textTop = cy - blockH * 0.5f;
-    WrappedText(dl, message, t.type.body, ImVec2(origin.x + textLeft, textTop), textW,
-                t.color.ink);
-
-    if (timestamp && *timestamp) {
-        // Glyph and digits share one midline, so the clock can't ride high.
-        const float glyph = Px(15.f);
-        const float mid = textTop + msgH + stampGap + t.type.mono * kStampLead * 0.5f;
-        const float x = origin.x + textLeft;
-        // The clock is in accent. It's the one spot of colour that keeps a wall of grey rows
-        // from going flat.
-        DrawIconRef(dl, icons::Timer, ImVec2(x + glyph * 0.5f, mid), glyph, t.color.accent, 1.1f);
-        DrawString(dl, t.type.mono,
-                   ImVec2(x + glyph + Px(5.f), TextTopForCentre(t.type.mono, mid)),
-                   t.color.inkFaint, timestamp);
-    }
-
-    ImGui::Dummy(ImVec2(width, height));
-}
-
 void StatTile(const char* caption, const char* value, IconRef icon, ImU32 accent, float width) {
     // Both are asked. The value is usually a formatted figure that just misses the catalog.
     caption = Tr(caption);

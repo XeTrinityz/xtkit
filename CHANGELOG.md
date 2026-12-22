@@ -4,6 +4,11 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 
 ## Unreleased
 
+### Mod changes
+
+- `xt::novus::Notify::Post` takes a kind, a title and a text. The `Info`, `Success`, `Warn` and `Error` next to it,
+  `ToastField`, the toast history and the `LogRow` widget are gone. Nothing changes for a mod that uses `xt::toast`.
+
 ### Changes
 
 - `markers::Marker::glyph` draws a marker as a round pin with a glyph, and `spent` greys it out. Markers without one look

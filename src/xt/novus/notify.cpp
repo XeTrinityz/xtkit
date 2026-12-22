@@ -5,8 +5,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <ctime>
-#include <deque>
 #include <format>
 #include <mutex>
 #include <string>
@@ -57,9 +55,6 @@ struct Toast {
 std::mutex g_mutex;
 std::vector<Posted> g_posted;    // waiting for the next frame
 std::vector<Toast> g_toasts;     // newest first
-std::deque<ToastRecord> g_history;
-uint64_t g_nextId = 1;
-uint64_t g_historyRev = 0;
 
 // The menu on screen, from Anchor, and which corner takes over once the window closes. A pad's
 // sheet has its side in the settings.
@@ -84,13 +79,22 @@ constexpr std::chrono::milliseconds kSameMoment{120};
 // As long as a pressed row pulses.
 constexpr float kPulse = 0.7f;
 
-// Wall clock time so a log row can be matched to real time. Formatted once at post.
-std::string StampNow() {
-    const auto now = std::chrono::system_clock::now();
-    const std::time_t tt = std::chrono::system_clock::to_time_t(now);
-    std::tm local{};
-    if (localtime_s(&local, &tt) != 0) return {};
-    return std::format("{:02}:{:02}:{:02}", local.tm_hour, local.tm_min, local.tm_sec);
+Tile ToneForKind(ToastKind k) {
+    switch (k) {
+        case ToastKind::Success: return Tile::Emerald;
+        case ToastKind::Warning: return Tile::Amber;
+        case ToastKind::Error: return Tile::Rose;
+        default: return Tile::Blue;
+    }
+}
+
+const IconRef& IconForKind(ToastKind k) {
+    switch (k) {
+        case ToastKind::Success: return icons::Success;
+        case ToastKind::Warning: return icons::Warning;
+        case ToastKind::Error: return icons::Error;
+        default: return icons::Info;
+    }
 }
 
 // Time to notice it and read it, and more when something went wrong.
@@ -419,45 +423,21 @@ Toast* Pointed() {
 
 }  // namespace
 
-Tile ToneForKind(ToastKind k) {
-    switch (k) {
-        case ToastKind::Success: return Tile::Emerald;
-        case ToastKind::Warning: return Tile::Amber;
-        case ToastKind::Error: return Tile::Rose;
-        default: return Tile::Blue;
-    }
-}
-
-const IconRef& IconForKind(ToastKind k) {
-    switch (k) {
-        case ToastKind::Success: return icons::Success;
-        case ToastKind::Warning: return icons::Warning;
-        case ToastKind::Error: return icons::Error;
-        default: return icons::Info;
-    }
-}
-
 void Notify::Post(ToastKind kind, std::string title, std::string text) {
-    const auto flat = [&] { return title.empty() ? text : title + ": " + text; };
-    // Every toast also goes to the log so a screenshot and the log agree.
+    // Every toast also goes to the log so a screenshot and the log agree. It keeps the English so
+    // whoever debugs it can read it.
+    const std::string flat = title.empty() ? text : title + ": " + text;
     switch (kind) {
-        case ToastKind::Error: Log::Error(Cat::Ui, "{}", flat()); break;
-        case ToastKind::Warning: Log::Warn(Cat::Ui, "{}", flat()); break;
-        default: Log::Info(Cat::Ui, "{}", flat()); break;
+        case ToastKind::Error: Log::Error(Cat::Ui, "{}", flat); break;
+        case ToastKind::Warning: Log::Warn(Cat::Ui, "{}", flat); break;
+        default: Log::Info(Cat::Ui, "{}", flat); break;
     }
 
-    // Translated here since a toast is a caller-built string with no later chance. The log keeps
-    // the English so whoever debugs it can read it.
-    title = core::I18n::TrCopy(title);
-    text = core::I18n::TrCopy(text);
+    // Translated here since a toast is a caller-built string with no later chance.
+    Posted post{kind, core::I18n::TrCopy(title), core::I18n::TrCopy(text)};
 
     std::lock_guard lk(g_mutex);
-    // The record is kept even if the card gets dropped, since a burst is when people look back.
-    g_history.push_back(ToastRecord{kind, flat(), StampNow(), g_nextId++});
-    while (g_history.size() > Notify::kHistoryMax) g_history.pop_front();
-    ++g_historyRev;
-
-    g_posted.push_back({kind, std::move(title), std::move(text)});
+    g_posted.push_back(std::move(post));
     if (g_posted.size() > kMaxWaiting) g_posted.erase(g_posted.begin());
 }
 
@@ -567,39 +547,6 @@ void Notify::Clear() {
 size_t Notify::Count() {
     std::lock_guard lk(g_mutex);
     return g_posted.size() + g_toasts.size();
-}
-
-std::vector<ToastRecord> Notify::History() {
-    std::lock_guard lk(g_mutex);
-    return {g_history.begin(), g_history.end()};
-}
-
-std::vector<ToastRecord> Notify::RecentHistory(size_t max) {
-    std::lock_guard lk(g_mutex);
-    const size_t take = (max == 0 || max > g_history.size()) ? g_history.size() : max;
-
-    std::vector<ToastRecord> out;
-    out.reserve(take);
-    for (auto it = g_history.rbegin(); it != g_history.rend() && out.size() < take; ++it) {
-        out.push_back(*it);
-    }
-    return out;
-}
-
-size_t Notify::HistoryCount() {
-    std::lock_guard lk(g_mutex);
-    return g_history.size();
-}
-
-uint64_t Notify::HistoryRevision() {
-    std::lock_guard lk(g_mutex);
-    return g_historyRev;
-}
-
-void Notify::ClearHistory() {
-    std::lock_guard lk(g_mutex);
-    g_history.clear();
-    ++g_historyRev;
 }
 
 }  // namespace xt::novus
