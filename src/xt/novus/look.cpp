@@ -107,4 +107,12 @@ namespace xt::novus::look
         const bool value = dynamic_cast<const xt::Slider*>(row) || (choice && !choice->run);
         return value && (row->tick || row->restore);
     }
+
+    bool HasOptions(const Feature* row)
+    {
+        for (const Feature* option : row->options)
+            if (!option->hidden || !option->hidden())
+                return true;
+        return false;
+    }
 }

@@ -834,7 +834,7 @@ namespace xt::novus::pad
                 break;
             case Action::Options:
                 // A locked row still opens its options, so a locked spot can still be renamed or deleted.
-                if (focused && !focused->options.empty() && !Opens(focused))
+                if (focused && look::HasOptions(focused) && !Opens(focused))
                     stack.push_back({Kind::Sub, top.page, top.tab, focused, 0});
                 break;
             }
@@ -1263,7 +1263,7 @@ namespace xt::novus::pad
                 }
                 if (usable && !button && !focused->IsDefault() && HoldsValue(focused) && !dynamic_cast<xt::Readout*>(focused))
                     list.push_back({Hint::Reset, "Reset"});
-                if (!focused->options.empty() && !Opens(focused))
+                if (look::HasOptions(focused) && !Opens(focused))
                     list.push_back({Hint::Options, "Options"});
             }
             // The welcome stays until Done, so there's no going back from it.

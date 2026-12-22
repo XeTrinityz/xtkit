@@ -22,4 +22,8 @@ namespace xt::novus::look
     // slider or choice only does when it changes the game itself, so a pick another row reads, like an amount, never
     // does.
     bool IsOn(const Feature* row);
+
+    // Whether a row has options to open right now. An option that's hidden, like Rename on an empty saved spot, doesn't
+    // count.
+    bool HasOptions(const Feature* row);
 }

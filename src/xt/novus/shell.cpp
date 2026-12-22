@@ -67,8 +67,10 @@ namespace xt::novus
             return look::IsOn(row);
         }
 
-        bool Visible(const Feature* row, std::string_view query)
+        // Takes up what another thread handed the row, like a choice's list, as the pad does for every row it lists.
+        bool Visible(Feature* row, std::string_view query)
         {
+            row->Sync();
             if (row->hidden && row->hidden())
                 return false;
             return query.empty() || panels::Matches(row->Label(), query) || panels::Matches(row->Help(), query);
@@ -117,18 +119,29 @@ namespace xt::novus
         }
 
         // A locked row keeps its label readable, shows why under it, dims only its control and drops its changes.
+        // `draw` says whether the row showed its help itself. The row cuts the reason to one line, and some rows show
+        // no help, so resting the pointer anywhere on the row shows it whole.
         template <class Draw>
-        void Locked(const Feature* row, Draw&& draw)
+        void Locked(Feature* row, Draw&& draw)
         {
             const std::string reason = row->Blocked();
+            ImGui::BeginGroup();
+            bool helpShown = false;
             if (reason.empty())
+                helpShown = draw(true);
+            else
             {
-                draw(true);
-                return;
+                RowLockBegin(reason.c_str());
+                draw(false);
+                RowLockEnd();
             }
-            RowLockBegin(reason.c_str());
-            draw(false);
-            RowLockEnd();
+            const bool focused = RowFocused();
+            ImGui::EndGroup();
+            const std::string tip = !reason.empty() ? reason : helpShown ? std::string() : row->Help();
+            if (!tip.empty() && RowHovered(true))
+                Tooltip(tip.c_str());
+            if (row->onFocus && (focused || RowHovered(false)))
+                row->onFocus();
         }
 
         // Left and Right on the focused row step its value.
@@ -141,6 +154,16 @@ namespace xt::novus
         }
 
         void DrawRow(Feature* row, std::string_view query);
+        bool DrawButton(xt::Button* button, float width);
+
+        // A row's options under it, for a row with nothing of its own to open them with.
+        void DrawInline(Feature* row)
+        {
+            ImGui::Indent(T().space.md);
+            for (Feature* option : row->options)
+                DrawRow(option, {});
+            ImGui::Unindent(T().space.md);
+        }
 
         void DrawOptions(Feature* row, bool open)
         {
@@ -163,7 +186,7 @@ namespace xt::novus
 
             if (const auto toggle = dynamic_cast<xt::Toggle*>(row))
             {
-                const bool hasOptions = !row->options.empty();
+                const bool hasOptions = look::HasOptions(row);
                 const ImGuiID key = StableId(row->Id());
                 bool open = hasOptions && (!query.empty() || OpenStore().GetBool(key, false));
                 Locked(row, [&](bool live) {
@@ -172,6 +195,7 @@ namespace xt::novus
                         live)
                         toggle->Step(on ? 1 : -1);
                     StepFocused(row, live);
+                    return true;
                 });
                 if (hasOptions)
                 {
@@ -214,8 +238,10 @@ namespace xt::novus
                             }
                     }
                     StepFocused(row, live);
-                    HelpTip(help);
+                    return false;
                 });
+                if (look::HasOptions(row))
+                    DrawInline(row);
                 return;
             }
 
@@ -238,16 +264,16 @@ namespace xt::novus
                             help.empty() ? nullptr : help.c_str());
                     }
                     else
-                    {
                         changed = Dropdown(label.c_str(), &index, options);
-                        HelpTip(help);
-                    }
                     if (changed && live)
                         choice->Pick(index);
                     StepFocused(row, live);
                     if (choice->run && Button("Run", ButtonStyle::Secondary) && live)
                         choice->Press();
+                    return segmented;
                 });
+                if (look::HasOptions(row))
+                    DrawInline(row);
                 return;
             }
 
@@ -257,18 +283,25 @@ namespace xt::novus
                 Locked(row, [&](bool live) {
                     if (TextField(label.c_str(), &text) && live)
                         field->Set(text);
-                    HelpTip(help);
+                    return false;
                 });
+                if (look::HasOptions(row))
+                    DrawInline(row);
+                return;
+            }
+
+            // A button among a row's options, like Delete on a saved spot.
+            if (const auto button = dynamic_cast<xt::Button*>(row))
+            {
+                DrawButton(button, ImGui::GetContentRegionAvail().x);
                 return;
             }
 
             if (Opens(row))
             {
                 Overline(label.c_str());
-                ImGui::Indent(T().space.md);
-                for (Feature* option : row->options)
-                    DrawRow(option, {});
-                ImGui::Unindent(T().space.md);
+                HelpTip(help);
+                DrawInline(row);
                 return;
             }
 
@@ -280,7 +313,44 @@ namespace xt::novus
             }
         }
 
-        void DrawButton(xt::Button* button, float width)
+        // A button's own options, like Rename and Clear on a saved spot, in a dialog of their own. A button in it runs
+        // and closes it, the way the pad's options list does.
+        void DrawOptions(xt::Button* button, const char* id)
+        {
+            if (!ModalBegin(id, button->Label().c_str(), IconRef(Icon::Pencil)))
+                return;
+            bool ran = false;
+            const float full = ImGui::GetContentRegionAvail().x;
+            for (Feature* option : button->options)
+            {
+                if (option->hidden && option->hidden())
+                    continue;
+                if (const auto action = dynamic_cast<xt::Button*>(option))
+                    ran |= DrawButton(action, full);
+                else
+                    DrawRow(option, {});
+            }
+            // The options apart from the pair that closes the dialog, so Clear isn't read as part of it.
+            Spacer(T().space.lg);
+            // Done keeps what was typed even without Enter, and Cancel drops it.
+            const ModalResult result = ModalFooter("Done");
+            for (Feature* option : button->options)
+                if (const auto field = dynamic_cast<xt::TextField*>(option); field && result != ModalResult::None)
+                {
+                    if (const auto text = typed.find(option); text != typed.end())
+                    {
+                        if (result == ModalResult::Confirm && text->second != field->ValueText())
+                            field->Set(text->second);
+                        typed.erase(text);
+                    }
+                }
+            if (result != ModalResult::None || ran)
+                ImGui::CloseCurrentPopup();
+            ModalEnd();
+        }
+
+        // True when the button ran.
+        bool DrawButton(xt::Button* button, float width)
         {
             const panels::IdScope scope(button->Id());
             const std::string reason = button->Blocked();
@@ -291,10 +361,29 @@ namespace xt::novus
             const ButtonStyle style = button->danger ? ButtonStyle::Danger : button->primary ? ButtonStyle::Primary : ButtonStyle::Subtle;
             // What it acts on, like your health beside Heal Now, sits on the button's right.
             const std::string value = button->ValueText();
-            const bool pressed = Button(button->Label().c_str(), style, ImVec2(width, 0.0f), {}, value.c_str());
+            // A button with options of its own gets a pencil beside it, and a right click opens them too. They open
+            // even while the button is locked, as on a pad.
+            const bool hasOptions = look::HasOptions(button);
+            const float pencil = hasOptions ? ControlHeight() : 0.0f;
+            const float gap = hasOptions ? T().space.xs : 0.0f;
+            const bool pressed =
+                Button(button->Label().c_str(), style, ImVec2(width - pencil - gap, 0.0f), {}, value.c_str());
+            const bool rightClicked = hasOptions && ImGui::IsItemClicked(ImGuiMouseButton_Right);
+            bool about = ImGui::IsItemHovered();
             if (!reason.empty())
                 DimEnd(first, 0.45f);
             HelpTip(reason.empty() ? button->Help() : reason);
+            if (hasOptions)
+            {
+                const std::string optionsId = "##options" + button->Id();
+                ImGui::SameLine(0.0f, gap);
+                if (IconButton("##edit", IconRef(Icon::Pencil), "Edit", pencil) || rightClicked)
+                    ModalOpen(optionsId.c_str());
+                about = about || ImGui::IsItemHovered() || ModalIsOpen(optionsId.c_str());
+                DrawOptions(button, optionsId.c_str());
+            }
+            if (about && button->onFocus)
+                button->onFocus();
 
             if (pressed && reason.empty())
             {
@@ -307,9 +396,14 @@ namespace xt::novus
                 else
                     button->Press();
             }
+            bool ran = pressed && reason.empty() && !asks;
             if (asks && ConfirmModal(confirmId.c_str(), button->Label().c_str(), button->confirm.c_str(),
                             button->Label().c_str(), button->danger) == ModalResult::Confirm)
+            {
                 button->Press();
+                ran = true;
+            }
+            return ran;
         }
 
         void DrawCard(const catalog::Section& section, int index, float width, float fixedHeight, std::string_view query)
@@ -420,7 +514,7 @@ namespace xt::novus
         bool HasRows(const catalog::Section& section, std::string_view query)
         {
             return std::any_of(section.rows.begin(), section.rows.end(),
-                [query](const Feature* row) { return Visible(row, query); });
+                [query](Feature* row) { return Visible(row, query); });
         }
 
         void DrawPage(int pageIndex, const catalog::Page& page)
@@ -481,7 +575,7 @@ namespace xt::novus
             {
                 const ImVec2 room = ImGui::GetContentRegionAvail();
                 DrawBrowser(*browser, ImVec2(room.x, std::max(Px(160.0f), room.y)),
-                    [](Feature* row) { DrawRow(row, {}); }, &DrawButton);
+                    [](Feature* row) { DrawRow(row, {}); }, [](xt::Button* button, float width) { DrawButton(button, width); });
                 return;
             }
 
