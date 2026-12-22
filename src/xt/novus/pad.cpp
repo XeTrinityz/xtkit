@@ -1,9 +1,11 @@
 #include "xt/novus/pad.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <unordered_map>
@@ -26,6 +28,7 @@
 #include "xt/novus/icons.h"
 #include "xt/novus/look.h"
 #include "xt/novus/notify.h"
+#include "xt/novus/panels/common.h"
 #include "xt/novus/prompts.h"
 #include "xt/novus/support.h"
 #include "xt/novus/theme.h"
@@ -77,6 +80,8 @@ namespace xt::novus::pad
             Pick,
             // A tab that's one big browser.
             Browse,
+            // Every row that has the words the player searched the menu for.
+            Find,
         };
 
         struct Level
@@ -89,9 +94,17 @@ namespace xt::novus::pad
             int focus = 0;
             // In a browser, which toolbar button has the focus, or -1 when it's on the entries.
             int bar = -1;
+            // The row the focus was last on. Only compared, since the row may be gone.
+            const xt::Feature* held = nullptr;
+            // How far the list is scrolled. Each level keeps its own, so stepping back finds the list where it was.
+            float scroll = 0;
         };
 
         std::vector<Level> stack;
+        // Where the focus was in each tab, so coming back to one lands on the same row.
+        std::unordered_map<int, int> tabFocus;
+        // What the player searched the menu for.
+        std::string findQuery;
         bool wasOpen = false;
         // The welcome is showing.
         bool welcoming = false;
@@ -164,6 +177,26 @@ namespace xt::novus::pad
                    !dynamic_cast<const xt::Group*>(option);
         }
 
+        // A row the player can act on. A choice whose options haven't come in yet shows a dash and does nothing.
+        bool Usable(const xt::Feature* row)
+        {
+            const auto choice = dynamic_cast<const xt::Choice*>(row);
+            return row && row->Blocked().empty() && (!choice || choice->Count() > 0);
+        }
+
+        const std::string& SelectedOf(const xt::Choice* choice)
+        {
+            static const std::string none = "--";
+            return choice->Count() > 0 ? choice->Selected() : none;
+        }
+
+        // A job that's been running long enough to say so. Most are done at once, and a spinner for those would only
+        // flicker.
+        bool Busy(const xt::Feature* row)
+        {
+            return row->Working() && row->SincePressed() > 0.15f;
+        }
+
         bool Focusable(const xt::Feature* row)
         {
             return !dynamic_cast<const xt::Readout*>(row) || !row->options.empty();
@@ -181,11 +214,71 @@ namespace xt::novus::pad
             return browser && std::ranges::find(browser->extras, row) != browser->extras.end();
         }
 
-        // Whether a browser's More has anything to list. The entry's own actions need an entry, the rest don't.
+        // One of a browser's choices for the whole list, like where an added item goes.
+        bool WholeListPick(const xt::Browser* browser, const xt::Feature* row)
+        {
+            return browser && std::ranges::find(browser->picks, row) != browser->picks.end();
+        }
+
+        // A browser's choices for the whole list that show right now.
+        std::vector<xt::Choice*> PicksOf(const xt::Browser& browser)
+        {
+            std::vector<xt::Choice*> picks;
+            for (xt::Choice* pick : browser.picks)
+                if (!Hidden(pick))
+                    picks.push_back(pick);
+            return picks;
+        }
+
+        // The rows the mod gives for the selected entry alone, like a stack's count. Asked once a frame, since the mod
+        // makes the list each time.
+        const std::vector<xt::Feature*>& MoreOf(const xt::Browser* browser)
+        {
+            static std::vector<xt::Feature*> rows;
+            static const xt::Browser* of = nullptr;
+            static int selected = -1;
+            static int frame = -1;
+            if (frame != ImGui::GetFrameCount() || of != browser || selected != browser->Selected())
+            {
+                frame = ImGui::GetFrameCount();
+                of = browser;
+                selected = browser->Selected();
+                rows = browser->More();
+                std::erase(rows, nullptr);
+            }
+            return rows;
+        }
+
+        // Whether a browser's More has anything the list doesn't: the entry's longer text, a row of its own, or an
+        // option past the main action, which A already runs. The entry's own options need an entry, the rest don't.
         bool HasMore(const xt::Browser* browser)
         {
-            return browser->SelectedEntry() ||
-                   std::ranges::any_of(browser->extras, [](xt::Button* extra) { return !Hidden(extra); });
+            const browse::Entry* entry = browser->SelectedEntry();
+            if (entry && !entry->about.empty())
+                return true;
+            if (std::ranges::any_of(MoreOf(browser), [](xt::Feature* row) { return !Hidden(row); }))
+                return true;
+            return std::ranges::any_of(browser->options, [&](xt::Feature* option) {
+                return option != browser->run && !Hidden(option) &&
+                       (entry || Extra(browser, option) || WholeListPick(browser, option));
+            });
+        }
+
+        // A lone category only gives the list its glyph and hue. There's nothing to step through or to name.
+        bool Categorised(const xt::Browser* browser)
+        {
+            return browser && browser->categories.size() > 1;
+        }
+
+        // The categories LB and RB stop at, with -1 for all of them first. One with nothing in it leads to an empty
+        // list, so it's left out unless it's the one picked, the same as in the other layout.
+        std::vector<int> CategoriesOf(const xt::Browser& browser)
+        {
+            std::vector<int> listed{-1};
+            for (int i = 0; i < static_cast<int>(browser.categories.size()); ++i)
+                if (browser.CountIn(i) > 0 || browser.Category() == i)
+                    listed.push_back(i);
+            return listed;
         }
 
         // A browser's toolbar cells, left to right. The states filter sits beside the search when the browser has one.
@@ -197,6 +290,12 @@ namespace xt::novus::pad
             cells.push_back(browser.sort);
             cells.push_back(browser.view);
             return cells;
+        }
+
+        // Whether left and right set how many the browser's action does: on an entry, when the action takes a count.
+        bool CountsHere(const xt::Browser& browser)
+        {
+            return browser.amount && browser.SelectedEntry() && browser.amount->Blocked().empty();
         }
 
         // Whether Y has a search, a category or a state to clear.
@@ -232,12 +331,75 @@ namespace xt::novus::pad
             return count;
         }
 
+        // The cards the menu search finds, each with only the rows that match and named with where it lives. Made once
+        // a frame, so the cards stay put for everything that frame lists.
+        const std::vector<catalog::Section>& Found()
+        {
+            static std::vector<catalog::Section> found;
+            static std::string query;
+            static int frame = -1;
+            if (frame == ImGui::GetFrameCount() && query == findQuery)
+                return found;
+            frame = ImGui::GetFrameCount();
+            query = findQuery;
+            found.clear();
+            for (const auto& page : catalog::Pages())
+                for (const auto& tab : page.tabs)
+                {
+                    const auto take = [&](const catalog::Section& section) {
+                        catalog::Section card = section;
+                        // A row counts when one of its options does, the same as in the other layout's search.
+                        const auto matches = [](const xt::Feature* row) {
+                            return panels::Matches(row->Label(), query) || panels::Matches(row->Help(), query);
+                        };
+                        // A card whose own name matches is found whole.
+                        if (!panels::Matches(section.heading, query))
+                            std::erase_if(card.rows, [&](const xt::Feature* row) {
+                                return !matches(row) && std::ranges::none_of(row->options, matches);
+                            });
+                        if (card.rows.empty())
+                            return;
+                        // The tab comes first, or the page when the tab's name would only repeat the card's.
+                        const bool repeats = page.tabs.size() < 2 || tab.name == section.heading;
+                        card.heading = (repeats ? page.name : tab.name) + "  \xE2\x80\xBA  " + section.heading;
+                        found.push_back(std::move(card));
+                    };
+                    for (const auto& section : tab.sections)
+                        take(section);
+                    if (tab.more)
+                        for (const auto& section : tab.more())
+                            take(section);
+                }
+            return found;
+        }
+
         std::vector<Entry> EntriesOf(const Level& level)
         {
             const auto& pages = catalog::Pages();
             std::vector<Entry> entries;
+            const auto add = [&](const catalog::Section& section) {
+                bool headed = false;
+                // A pad can't reach the header, so a card's mode is its first row.
+                std::vector<xt::Feature*> rows;
+                if (section.mode)
+                    rows.push_back(section.mode);
+                rows.insert(rows.end(), section.rows.begin(), section.rows.end());
+                for (xt::Feature* row : rows)
+                {
+                    if (Hidden(row))
+                        continue;
+                    if (!headed)
+                        entries.push_back({&section, level.page, level.tab, nullptr, false, true});
+                    headed = true;
+                    entries.push_back({&section, level.page, level.tab, row, Focusable(row), false});
+                }
+            };
             switch (level.kind)
             {
+            case Kind::Find:
+                for (const auto& section : Found())
+                    add(section);
+                break;
             case Kind::Home:
                 for (int i = 0; i < static_cast<int>(pages.size()); ++i)
                     entries.push_back({nullptr, i, -1, nullptr, true, i == 0});
@@ -251,23 +413,6 @@ namespace xt::novus::pad
                 if (pages[level.page].tabs.empty())
                     break;
                 const auto& tab = pages[level.page].tabs[level.tab];
-                const auto add = [&](const catalog::Section& section) {
-                    bool headed = false;
-                    // A pad can't reach the header, so a card's mode is its first row.
-                    std::vector<xt::Feature*> rows;
-                    if (section.mode)
-                        rows.push_back(section.mode);
-                    rows.insert(rows.end(), section.rows.begin(), section.rows.end());
-                    for (xt::Feature* row : rows)
-                    {
-                        if (Hidden(row))
-                            continue;
-                        if (!headed)
-                            entries.push_back({&section, level.page, level.tab, nullptr, false, true});
-                        headed = true;
-                        entries.push_back({&section, level.page, level.tab, row, Focusable(row), false});
-                    }
-                };
                 for (const auto& section : tab.sections)
                     add(section);
                 if (tab.more)
@@ -288,17 +433,29 @@ namespace xt::novus::pad
             {
                 const auto browser = dynamic_cast<const xt::Browser*>(level.of);
                 bool whole = false;
+                // The entry's own rows go with its actions, in the same card, before anything for the whole list.
+                bool own = false;
+                const auto ownRows = [&] {
+                    if (own || !browser || !browser->SelectedEntry())
+                        return;
+                    own = true;
+                    for (xt::Feature* row : MoreOf(browser))
+                        if (!Hidden(row))
+                            entries.push_back({nullptr, level.page, level.tab, row, Focusable(row), entries.empty()});
+                };
                 for (xt::Feature* option : level.of->options)
                 {
                     if (Hidden(option))
                         continue;
                     const bool extra = Extra(browser, option);
-                    // With nothing picked the entry's own actions have nothing to act on.
-                    if (browser && !extra && !browser->SelectedEntry())
+                    // With nothing picked the entry's own actions have nothing to act on. A choice for the whole list
+                    // still does.
+                    if (browser && !extra && !WholeListPick(browser, option) && !browser->SelectedEntry())
                         continue;
                     // The buttons for the whole list get a card and a heading of their own, apart from the entry's.
                     if (extra && !whole)
                     {
+                        ownRows();
                         Entry heading{nullptr, level.page, level.tab, nullptr, false, true};
                         heading.heading = "Whole list";
                         entries.push_back(heading);
@@ -306,6 +463,7 @@ namespace xt::novus::pad
                     }
                     entries.push_back({nullptr, level.page, level.tab, option, Focusable(option), entries.empty()});
                 }
+                ownRows();
                 break;
             }
             }
@@ -335,10 +493,32 @@ namespace xt::novus::pad
             return tab >= 0 && tab < static_cast<int>(tabs.size()) ? tabs[tab].browser : nullptr;
         }
 
-        // The level a tab opens as.
+        int TabKey(int page, int tab)
+        {
+            return page * 1024 + tab;
+        }
+
+        // The level a tab opens as. A browser keeps its own place through its selection.
         Level TabLevel(int page, int tab)
         {
-            return {BrowserOf(page, tab) ? Kind::Browse : Kind::Tab, page, tab, nullptr, 0};
+            if (BrowserOf(page, tab))
+                return {Kind::Browse, page, tab, nullptr, 0};
+            const auto kept = tabFocus.find(TabKey(page, tab));
+            return {Kind::Tab, page, tab, nullptr, kept != tabFocus.end() ? kept->second : 0};
+        }
+
+        // The line the menu search is typed in, empty each time. It isn't in the catalog, so it's never listed or saved.
+        xt::TextField* FindRow()
+        {
+            static xt::TextField row(
+                "menu.find", "Search", "Finds rows by name, on every page.", [] { return std::string(); },
+                [](std::string text) {
+                    findQuery = std::move(text);
+                    if (stack.empty() || stack.back().kind != Kind::Find)
+                        stack.push_back({Kind::Find, 0, 0, nullptr, 0});
+                    stack.back().focus = 0;
+                });
+            return &row;
         }
 
         void PushPage(int page)
@@ -396,6 +576,13 @@ namespace xt::novus::pad
                     stack.resize(i);
                     break;
                 }
+                // A browser's More with nothing left to list closes too, like after its entry was removed.
+                if (const auto browser = level.kind == Kind::Sub ? dynamic_cast<const xt::Browser*>(level.of) : nullptr;
+                    browser && !HasMore(browser))
+                {
+                    stack.resize(i);
+                    break;
+                }
             }
             if (stack.empty())
                 Root();
@@ -432,6 +619,40 @@ namespace xt::novus::pad
             browser->Select(!shown.empty() && top->bar < 0 ? shown[static_cast<size_t>(top->focus)] : -1);
         }
 
+        // The focus stays on its row when the list changes around it, like a stack above it that's used up. Otherwise
+        // the same press would land on whatever moved into its place.
+        void FollowRow()
+        {
+            if (stack.empty() || !stack.back().held)
+                return;
+            Level& top = stack.back();
+            const auto entries = EntriesOf(top);
+            if (const int at = EntryOfFocus(entries, top.focus); at >= 0 && entries[static_cast<size_t>(at)].row == top.held)
+                return;
+            int focus = 0;
+            for (const Entry& entry : entries)
+            {
+                if (!entry.focusable)
+                    continue;
+                if (entry.row == top.held)
+                {
+                    top.focus = focus;
+                    return;
+                }
+                ++focus;
+            }
+        }
+
+        void HoldRow()
+        {
+            if (stack.empty())
+                return;
+            Level& top = stack.back();
+            const auto entries = EntriesOf(top);
+            const int at = EntryOfFocus(entries, top.focus);
+            top.held = at >= 0 ? entries[static_cast<size_t>(at)].row : nullptr;
+        }
+
         // LB and RB walk every tab in menu order, and past a page's last tab go on to the next page.
         void StepRing(int direction)
         {
@@ -455,10 +676,16 @@ namespace xt::novus::pad
             if (top.kind == Kind::Browse)
             {
                 // LB and RB step the browser's categories first, and past either end go on to the next tab.
-                if (xt::Browser* browser = BrowserOf(top.page, top.tab); browser && browser->StepCategory(direction))
+                if (xt::Browser* browser = BrowserOf(top.page, top.tab); Categorised(browser))
                 {
-                    top.focus = 0;
-                    return;
+                    const auto listed = CategoriesOf(*browser);
+                    const auto next = std::ranges::find(listed, browser->Category()) - listed.begin() + direction;
+                    if (next >= 0 && next < static_cast<ptrdiff_t>(listed.size()))
+                    {
+                        browser->SetCategory(listed[static_cast<size_t>(next)]);
+                        top.focus = 0;
+                        return;
+                    }
                 }
             }
             else if (top.kind != Kind::Tab)
@@ -484,16 +711,48 @@ namespace xt::novus::pad
             const Level& top = stack.back();
             if (top.kind == Kind::Page)
                 return std::count_if(pages.begin(), pages.end(), [](const auto& page) { return page.tabs.size() > 1; }) > 1;
-            if (top.kind == Kind::Browse)
+            if (top.kind == Kind::Browse && Categorised(BrowserOf(top.page, top.tab)))
                 return true;
-            if (top.kind != Kind::Tab)
+            if (top.kind != Kind::Tab && top.kind != Kind::Browse)
                 return false;
             return pages.size() > 1 || pages[top.page].tabs.size() > 1;
         }
 
         // ---------------------------------------------------------------- acting on rows
 
-        void StepValue(xt::Feature* row, int direction, bool held)
+        // How many steps a press is worth. A direction that stays held speeds up, so a long list or a wide slider
+        // doesn't take a minute to cross.
+        int heldRun = 0;
+
+        int Stride(const input::Press& press)
+        {
+            static Action held = Action::Up;
+            if (!press.repeat || press.action != held)
+            {
+                held = press.action;
+                heldRun = 0;
+                return 1;
+            }
+            ++heldRun;
+            return heldRun < 8 ? 1 : heldRun < 20 ? 2 : heldRun < 40 ? 4 : 8;
+        }
+
+        // A focus moved through `count` places. A held direction stops at either end and a fresh press wraps around.
+        int Moved(int focus, int by, int count, bool held)
+        {
+            if (count < 1)
+                return focus;
+            const int next = focus + by;
+            if (next >= 0 && next < count)
+                return next;
+            return held ? std::clamp(next, 0, count - 1) : (next % count + count) % count;
+        }
+
+        // How far left and right jump in a choice's list. Under a screen of it at any size, so the place isn't lost.
+        constexpr int PickJump = 6;
+
+        // Only a slider takes more than one step at a time.
+        void StepValue(xt::Feature* row, int direction, bool held, int stride = 1)
         {
             if (const auto choice = dynamic_cast<xt::Choice*>(row))
             {
@@ -501,13 +760,59 @@ namespace xt::novus::pad
                 if (held && (next < 0 || next >= choice->Count()))
                     return;
             }
-            row->Step(direction);
+            const auto slider = dynamic_cast<xt::Slider*>(row);
+            if (!slider)
+            {
+                row->Step(direction);
+                return;
+            }
+            // A held slider lands on its default on the way past and starts slow again from there, so the big steps
+            // can't jump it.
+            const float from = slider->Value();
+            const float to = slider->Snapped(from + slider->StepSize() * static_cast<float>(direction * stride));
+            const float rest = slider->Default();
+            if (stride > 1 && !slider->Live() && from != rest && (from - rest) * (to - rest) <= 0)
+            {
+                slider->SetValue(rest);
+                heldRun = 0;
+                return;
+            }
+            slider->Step(direction * stride);
+        }
+
+        // A choice that runs keeps A for running, so X lists its options to pick one outright. Picking never runs it,
+        // the same as in the other layout. A row with options of its own keeps X for those.
+        bool ListsOnOptions(const xt::Feature* row)
+        {
+            const auto choice = dynamic_cast<const xt::Choice*>(row);
+            return choice && choice->run && choice->Count() > 1 && !look::HasOptions(row) && row->Blocked().empty();
         }
 
         void StartTyping(xt::TextField* row, bool closeSub)
         {
             typing = Typing{row, row->ValueText(), 1, 0, false, closeSub};
             input::SetTyping(true);
+        }
+
+        // The line a slider's number is typed in, made for the slider in hand. It starts empty, since a number is
+        // quicker typed fresh than edited. It isn't in the catalog, so it's never listed or saved.
+        xt::TextField* NumberRow(xt::Slider* slider)
+        {
+            static std::optional<xt::TextField> row;
+            std::string unit = slider->Unit();
+            std::erase(unit, ' ');
+            row.emplace(
+                "menu.number", unit.empty() ? slider->Label() : std::format("{} ({})", slider->Label(), unit), std::string(),
+                [] { return std::string(); },
+                [slider](const std::string& text) {
+                    // The slider's own reading comes first, like 14:30 on a clock.
+                    float value = 0;
+                    if (const auto read = slider->parse ? slider->parse(text) : std::nullopt)
+                        slider->SetValue(*read);
+                    else if (std::from_chars(text.data(), text.data() + text.size(), value).ec == std::errc())
+                        slider->SetValue(value);
+                });
+            return &*row;
         }
 
         void StopTyping(bool keep)
@@ -528,6 +833,9 @@ namespace xt::novus::pad
 
         void Activate(xt::Feature* row, bool inSub)
         {
+            // A job that's still running takes no second press, so it gets no question and closes nothing either.
+            if (row->Working())
+                return;
             const auto button = dynamic_cast<xt::Button*>(row);
             if (button && button->ask)
                 button->confirm = button->ask();
@@ -539,6 +847,13 @@ namespace xt::novus::pad
             if (const auto field = dynamic_cast<xt::TextField*>(row))
             {
                 StartTyping(field, inSub);
+                return;
+            }
+            // Left and right nudge a slider. A types its number outright, on the keyboard's row of digits.
+            if (const auto slider = dynamic_cast<xt::Slider*>(row))
+            {
+                StartTyping(NumberRow(slider), false);
+                typing.keyRow = 0;
                 return;
             }
             if (Opens(row))
@@ -681,9 +996,14 @@ namespace xt::novus::pad
             case Action::Down:
             {
                 const int column = ColumnOfKey(rows[static_cast<size_t>(typing.keyRow)], typing.keyColumn);
-                const int next = typing.keyRow + (press.action == Action::Up ? -1 : 1);
+                int next = typing.keyRow + (press.action == Action::Up ? -1 : 1);
+                // Past the top or the bottom a fresh press comes round, so Done is two presses up from the letters.
                 if (next < 0 || next >= rowCount)
-                    break;
+                {
+                    if (press.repeat)
+                        break;
+                    next = (next + rowCount) % rowCount;
+                }
                 typing.keyRow = next;
                 typing.keyColumn = KeyAtColumn(rows[static_cast<size_t>(next)], column);
                 break;
@@ -715,9 +1035,13 @@ namespace xt::novus::pad
                 TypeChar(" ");
                 break;
             case Action::PrevTab:
-            case Action::NextTab:
                 if (!press.repeat)
                     typing.shift = !typing.shift;
+                break;
+            // Done from anywhere on the keys, so a short word doesn't end with a walk to the corner.
+            case Action::NextTab:
+                if (!press.repeat)
+                    StopTyping(true);
                 break;
             }
         }
@@ -781,7 +1105,7 @@ namespace xt::novus::pad
             return rows;
         }
 
-        void ApplyBrowse(Level& top, input::Press press)
+        void ApplyBrowse(Level& top, input::Press press, int stride)
         {
             xt::Browser* browser = BrowserOf(top.page, top.tab);
             if (!browser)
@@ -801,10 +1125,18 @@ namespace xt::novus::pad
             switch (press.action)
             {
             case Action::Up:
+                // The toolbar and the list are one ring: up from the toolbar lands on the last entry, and down from
+                // the last entry on the toolbar.
                 if (top.bar >= 0)
-                    break;
-                if (row > 0)
-                    top.focus = columnIn(row - 1);
+                {
+                    if (!press.repeat && count > 0)
+                    {
+                        top.bar = -1;
+                        top.focus = count - 1;
+                    }
+                }
+                else if (row > 0)
+                    top.focus = columnIn(std::max(row - stride, 0));
                 else if (!press.repeat)
                     top.bar = std::min(column, buttons - 1);
                 break;
@@ -812,7 +1144,12 @@ namespace xt::novus::pad
                 if (top.bar >= 0)
                     top.bar = -1;
                 else if (row + 1 < rows.Count())
-                    top.focus = columnIn(row + 1);
+                    top.focus = columnIn(std::min(row + stride, rows.Count() - 1));
+                else if (!press.repeat)
+                {
+                    top.bar = std::min(column, buttons - 1);
+                    top.focus = 0;
+                }
                 break;
             case Action::Left:
             case Action::Right:
@@ -823,6 +1160,9 @@ namespace xt::novus::pad
                 else if (across > 1 && count > 0 && top.focus + direction >= rows.first[static_cast<size_t>(row)] &&
                          top.focus + direction < rows.first[static_cast<size_t>(row) + 1])
                     top.focus += direction;
+                // A list has no columns to cross, so left and right set how many the action does.
+                else if (across == 1 && CountsHere(*browser))
+                    StepValue(browser->amount, direction, press.repeat);
                 break;
             }
             case Action::Select:
@@ -845,11 +1185,16 @@ namespace xt::novus::pad
                     stack.push_back({Kind::Sub, top.page, top.tab, browser, 0});
                 break;
             case Action::Reset:
+                if (press.repeat)
+                    break;
                 if (Filtered(*browser))
                 {
                     browser->ClearFilters();
                     top.focus = 0;
                 }
+                // With nothing to clear Y starts a search, from anywhere in the list.
+                else
+                    StartTyping(browser->search, false);
                 break;
             case Action::Back:
                 if (press.repeat)
@@ -871,6 +1216,7 @@ namespace xt::novus::pad
 
         void Apply(input::Press press)
         {
+            const int stride = Stride(press);
             if (typing.row)
             {
                 ApplyTyping(press);
@@ -894,14 +1240,14 @@ namespace xt::novus::pad
             Level& top = stack.back();
             if (top.kind == Kind::Browse)
             {
-                ApplyBrowse(top, press);
+                ApplyBrowse(top, press, stride);
                 return;
             }
             const auto entries = EntriesOf(top);
             const int count = FocusCount(entries);
             const int at = EntryOfFocus(entries, top.focus);
             xt::Feature* focused = at >= 0 ? entries[static_cast<size_t>(at)].row : nullptr;
-            const bool usable = focused && focused->Blocked().empty();
+            const bool usable = Usable(focused);
             // A row's options close once one runs, like a menu item. A browser entry's stay open, to spawn again. A
             // button for the whole list closes them, so the list it changed is back in view.
             const auto ofBrowser = dynamic_cast<const xt::Browser*>(top.of);
@@ -909,13 +1255,10 @@ namespace xt::novus::pad
             if (top.kind == Kind::Pick)
             {
                 if (press.action == Action::Up || press.action == Action::Down)
-                {
-                    const int next = top.focus + (press.action == Action::Up ? -1 : 1);
-                    if (next >= 0 && next < count)
-                        top.focus = next;
-                    else if (!press.repeat && count > 1)
-                        top.focus = (next + count) % count;
-                }
+                    top.focus = Moved(top.focus, (press.action == Action::Up ? -1 : 1) * stride, count, press.repeat);
+                // Left and right jump most of a screen and stop at the ends.
+                else if (press.action == Action::Left || press.action == Action::Right)
+                    top.focus = Moved(top.focus, press.action == Action::Left ? -PickJump : PickJump, count, true);
                 else if (press.action == Action::Select && !press.repeat)
                 {
                     if (const auto choice = dynamic_cast<xt::Choice*>(top.of); choice && choice->Blocked().empty())
@@ -931,18 +1274,12 @@ namespace xt::novus::pad
             {
             case Action::Up:
             case Action::Down:
-            {
-                const int next = top.focus + (press.action == Action::Up ? -1 : 1);
-                if (next >= 0 && next < count)
-                    top.focus = next;
-                else if (!press.repeat && count > 1)
-                    top.focus = (next + count) % count;
+                top.focus = Moved(top.focus, (press.action == Action::Up ? -1 : 1) * stride, count, press.repeat);
                 break;
-            }
             case Action::Left:
             case Action::Right:
                 if (usable)
-                    StepValue(focused, press.action == Action::Left ? -1 : 1, press.repeat);
+                    StepValue(focused, press.action == Action::Left ? -1 : 1, press.repeat, stride);
                 break;
             case Action::Select:
                 if (press.repeat || at < 0)
@@ -951,7 +1288,7 @@ namespace xt::novus::pad
                     PushPage(entries[static_cast<size_t>(at)].page);
                 else if (top.kind == Kind::Page)
                     stack.push_back(TabLevel(top.page, entries[static_cast<size_t>(at)].tab));
-                else if (usable && !dynamic_cast<xt::Slider*>(focused))
+                else if (usable)
                     Activate(focused, inSub);
                 break;
             case Action::Back:
@@ -971,6 +1308,13 @@ namespace xt::novus::pad
                     StepRing(press.action == Action::PrevTab ? -1 : 1);
                 break;
             case Action::Reset:
+                // A list of pages or tabs has nothing to reset, so Y searches every row for a word.
+                if (top.kind == Kind::Home || top.kind == Kind::Page)
+                {
+                    if (!press.repeat)
+                        StartTyping(FindRow(), false);
+                    break;
+                }
                 if (!ResetWord(focused))
                     break;
                 if (const auto field = dynamic_cast<xt::TextField*>(focused))
@@ -982,6 +1326,9 @@ namespace xt::novus::pad
                 // A locked row still opens its options, so a locked spot can still be renamed or deleted.
                 if (focused && look::HasOptions(focused) && !Opens(focused))
                     stack.push_back({Kind::Sub, top.page, top.tab, focused, 0});
+                else if (ListsOnOptions(focused))
+                    stack.push_back(
+                        {Kind::Pick, top.page, top.tab, focused, static_cast<const xt::Choice*>(focused)->Index()});
                 break;
             }
         }
@@ -1138,6 +1485,20 @@ namespace xt::novus::pad
             return motion && !motion->On() ? 0.0f : seconds;
         }
 
+        // A press shows on what ran, for as long and in the same colours as in the other layout: a white wash and an
+        // edge, which is the warning colour when the job said it failed. A result that comes late shows it again.
+        void PressPulse(ImDrawList* dl, const xt::Feature* row, ImVec2 min, ImVec2 max, float alpha = 1.0f)
+        {
+            constexpr float lasts = 0.7f;
+            const float since = row->SincePressed();
+            if (!(since >= 0) || since >= lasts)
+                return;
+            const Theme& t = T();
+            const float left = (1.0f - Ease::OutCubic(since / lasts)) * alpha;
+            dl->AddRectFilled(min, max, Col::White(0.16f * left), S(12));
+            dl->AddRect(min, max, Col::Alpha(row->FlashFailed() ? t.color.warn : t.color.accent, 0.9f * left), S(12), 0, S(2));
+        }
+
         // ---------------------------------------------------------------- controls
 
         void Switch(ImDrawList* dl, const xt::Feature* row, bool on, ImVec2 right, float alpha)
@@ -1198,14 +1559,16 @@ namespace xt::novus::pad
         }
 
         // The value at the right of a row, between the chevrons for left and right. A long one takes two lines. Returns the
-        // width used.
-        float Value(ImDrawList* dl, const std::string& text, ImVec2 right, float alpha, float width)
+        // width used. Draws only when asked, so a row can be measured first.
+        float Value(ImDrawList* dl, const std::string& text, ImVec2 right, float alpha, float width, bool draw)
         {
             const Theme& t = T();
             const float chevron = S(18);
             const ImU32 mark = Col::Alpha(t.color.inkFaint, alpha);
             const auto& lines = Wrap(Weight::Medium, S(ValueSize), text, width - (chevron + S(4)) * 2, 2);
             const float used = Widest(Weight::Medium, S(ValueSize), lines);
+            if (!draw)
+                return used + (chevron + S(4)) * 2;
             const float edge = right.x - chevron - S(4);
             DrawIconCentred(dl, Icon::ChevronRight, ImVec2(right.x - chevron * 0.5f, right.y), chevron, mark, 1.3f);
             float y = right.y - S(10) * static_cast<float>(lines.size() - 1);
@@ -1249,16 +1612,112 @@ namespace xt::novus::pad
             return row && !look::IconOf(*row).Empty();
         }
 
+        // The mark at the right edge of a row that A does something with: a chevron where it goes deeper, a pencil where
+        // it types, a play mark where it runs.
+        Icon TrailOf(const xt::Feature* row)
+        {
+            if (Opens(row))
+                return Icon::ChevronRight;
+            if (dynamic_cast<const xt::TextField*>(row))
+                return Icon::Pencil;
+            const auto choice = dynamic_cast<const xt::Choice*>(row);
+            return dynamic_cast<const xt::Button*>(row) || (choice && choice->run) ? Icon::Play : Icon::None;
+        }
+
+        // How a row shares its width and how tall that makes it. The list lays out with it and the row draws with it,
+        // so the two always agree.
+        struct RowFit
+        {
+            float control = 0;
+            // The most room the value's text gets.
+            float valueRoom = 0;
+            float labelWidth = 0;
+            // What a row without a control of its own shows at the right, on up to two lines. Null for nothing.
+            const std::vector<std::string>* value = nullptr;
+            const std::vector<std::string>* label = nullptr;
+            // The help, or why the row is locked. Null for neither.
+            const std::vector<std::string>* under = nullptr;
+            // The line under the label didn't fit whole, even on two lines.
+            bool cut = false;
+            float height = 0;
+        };
+
         // `art` is set when a row of the card has a picture. Every row of that card then keeps the picture's column, so
         // the labels line up with each other and with the card's title.
+        RowFit FitRow(const xt::Feature* row, float width, bool art)
+        {
+            RowFit fit;
+            fit.height = S(RowHeight);
+            if (const auto button = dynamic_cast<const xt::Button*>(row); button && button->primary)
+                return fit;
+            const float inner = width - S(16) - (art ? S(12) + S(ArtColumn) + S(12) : S(16));
+            const float trail = TrailOf(row) != Icon::None ? S(24) : 0.0f;
+            ImFont* medium = FontOf(Weight::Medium);
+            if (dynamic_cast<const xt::Toggle*>(row))
+                fit.control = S(52);
+            else if (dynamic_cast<const xt::Slider*>(row))
+                fit.control = S(236);
+            else if (const auto choice = dynamic_cast<const xt::Choice*>(row))
+            {
+                // The room goes by the widest option and not the one shown, so the row keeps its shape as the choice
+                // steps.
+                const std::string* widest = &SelectedOf(choice);
+                float most = 0;
+                for (const std::string& option : choice->Options())
+                    if (const float each = Measure(medium, S(ValueSize), option).x; each > most)
+                    {
+                        most = each;
+                        widest = &option;
+                    }
+                // The value gets what the label leaves. A label that leaves too little goes on two lines first.
+                const float room = inner - S(16) - trail;
+                float label = Measure(medium, S(LabelSize), row->Label()).x + S(2);
+                if (label + most + S(46) > room)
+                    label = S(2) + Widest(Weight::Medium, S(LabelSize),
+                                       Wrap(Weight::Medium, S(LabelSize), row->Label(), room * 0.5f, 2));
+                fit.valueRoom = room - label;
+                fit.control = trail + Value(nullptr, *widest, {}, 0.0f, fit.valueRoom, false);
+            }
+            else
+            {
+                // A value gets whatever the label leaves, and a second line past that. A readout takes no focus, so
+                // what the row cuts could never be read.
+                const std::string text = row->ValueText();
+                const float labelNeeds = Measure(medium, S(LabelSize), row->Label()).x + S(24);
+                fit.valueRoom = std::max(S(170), inner - trail - labelNeeds);
+                if (!text.empty())
+                    fit.value = &Wrap(Weight::Medium, S(ValueSize), text, fit.valueRoom, 2);
+                fit.control = trail + (fit.value ? Widest(Weight::Medium, S(ValueSize), *fit.value) : 0.0f);
+            }
+
+            // The label, then the help or the reason the row is locked, each on up to two lines. The row grows to hold
+            // them, so help that doesn't fit beside a wide control is still on the row.
+            fit.labelWidth = inner - fit.control - S(16);
+            fit.label = &Wrap(Weight::Medium, S(LabelSize), row->Label(), fit.labelWidth, 2);
+            const std::string blocked = row->Blocked();
+            const std::string& under = blocked.empty() ? row->Help() : blocked;
+            size_t lines = 0;
+            if (!under.empty())
+            {
+                fit.under = &Wrap(Weight::Regular, S(HelpSize), under, fit.labelWidth - (blocked.empty() ? 0.0f : S(20)), 2);
+                lines = fit.under->size();
+                // Whole, the lines hold every character and a space between each two.
+                size_t held = lines - 1;
+                for (const std::string& line : *fit.under)
+                    held += line.size();
+                fit.cut = held != under.size();
+            }
+            fit.height = std::max(S(RowHeight),
+                S(24) * static_cast<float>(fit.label->size()) + S(20) * static_cast<float>(lines) + S(20));
+            return fit;
+        }
+
         void DrawFeature(ImDrawList* dl, xt::Feature* row, ImVec2 min, ImVec2 max, bool focused, float alpha, bool art)
         {
             const Theme& t = T();
-            const std::string blocked = row->Blocked();
-            const bool locked = !blocked.empty();
+            const bool locked = !row->Blocked().empty();
             const float pad = S(16);
             const float left = art ? min.x + S(12) + S(ArtColumn) + S(12) : min.x + pad;
-            const float inset = left - (min.x + pad);
             const float cy = (min.y + max.y) * 0.5f;
             const ImVec2 right(max.x - pad, cy);
             const float controlAlpha = alpha * (locked ? 0.45f : 1.0f);
@@ -1268,106 +1727,92 @@ namespace xt::novus::pad
             {
                 const ImVec2 a(min.x + S(4), min.y + S(8)), b(max.x - S(4), max.y - S(8));
                 const int first = dl->VtxBuffer.Size;
-                dl->AddRectFilled(a, b, Col::Alpha(t.color.accent, controlAlpha), S(12));
-                GradientPaint(dl, first, a, ImVec2(b.x, a.y), Col::Alpha(t.color.accent, controlAlpha),
-                    Col::Alpha(t.color.accentDeep, controlAlpha));
+                // A job that's still running dims the button, since it takes no press until it's done.
+                const float fill = controlAlpha * (Busy(row) ? 0.6f : 1.0f);
+                dl->AddRectFilled(a, b, Col::Alpha(t.color.accent, fill), S(12));
+                GradientPaint(dl, first, a, ImVec2(b.x, a.y), Col::Alpha(t.color.accent, fill), Col::Alpha(t.color.accentDeep, fill));
                 // A result shows as a toast, so the button keeps its name.
                 const std::string& label = row->Label();
                 const ImVec2 extent = Measure(FontOf(Weight::SemiBold), S(LabelSize), label);
                 Text(dl, label, (a.x + b.x) * 0.5f - extent.x * 0.5f, cy, S(LabelSize), Col::Alpha(t.color.onAccent, alpha),
                     Weight::SemiBold);
+                PressPulse(dl, row, a, b, alpha);
+                // The button has no room for a second line, so the strip over the prompts says what it does or why it
+                // can't.
+                if (focused && (locked || !row->Help().empty()))
+                    cutFocus = row;
                 return;
             }
+            const RowFit fit = FitRow(row, max.x - min.x, art);
+            PressPulse(dl, row, ImVec2(min.x, min.y + S(3)), ImVec2(max.x, max.y - S(3)), alpha);
 
             // What's on gets a small accent mark in the card's margin, so a list shows at a glance what's changed.
-            const bool on = look::IsOn(row);
-            if (on)
+            if (look::IsOn(row))
                 dl->AddRectFilled(ImVec2(min.x - S(8), cy - S(8)), ImVec2(min.x - S(5), cy + S(8)),
                     Col::Alpha(t.color.accent, alpha), S(2));
 
-            // The value side first, so the label knows how much room is left.
-            float controlWidth = S(120);
+            // A chevron only where A goes deeper. What runs gets a play mark, in red when it can't be undone.
+            float edge = right.x;
+            if (const Icon trail = TrailOf(row); trail != Icon::None)
+            {
+                const auto button = dynamic_cast<const xt::Button*>(row);
+                // A job that's still running spins where its play mark was.
+                if (Busy(row))
+                    DrawSpinner(dl, ImVec2(edge - S(9), cy), S(8));
+                else
+                    DrawIconCentred(dl, trail, ImVec2(edge - S(9), cy), trail == Icon::Play ? S(14) : S(18),
+                        Col::Alpha(button && button->danger ? t.color.danger : t.color.inkFaint, controlAlpha), 1.3f);
+                edge -= S(24);
+            }
             if (const auto toggle = dynamic_cast<xt::Toggle*>(row))
-            {
                 Switch(dl, row, toggle->On(), right, controlAlpha);
-                controlWidth = S(52);
-            }
             else if (const auto slider = dynamic_cast<xt::Slider*>(row))
-            {
                 SliderBar(dl, slider, right, controlAlpha);
-                controlWidth = S(236);
-            }
             else if (const auto choice = dynamic_cast<xt::Choice*>(row))
+                Value(dl, SelectedOf(choice), ImVec2(edge, cy), controlAlpha, fit.valueRoom, true);
+            // A result shows as a toast, never here, since most don't fit a row.
+            else if (fit.value)
             {
-                // The value gets what the label leaves. A label that leaves too little goes on two lines first.
-                const float room = right.x - left - S(16);
-                const float needs = Measure(FontOf(Weight::Medium), S(ValueSize), choice->Selected()).x + S(46);
-                float label = Measure(FontOf(Weight::Medium), S(LabelSize), row->Label()).x + S(2);
-                if (label + needs > room)
-                    label = S(2) + Widest(Weight::Medium, S(LabelSize),
-                                       Wrap(Weight::Medium, S(LabelSize), row->Label(), room * 0.5f, 2));
-                controlWidth = Value(dl, choice->Selected(), right, controlAlpha, room - label);
-            }
-            else
-            {
-                // A result shows as a toast, never here, since most don't fit a row.
-                const std::string text = row->ValueText();
-                const ImU32 colour = Col::Alpha(t.color.inkMute, controlAlpha);
-                float edge = right.x;
-                // A chevron only where A goes deeper. A button runs, so it gets a play mark.
-                const Icon glyph = Opens(row)                          ? Icon::ChevronRight
-                                   : dynamic_cast<xt::TextField*>(row) ? Icon::Pencil
-                                   : dynamic_cast<xt::Button*>(row)    ? Icon::Play
-                                                                       : Icon::None;
-                if (glyph != Icon::None)
+                float y = cy - S(10) * static_cast<float>(fit.value->size() - 1);
+                for (const std::string& line : *fit.value)
                 {
-                    const float size = glyph == Icon::Play ? S(14) : S(18);
-                    DrawIconCentred(dl, glyph, ImVec2(edge - S(9), cy), size, Col::Alpha(t.color.inkFaint, controlAlpha),
-                        1.3f);
-                    edge -= S(24);
+                    TextRight(dl, line, edge, y, S(ValueSize), Col::Alpha(t.color.inkMute, controlAlpha), Weight::Medium);
+                    y += S(20);
                 }
-                // A value gets whatever the label leaves, so a long readout isn't cut while the row has room.
-                const float labelNeeds = Measure(FontOf(Weight::Medium), S(LabelSize), row->Label()).x + S(24);
-                const float valueRoom = std::max(S(170), edge - left - labelNeeds);
-                const float used = text.empty() ? 0 : TextRight(dl, text, edge, cy, S(ValueSize), colour, Weight::Medium,
-                                                                Face::Body, valueRoom);
-                controlWidth = right.x - edge + used;
             }
 
-            // The label, with the help or the reason it's locked under it.
-            const float labelWidth = max.x - min.x - pad * 2 - inset - controlWidth - S(16);
-            const ImU32 labelColour = Col::Alpha(locked ? t.color.inkFaint : t.color.ink, alpha);
             // A picture in its own colours only takes the alpha, so a locked one dims by that and not by the faint ink.
             if (const IconRef icon = look::IconOf(*row); !icon.Empty())
                 ui::icons::Draw(icon.game, ImVec2(min.x + S(12) + S(ArtColumn) * 0.5f, cy), S(ArtSize),
                     Col::Alpha(t.color.ink, controlAlpha), S(ArtColumn), dl);
-            // Help shows under the label only when it fits whole. A lock reason that doesn't fit is cut short instead.
-            // Either way the strip over the prompts has the focused row's in full.
-            std::string under = locked ? blocked : row->Help();
-            const float underRoom = locked ? max.x - min.x - pad * 2 - inset - S(20) : labelWidth;
-            // A label on two lines takes the help's place.
-            const bool longLabel = !locked && Measure(FontOf(Weight::Medium), S(LabelSize), row->Label()).x > labelWidth;
-            if (!under.empty() && (longLabel || Measure(FontOf(Weight::Regular), S(HelpSize), under).x > underRoom))
+
+            // The strip over the prompts has the focused row's help or reason whole when two lines still cut it.
+            if (fit.cut && focused)
+                cutFocus = row;
+            const ImU32 labelColour = Col::Alpha(locked ? t.color.inkFaint : t.color.ink, alpha);
+            if (!fit.under)
             {
-                if (focused)
-                    cutFocus = row;
-                if (!locked)
-                    under.clear();
+                TextLines(dl, *fit.label, left, cy, S(LabelSize), S(24), labelColour);
+                return;
             }
-            if (under.empty())
-                TextLines(dl, Wrap(Weight::Medium, S(LabelSize), row->Label(), labelWidth, 2), left, cy, S(LabelSize), S(24),
-                    labelColour);
-            else
+            const float block = S(24) * static_cast<float>(fit.label->size()) + S(20) * static_cast<float>(fit.under->size());
+            float y = cy - block * 0.5f + S(11);
+            for (const std::string& line : *fit.label)
             {
-                Text(dl, row->Label(), left, cy - S(11), S(LabelSize), labelColour, Weight::Medium, Face::Body, labelWidth);
-                float x = left;
-                if (locked)
-                {
-                    DrawIconCentred(dl, Icon::Lock, ImVec2(x + S(8), cy + S(12)), S(16), Col::Alpha(t.color.inkMute, alpha));
-                    x += S(20);
-                }
-                Text(dl, under, x, cy + S(12), S(HelpSize), Col::Alpha(t.color.inkMute, alpha), Weight::Regular, Face::Body,
-                    max.x - pad - x - (locked ? 0 : controlWidth + S(16)));
+                Text(dl, line, left, y, S(LabelSize), labelColour, Weight::Medium);
+                y += S(24);
+            }
+            y -= S(1);
+            float x = left;
+            if (locked)
+            {
+                DrawIconCentred(dl, Icon::Lock, ImVec2(x + S(8), y), S(16), Col::Alpha(t.color.inkMute, alpha));
+                x += S(20);
+            }
+            for (const std::string& line : *fit.under)
+            {
+                Text(dl, line, x, y, S(HelpSize), Col::Alpha(t.color.inkMute, alpha));
+                y += S(20);
             }
         }
 
@@ -1426,6 +1871,11 @@ namespace xt::novus::pad
                 }
                 name = tab.name;
                 on = OnIn(tab);
+                // A browser tab says how much it lists, once the mod has set the list.
+                if (tab.browser)
+                    tab.browser->Sync();
+                if (tab.browser && !tab.browser->Entries().empty())
+                    detail = tab.browser->ValueText();
             }
             if (on > 0)
                 detail += (detail.empty() ? "" : "  \xC2\xB7  ") + std::format("{} on", on);
@@ -1483,9 +1933,12 @@ namespace xt::novus::pad
                 else if (level.kind == Kind::Tab || level.kind == Kind::Browse)
                 {
                     part = pageShown ? pages[level.page].tabs[level.tab].name : pages[level.page].name;
-                    if (const xt::Browser* browser = BrowserOf(level.page, level.tab); browser && browser->Category() >= 0)
+                    if (const xt::Browser* browser = BrowserOf(level.page, level.tab);
+                        Categorised(browser) && browser->Category() >= 0)
                         part += "  \xE2\x80\xBA  " + browser->categories[static_cast<size_t>(browser->Category())].name;
                 }
+                else if (level.kind == Kind::Find)
+                    part = "Search  \xE2\x80\xBA  " + findQuery;
                 else if (const auto browser = dynamic_cast<const xt::Browser*>(level.of))
                     part = browser->SelectedEntry() ? browser->SelectedEntry()->name : "More";
                 else if (level.kind == Kind::Sub || level.kind == Kind::Pick)
@@ -1516,16 +1969,25 @@ namespace xt::novus::pad
             {
                 if (keyboard)
                     return {{Hint::Enter, "Keep"}, {Hint::Escape, "Cancel"}};
-                return {{Hint::Move, "Move"}, {Hint::Select, "Type"}, {Hint::Options, "Delete"}, {Hint::Reset, "Space"},
-                    {Hint::Tabs, "Shift"}, {Hint::Back, "Cancel"}};
+                // Space is last before Cancel, since it's the first to go when the line is too long and it has a key.
+                return {{Hint::Move, "Move"}, {Hint::Select, "Type"}, {Hint::Options, "Delete"}, {Hint::PrevTab, "Shift"},
+                    {Hint::NextTab, "Done"}, {Hint::Reset, "Space"}, {Hint::Back, "Cancel"}};
             }
             if (confirm.row)
                 return {{Hint::Change, "Choose"}, {Hint::Select, "Select"}, {Hint::Back, "Cancel"}};
             if (top.kind == Kind::Pick)
-                return {{Hint::Move, "Move"}, {Hint::Select, "Pick"}, {Hint::Back, "Back"}};
+            {
+                const auto choice = dynamic_cast<const xt::Choice*>(top.of);
+                list.push_back({Hint::Move, "Move"});
+                if (choice && choice->Count() > PickJump * 2)
+                    list.push_back({Hint::Change, "Jump"});
+                list.push_back({Hint::Select, "Pick"});
+                list.push_back({Hint::Back, "Back"});
+                return list;
+            }
             if (top.kind == Kind::Browse)
             {
-                const xt::Browser* browser = BrowserOf(top.page, top.tab);
+                xt::Browser* browser = BrowserOf(top.page, top.tab);
                 if (!browser)
                     return {{Hint::Back, "Back"}};
                 if (top.bar >= 0)
@@ -1536,40 +1998,53 @@ namespace xt::novus::pad
                         {Hint::Select, cell == browser->search ? "Search" : cell == browser->view ? "Switch" : cell->Label()}};
                 }
                 else
+                {
                     list.push_back({Hint::Move, "Move"});
-                if (browser->SelectedEntry() && browser->run->Blocked().empty())
+                    if (!browser->Grid() && CountsHere(*browser))
+                        list.push_back({Hint::Change, "Count"});
+                }
+                if (browser->SelectedEntry() && browser->run->Blocked().empty() && !Busy(browser->run))
                     list.push_back({Hint::Select, browser->run->Label()});
                 if (HasMore(browser))
                     list.push_back({Hint::Options, "More"});
-                if (Filtered(*browser))
-                    list.push_back({Hint::Reset, "Clear"});
+                // An empty list has room for the same words its line and the other layout's button use.
+                list.push_back({Hint::Reset, !Filtered(*browser)       ? "Search"
+                                             : browser->Shown().empty() ? "Show Everything"
+                                                                        : "Clear"});
                 list.push_back({Hint::Back, stack.size() > 1 ? "Back" : "Close"});
                 return list;
             }
 
             list.push_back({Hint::Move, "Move"});
             if (top.kind == Kind::Home || top.kind == Kind::Page)
+            {
                 list.push_back({Hint::Select, "Open"});
+                list.push_back({Hint::Reset, "Search"});
+            }
             else if (focused)
             {
-                const bool usable = focused->Blocked().empty();
+                const bool usable = Usable(focused);
                 const bool button = dynamic_cast<xt::Button*>(focused);
                 const auto choice = dynamic_cast<xt::Choice*>(focused);
-                if (usable && (dynamic_cast<xt::Toggle*>(focused) || dynamic_cast<xt::Slider*>(focused) || choice))
+                // A toggle only has the one thing to do, so it gets the one prompt.
+                if (usable && (dynamic_cast<xt::Slider*>(focused) || choice))
                     list.push_back({Hint::Change, "Change"});
-                if (usable && !dynamic_cast<xt::Slider*>(focused))
+                if (usable && !Busy(focused))
                 {
                     const char* select = button || (choice && choice->run) ? "Run"
                                        : Opens(focused)                    ? "Open"
                                        : dynamic_cast<xt::TextField*>(focused) ? "Edit"
                                        : dynamic_cast<xt::Toggle*>(focused)    ? "Toggle"
-                                                                           : "Select";
+                                       : dynamic_cast<xt::Slider*>(focused)    ? "Type"
+                                                                           : "List";
                     list.push_back({Hint::Select, select});
                 }
                 if (const char* word = ResetWord(focused))
                     list.push_back({Hint::Reset, word});
                 if (look::HasOptions(focused) && !Opens(focused))
                     list.push_back({Hint::Options, "Options"});
+                else if (ListsOnOptions(focused))
+                    list.push_back({Hint::Options, "List"});
             }
             // The welcome stays until Done, so there's no going back from it.
             if (top.of != WelcomeRow())
@@ -1924,16 +2399,86 @@ namespace xt::novus::pad
                 y += h + S(12);
             }
 
+            // The categories under the toolbar, each with how many it holds, so LB and RB aren't pressed blind. The
+            // picked one sits in the middle while there's more to either side of it.
+            if (Categorised(browser))
+            {
+                struct Pill
+                {
+                    std::string name;
+                    std::string count;
+                    float x = 0;
+                    float nameW = 0;
+                    float w = 0;
+                    bool on = false;
+                };
+                const float h = S(32);
+                const float inset = S(12);
+                ImFont* font = FontOf(Weight::Medium);
+                std::vector<Pill> pills;
+                float total = 0;
+                float middle = 0;
+                for (const int which : CategoriesOf(*browser))
+                {
+                    Pill pill;
+                    pill.name = which < 0 ? std::string("All") : browser->categories[static_cast<size_t>(which)].name;
+                    pill.count = std::to_string(browser->CountIn(which));
+                    pill.nameW = Measure(font, S(CaptionSize), pill.name).x;
+                    pill.w = inset * 2 + pill.nameW + S(6) + Measure(font, S(CaptionSize), pill.count).x;
+                    pill.x = total;
+                    pill.on = which == browser->Category();
+                    if (pill.on)
+                        middle = pill.x + pill.w * 0.5f;
+                    total += pill.w + S(4);
+                    pills.push_back(std::move(pill));
+                }
+                total -= S(4);
+                const float slide = Anim::ToSnapFirst(LevelId(top, 4),
+                    std::clamp(middle - width * 0.5f, 0.0f, std::max(0.0f, total - width)), Motion(t.motion.fast));
+                const float cy = y + h * 0.5f;
+                dl->PushClipRect(ImVec2(left, y), ImVec2(max.x, y + h), true);
+                for (const Pill& pill : pills)
+                {
+                    const float x = std::round(left + pill.x - slide);
+                    if (pill.on)
+                        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + pill.w, y + h), t.color.accentWash, h * 0.5f);
+                    Text(dl, pill.name, x + inset, cy, S(CaptionSize), pill.on ? t.color.ink : t.color.inkMute, Weight::Medium);
+                    Text(dl, pill.count, x + inset + pill.nameW + S(6), cy, S(CaptionSize),
+                        pill.on ? t.color.accent : t.color.inkFaint, Weight::Medium);
+                }
+                dl->PopClipRect();
+                y += h + S(10);
+            }
+
             // The selected entry, at the bottom. Its height goes by the browser and not the entry, so the list above stays
             // put while the focus moves.
             const bool stats = browser->columns.size() > 1;
             const bool third = browser->lock || std::ranges::any_of(entries, [](const auto& e) { return !e.detail.empty(); });
             const float headerH = S(third ? 136.0f : 112.0f);
-            const float stripH = headerH + (stats ? S(60) : 0.0f);
+            // The choices for the whole list sit under the entry, each under its name, where the eye is before the
+            // action runs. More changes them.
+            const auto picks = PicksOf(*browser);
+            const float picksH = picks.empty() ? 0.0f : S(60);
+            const float stripH = headerH + (stats ? S(60) : 0.0f) + picksH;
             const float listBottom = max.y - stripH - S(8);
             {
-                const ImVec2 a(left, max.y - stripH), b(max.x, max.y);
-                GlassRect(dl, a, b, S(16));
+                const ImVec2 a(left, max.y - stripH), b(max.x, max.y - picksH);
+                GlassRect(dl, a, ImVec2(max.x, max.y), S(16));
+                if (!picks.empty())
+                {
+                    const float ruleY = b.y - S(4);
+                    dl->AddLine(ImVec2(a.x + S(16), ruleY), ImVec2(b.x - S(16), ruleY), t.color.strokeSoft, S(1));
+                    const float cell = (b.x - a.x - S(32)) / static_cast<float>(picks.size());
+                    const float mid = (ruleY + max.y) * 0.5f;
+                    for (size_t i = 0; i < picks.size(); ++i)
+                    {
+                        const float at = a.x + S(16) + cell * static_cast<float>(i);
+                        Text(dl, picks[i]->Label(), at, mid - S(11), S(14), t.color.inkFaint, Weight::Medium, Face::Body,
+                            cell - S(10));
+                        Text(dl, SelectedOf(picks[i]), at, mid + S(10), S(ValueSize),
+                            picks[i]->Blocked().empty() ? t.color.ink : t.color.inkFaint, Weight::SemiBold, Face::Body, cell - S(10));
+                    }
+                }
                 if (const browse::Entry* entry = browser->SelectedEntry())
                 {
                     const float art = S(80);
@@ -1941,18 +2486,21 @@ namespace xt::novus::pad
                     EntryArt(dl, *browser, *entry, ImVec2(a.x + S(16), cy - art * 0.5f), ImVec2(a.x + S(16) + art, cy + art * 0.5f));
                     const float x = a.x + S(16) + art + S(16);
                     const float right = b.x - S(16);
-                    const catalog::Section look = LookOf(*browser, entry->category);
+                    const catalog::Section look = Categorised(browser) ? LookOf(*browser, entry->category) : catalog::Section{};
                     const int doing = browser->Count();
                     const std::string times = doing == browse::Max ? "Max" : doing > 1 ? std::format("x{}", doing) : std::string();
-                    const float timesW = times.empty() ? 0.0f
-                                                       : S(16) + Measure(FontOf(Weight::SemiBold, Face::Display), S(LabelSize), times,
-                                                                     Face::Display).x;
+                    // The action's job spins at the end of the name's line until it reports back.
+                    const float busy = Busy(browser->run) ? S(28) : 0.0f;
+                    const float timesW = busy + (times.empty() ? 0.0f
+                                                               : S(16) + Measure(FontOf(Weight::SemiBold, Face::Display),
+                                                                             S(LabelSize), times, Face::Display).x);
 
                     // Room for three lines over the chip: the name, why it's locked, then the detail in what's left. A long
                     // reason takes the chip's place, since it has to be read whole.
                     const auto& name = Wrap(Weight::SemiBold, S(LabelSize), entry->name, right - x - timesW, 2, Face::Display);
                     int spare = (third ? 3 : 2) - static_cast<int>(name.size());
-                    const std::string locked = browser->Locked();
+                    // The mod's lock on the whole browser, or the entry's own.
+                    const std::string locked = browser->run->Blocked();
                     std::vector<std::string> why;
                     if (!locked.empty())
                         why = Wrap(Weight::Medium, S(HelpSize), locked, right - x - S(22), 2);
@@ -1964,8 +2512,10 @@ namespace xt::novus::pad
                     const float block = nameLine * static_cast<float>(name.size()) +
                                         line * static_cast<float>(why.size() + (detail ? 1 : 0)) + (foot ? S(8) + chipH : 0.0f);
                     float lineY = cy - block * 0.5f;
+                    if (busy > 0)
+                        DrawSpinner(dl, ImVec2(right - S(10), lineY + nameLine * 0.5f), S(9));
                     if (!times.empty())
-                        TextRight(dl, times, right, lineY + nameLine * 0.5f, S(LabelSize), t.color.accent, Weight::SemiBold,
+                        TextRight(dl, times, right - busy, lineY + nameLine * 0.5f, S(LabelSize), t.color.accent, Weight::SemiBold,
                             Face::Display);
                     for (const std::string& part : name)
                     {
@@ -2030,10 +2580,30 @@ namespace xt::novus::pad
                 }
                 else
                 {
-                    const std::string why = count == 0 ? "Nothing matches. Y clears the search." : "Move onto an entry.";
-                    const ImVec2 extent = Measure(FontOf(Weight::Medium), S(HelpSize), why);
-                    Text(dl, why, (a.x + b.x) * 0.5f - extent.x * 0.5f, (a.y + b.y) * 0.5f, S(HelpSize), t.color.inkMute,
-                        Weight::Medium);
+                    // The button that clears is drawn as the pad in hand shows it, between the two halves of the line.
+                    // With no entry to show, the strip says what the list is for.
+                    const bool clears = count == 0 && Filtered(*browser);
+                    const std::string why = clears                     ? "Nothing matches."
+                                            : !browser->Help().empty() ? browser->Help()
+                                            : count == 0               ? "Nothing here yet."
+                                                                       : "Move onto an entry.";
+                    const std::string then = "Show Everything";
+                    ImFont* font = FontOf(Weight::Medium);
+                    const float hint = S(24);
+                    const float whyW = Measure(font, S(HelpSize), why).x;
+                    const float tail = clears ? S(10) + prompts::HintWidth(prompts::Device(), Hint::Reset, hint) + S(8) +
+                                                    Measure(font, S(HelpSize), then).x
+                                              : 0.0f;
+                    const float cy = (a.y + b.y) * 0.5f;
+                    float x = (a.x + b.x) * 0.5f - (whyW + tail) * 0.5f;
+                    x += Text(dl, why, std::max(x, a.x + S(16)), cy, S(HelpSize), t.color.inkMute, Weight::Medium, Face::Body,
+                             b.x - a.x - S(32)) +
+                         S(10);
+                    if (clears)
+                    {
+                        x += prompts::DrawHint(dl, prompts::Device(), Hint::Reset, ImVec2(x, cy), hint) + S(8);
+                        Text(dl, then, x, cy, S(HelpSize), t.color.inkMute, Weight::Medium);
+                    }
                 }
             }
 
@@ -2079,7 +2649,7 @@ namespace xt::novus::pad
             }
             const float viewTop = y;
             const float viewHeight = listBottom - viewTop;
-            static float wanted = 0;
+            float& wanted = top.scroll;
             if (count > 0)
             {
                 const int row = rows.RowOf(top.focus);
@@ -2124,7 +2694,10 @@ namespace xt::novus::pad
                     dl->AddRectFilled(a, b, Col::White(0.04f), S(12));
                     dl->AddRect(a, b, t.color.strokeSoft, S(12), 0, 1.0f);
                     if (focused)
+                    {
                         FocusRing(dl, a, b, S(12), S(2));
+                        PressPulse(dl, browser->run, a, b);
+                    }
                     const bool locked = browser->lock && !browser->lock(entry).empty();
                     const std::vector<std::string>& name = nameOf(index);
                     if (across > 1)
@@ -2168,11 +2741,22 @@ namespace xt::novus::pad
             dl->PopClipRect();
             if (count == 0)
             {
-                const std::string why = browser->CountIn(-1) == 0 ? "Nothing here yet." : "Nothing matches.";
-                const ImVec2 extent = Measure(FontOf(Weight::Medium), S(LabelSize - 2), why);
-                DrawIconCentred(dl, Icon::Search, ImVec2((min.x + max.x) * 0.5f, viewTop + S(60)), S(32), t.color.inkFaint);
-                Text(dl, why, (min.x + max.x) * 0.5f - extent.x * 0.5f, viewTop + S(96), S(LabelSize - 2), t.color.inkMute,
-                    Weight::Medium);
+                // A browser the mod locked says why, since that's why it's empty.
+                const std::string blocked = browser->Blocked();
+                const std::string why = !blocked.empty()               ? blocked
+                                        : browser->CountIn(-1) == 0    ? std::string("Nothing here yet.")
+                                                                       : std::string("Nothing matches.");
+                const float mid = (min.x + max.x) * 0.5f;
+                DrawIconCentred(dl, blocked.empty() ? Icon::Search : Icon::Lock, ImVec2(mid, viewTop + S(60)), S(32),
+                    blocked.empty() ? t.color.inkFaint : t.color.warn);
+                float lineY = viewTop + S(96);
+                for (const std::string& line : Wrap(Weight::Medium, S(LabelSize - 2), why, width - S(32), 2))
+                {
+                    const ImVec2 extent = Measure(FontOf(Weight::Medium), S(LabelSize - 2), line);
+                    Text(dl, line, mid - extent.x * 0.5f, lineY, S(LabelSize - 2), blocked.empty() ? t.color.inkMute : t.color.warn,
+                        Weight::Medium);
+                    lineY += S(24);
+                }
             }
             ScrollMark(dl, max.x + S(Gutter) * 0.5f, viewTop, listBottom, scroll, contentHeight);
         }
@@ -2212,6 +2796,22 @@ namespace xt::novus::pad
             Text(dl, "opens and closes the menu.", x, y, S(HelpSize), t.color.inkMute, Weight::Medium, Face::Body, max.x - pad - x);
             y += S(14) + S(12);
             dl->AddText(body, Em(S(HelpSize)), ImVec2(min.x + pad, y), t.color.inkFaint, note, nullptr, width - pad * 2);
+            return height;
+        }
+
+        // The picked entry's longer text, over its actions. The other layout has it in its detail pane. Draws only when
+        // asked, so it can be measured first. Returns its height.
+        float AboutCard(ImDrawList* dl, const std::string& text, ImVec2 min, float width, bool draw)
+        {
+            const float pad = S(16);
+            ImFont* body = FontOf(Weight::Regular);
+            const float height = pad * 2 + body->CalcTextSizeA(Em(S(HelpSize)), FLT_MAX, width - pad * 2, text.c_str()).y;
+            if (draw)
+            {
+                GlassRect(dl, min, ImVec2(min.x + width, min.y + height), S(16));
+                dl->AddText(body, Em(S(HelpSize)), ImVec2(std::round(min.x + pad), std::round(min.y + pad)), T().color.inkMute,
+                    text.c_str(), nullptr, width - pad * 2);
+            }
             return height;
         }
 
@@ -2257,8 +2857,9 @@ namespace xt::novus::pad
                 const float cy = y + S(CrumbHeight) * 0.5f;
                 float right = sheet.max.x - gutter;
                 const Kind kind = stack.back().kind;
+                const bool categorised = kind == Kind::Browse && Categorised(BrowserOf(stack.back().page, stack.back().tab));
                 if (CanRing() && !typing.row && !confirm.row)
-                    right -= prompts::DrawRow(dl, {{Hint::Tabs, kind == Kind::Page ? "Page" : kind == Kind::Browse ? "Category" : "Tab"}},
+                    right -= prompts::DrawRow(dl, {{Hint::Tabs, kind == Kind::Page ? "Page" : categorised ? "Category" : "Tab"}},
                                  ImVec2(right, cy), S(28), S(CaptionSize), true) +
                              S(12);
                 if (stack.size() > 1)
@@ -2285,7 +2886,17 @@ namespace xt::novus::pad
             const xt::Feature* cut = cutFocus;
             cutFocus = nullptr;
             std::string about;
-            if (const xt::Feature* row = top.kind == Kind::Pick ? top.of : focused && focused == cut ? focused : nullptr)
+            if (const xt::Browser* browser = top.kind == Kind::Browse ? BrowserOf(top.page, top.tab) : nullptr)
+            {
+                // A browser has no rows to put help under, so the strip has the toolbar cell's or the action's. Why an
+                // entry is locked is on the entry already.
+                const auto bar = BarOf(*browser);
+                if (top.bar >= 0)
+                    about = bar[static_cast<size_t>(std::min(top.bar, static_cast<int>(bar.size()) - 1))]->Help();
+                else if (browser->SelectedEntry())
+                    about = browser->run->Help();
+            }
+            else if (const xt::Feature* row = top.kind == Kind::Pick ? top.of : focused && focused == cut ? focused : nullptr)
             {
                 const std::string blocked = row->Blocked();
                 about = blocked.empty() ? row->Help() : blocked;
@@ -2327,8 +2938,24 @@ namespace xt::novus::pad
                 // The welcome's card sits at the top of the list and scrolls with it, so the choices under it always fit.
                 const bool welcome = top.kind == Kind::Sub && top.of == WelcomeRow();
                 const float cardWidth = sheet.max.x - sheet.min.x - gutter * 2;
-                const float welcomeHeight = welcome ? WelcomeCard(dl, {}, cardWidth, false) + S(CardGap) : 0.0f;
-                float cursor = welcomeHeight;
+                // A browser entry's actions get what the entry is about over them, the same way.
+                const auto browsed = top.kind == Kind::Sub ? dynamic_cast<const xt::Browser*>(top.of) : nullptr;
+                const std::string story = browsed && browsed->SelectedEntry() ? browsed->SelectedEntry()->about : std::string();
+                const float leadHeight = welcome          ? WelcomeCard(dl, {}, cardWidth, false) + S(CardGap)
+                                         : !story.empty() ? AboutCard(dl, story, {}, cardWidth, false) + S(CardGap)
+                                                          : 0.0f;
+                // Whether each entry's card has a row with a picture.
+                std::vector<char> pictured(entries.size(), 0);
+                for (size_t i = 0, card = 0; i <= entries.size(); ++i)
+                    if (i == entries.size() || entries[i].cardStart)
+                    {
+                        const bool art = std::any_of(entries.begin() + static_cast<ptrdiff_t>(card),
+                            entries.begin() + static_cast<ptrdiff_t>(i), [](const Entry& entry) { return HasArt(entry.row); });
+                        std::fill(pictured.begin() + static_cast<ptrdiff_t>(card), pictured.begin() + static_cast<ptrdiff_t>(i),
+                            static_cast<char>(art));
+                        card = i;
+                    }
+                float cursor = leadHeight;
                 for (size_t i = 0; i < entries.size(); ++i)
                 {
                     const Entry& entry = entries[i];
@@ -2342,7 +2969,10 @@ namespace xt::novus::pad
                         cards.push_back({cursor, 0.0f});
                         cursor += S(CardPad);
                     }
-                    const float h = entry.heading ? S(36) : entry.row || lists || picking ? itemHeight : S(SectionHead);
+                    const float h = entry.row            ? FitRow(entry.row, cardWidth - S(CardPad) * 2, pictured[i] != 0).height
+                                    : entry.heading      ? S(36)
+                                    : lists || picking   ? itemHeight
+                                                         : S(SectionHead);
                     placed[i] = {cursor, h};
                     cursor += h;
                 }
@@ -2365,13 +2995,21 @@ namespace xt::novus::pad
                 if (confirm.row)
                     neededHeight = std::max(neededHeight, ConfirmHeight(sheet.max.x - sheet.min.x) + S(48) + footer);
 
-                static float wanted = 0;
+                float& wanted = top.scroll;
                 const ImGuiID scrollId = LevelId(top, 1);
                 if (at >= 0)
                 {
                     const Placed& p = placed[static_cast<size_t>(at)];
                     const float margin = std::min(itemHeight, settledView * 0.25f);
-                    wanted = std::clamp(wanted, p.top + p.height + margin - settledView, p.top - margin);
+                    const float least = p.top + p.height + margin - settledView;
+                    const float most = p.top - margin;
+                    wanted = std::clamp(wanted, least, most);
+                    // The first and last row bring what's past them into view, like a heading or a card of readouts
+                    // that the focus can't reach.
+                    if (top.focus == 0)
+                        wanted = least;
+                    else if (top.focus == FocusCount(entries) - 1)
+                        wanted = most;
                 }
                 // Up from the first row shows the welcome's card again.
                 if (welcome && at == EntryOfFocus(entries, 0))
@@ -2396,6 +3034,8 @@ namespace xt::novus::pad
                 const float rightEdge = sheet.max.x - gutter + slide;
                 if (welcome)
                     WelcomeCard(dl, ImVec2(left, viewTop - scroll), cardWidth, true);
+                else if (!story.empty())
+                    AboutCard(dl, story, ImVec2(left, viewTop - scroll), cardWidth, true);
                 for (const auto& [cardTop, cardBottom] : cards)
                 {
                     const ImVec2 a(left, viewTop + cardTop - scroll);
@@ -2415,16 +3055,9 @@ namespace xt::novus::pad
                     FocusRing(dl, a, b, S(12), S(2));
                 }
 
-                bool art = false;
                 for (size_t i = 0; i < entries.size(); ++i)
                 {
                     const Entry& entry = entries[i];
-                    if (entry.cardStart)
-                    {
-                        art = HasArt(entry.row);
-                        for (size_t j = i + 1; j < entries.size() && !entries[j].cardStart; ++j)
-                            art = art || HasArt(entries[j].row);
-                    }
                     const float rowTop = viewTop + placed[i].top - scroll;
                     if (rowTop + placed[i].height < viewTop - S(20) || rowTop > listBottom)
                         continue;
@@ -2448,7 +3081,7 @@ namespace xt::novus::pad
                                 a.x + S(16), cy, S(LabelSize), S(24), current ? t.color.ink : t.color.inkMute);
                     }
                     else if (entry.row)
-                        DrawFeature(dl, entry.row, a, b, static_cast<int>(i) == at, 1.0f, art);
+                        DrawFeature(dl, entry.row, a, b, static_cast<int>(i) == at, 1.0f, pictured[i] != 0);
                     else if (entry.heading)
                         Text(dl, entry.heading, a.x + S(16), (a.y + b.y) * 0.5f, S(CaptionSize), t.color.inkMute, Weight::SemiBold);
                     else
@@ -2492,8 +3125,9 @@ namespace xt::novus::pad
                 if (entries.empty())
                 {
                     const auto& tabs = catalog::Pages()[top.page].tabs;
-                    const std::string why = top.kind == Kind::Tab && tabs[top.tab].empty ? tabs[top.tab].empty()
-                                                                                         : std::string("Nothing here yet.");
+                    const std::string why = top.kind == Kind::Find                         ? std::string("Nothing matches.")
+                                            : top.kind == Kind::Tab && tabs[top.tab].empty ? tabs[top.tab].empty()
+                                                                                           : std::string("Nothing here yet.");
                     const float cy = viewTop + S(60);
                     DrawIconCentred(dl, Icon::Info, ImVec2((left + rightEdge) * 0.5f, cy), S(32), t.color.inkFaint);
                     const ImVec2 extent = Measure(FontOf(Weight::Medium), S(LabelSize - 2), why);
@@ -2593,7 +3227,10 @@ namespace xt::novus::pad
                 StopTyping(false);
         }
         if (open)
+        {
             FollowSelection();
+            FollowRow();
+        }
         Settle();
         if (open)
             SelectFocused();
@@ -2610,6 +3247,10 @@ namespace xt::novus::pad
                 Settle();
                 SelectFocused();
             }
+            HoldRow();
+            for (const Level& level : stack)
+                if (level.kind == Kind::Tab)
+                    tabFocus[TabKey(level.page, level.tab)] = level.focus;
         }
 
         if (shown <= 0.001f)
