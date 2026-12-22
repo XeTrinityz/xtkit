@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <memory>
 
 #include "xt/features/catalog.h"
 #include "xt/features/game.h"
@@ -98,12 +99,23 @@ namespace xt
         view = Make<Choice>(Id() + ".view", "View", "A grid of pictures or a list.",
             std::vector<std::string>{"Grid", "List"}, 1);
 
-        if (primary.most > 1)
+        if (!states.empty())
         {
+            std::vector<std::string> shows = {"All"};
+            shows.insert(shows.end(), states.begin(), states.end());
+            show = Make<Choice>(Id() + ".show", "Show", "Which ones the list shows.", std::move(shows));
+        }
+
+        if (primary.most > 1 || primary.max)
+        {
+            // Max is one step past the highest count.
+            const float most = static_cast<float>(std::max(primary.most, 1));
             amount = Make<Slider>(Id() + ".amount", "Count", "How many to do it to.", 1.0f,
-                static_cast<float>(primary.most), 1.0f, 1.0f, "");
+                primary.max ? most + 1.0f : most, 1.0f, 1.0f, "");
             amount->saved = false;
             amount->preference = true;
+            if (primary.max)
+                amount->text = [most](float value) { return value > most ? std::string("Max") : std::string(); };
         }
         const auto needs = [this]() -> std::string {
             if (!SelectedEntry())
@@ -127,10 +139,35 @@ namespace xt
             runSecond->confirm = secondary.confirm;
             options.push_back(runSecond);
         }
-        for (Feature* row : {static_cast<Feature*>(search), static_cast<Feature*>(sort), static_cast<Feature*>(view)})
+        for (size_t i = 0; i < bulk.size(); ++i)
         {
+            if (!bulk[i].run)
+                continue;
+            // The button flashes its own result, and it doesn't exist until Make returns.
+            const auto self = std::make_shared<Button*>(nullptr);
+            Button* button = Make<Button>(std::format("{}.bulk.{}", Id(), i), bulk[i].label, bulk[i].help, [this, i, self] {
+                std::vector<browse::Entry> list;
+                for (const int entry : Shown())
+                    list.push_back(entries[static_cast<size_t>(entry)]);
+                game::Post([row = *self, list = std::move(list), count = Count(), job = bulk[i].run] {
+                    const browse::Outcome outcome = job(list, count);
+                    if (row)
+                        row->Flash(outcome.text, outcome.failed);
+                });
+            });
+            *self = button;
+            button->block = [this]() -> std::string { return Shown().empty() ? "Nothing is shown" : std::string(); };
+            button->confirm = bulk[i].confirm;
+            extras.push_back(button);
+        }
+        options.insert(options.end(), extras.begin(), extras.end());
+        for (Feature* row : {static_cast<Feature*>(search), static_cast<Feature*>(sort), static_cast<Feature*>(view),
+                 static_cast<Feature*>(show)})
+        {
+            if (!row)
+                continue;
             row->preference = true;
-            row->saved = row != search;
+            row->saved = row == sort || row == view;
         }
     }
 
@@ -143,20 +180,24 @@ namespace xt
     {
         const int sortIndex = sort ? sort->Index() : 0;
         const std::string wanted = Fold(query);
+        const int state = State();
         if (!dirty && sortIndex == lastSort * 2 + (lastDescending ? 1 : 0) && wanted == lastQuery &&
-            category == lastCategory)
+            category == lastCategory && state == lastState)
             return;
         dirty = false;
         lastSort = sortIndex / 2;
         lastDescending = sortIndex % 2 == 1;
         lastQuery = wanted;
         lastCategory = category;
+        lastState = state;
 
         shown.clear();
         for (int i = 0; i < static_cast<int>(entries.size()); ++i)
         {
             const auto& entry = entries[static_cast<size_t>(i)];
             if (category >= 0 && entry.category != category)
+                continue;
+            if (state >= 0 && entry.state != state)
                 continue;
             if (!wanted.empty() && folded[static_cast<size_t>(i)].find(wanted) == std::string::npos)
                 continue;
@@ -193,6 +234,11 @@ namespace xt
         if (which < 0)
             return static_cast<int>(entries.size());
         return which < static_cast<int>(counts.size()) ? counts[static_cast<size_t>(which)] : 0;
+    }
+
+    int Browser::State() const
+    {
+        return show ? show->Index() - 1 : -1;
     }
 
     std::string Browser::Format(int column, float value) const
@@ -276,7 +322,10 @@ namespace xt
 
     int Browser::Count() const
     {
-        return amount ? static_cast<int>(amount->Value()) : 1;
+        if (!amount)
+            return 1;
+        const int count = static_cast<int>(amount->Value());
+        return primary.max && count > std::max(primary.most, 1) ? browse::Max : count;
     }
 
     void Browser::Run(bool second)
@@ -298,5 +347,7 @@ namespace xt
     {
         category = -1;
         query.clear();
+        if (show)
+            show->Pick(0);
     }
 }

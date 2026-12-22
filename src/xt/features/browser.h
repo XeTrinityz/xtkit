@@ -35,7 +35,18 @@ namespace xt::browse
         // A heading the list groups the entry under, like a storyline. Groups keep the order they first come in the
         // list the mod set, and the sort works inside each. A browser whose entries have no group has no headings.
         std::string group;
+        // Index into Browser::states, like Owned. -1 for none of them.
+        int state = -1;
+        // A hue by name for this entry's picture, like a weapon's condition. Empty uses the category's.
+        std::string tone;
+        // The game's own picture, as the graphics API keeps it: an ID3D11ShaderResourceView* under D3D11. The mod keeps
+        // it alive for as long as the entry is listed. A one-channel picture is a shape and takes the tone. Other
+        // graphics APIs show the glyph. Null for none, or while the game still loads it.
+        void* texture = nullptr;
     };
+
+    // The count an action gets when the player picked Max.
+    inline constexpr int Max = -1;
 
     // What an action found, flashed on the browser and shown as a toast. A failure is a warning.
     struct Outcome
@@ -76,6 +87,18 @@ namespace xt::browse
         std::string confirm;
         // One line under the action's name, like "Drops it at your feet".
         std::string help;
+        // Adds Max past `most`, for as many as fit. The action then gets browse::Max as its count.
+        bool max = false;
+    };
+
+    // An action on every entry the filters show, like Give All.
+    struct Bulk
+    {
+        std::string label;
+        // Game thread. The entries are the ones shown when the player pressed it, in list order.
+        std::function<Outcome(const std::vector<Entry>& shown, int count)> run;
+        std::string confirm;
+        std::string help;
     };
 }
 
@@ -91,6 +114,12 @@ namespace xt
         std::vector<browse::Column> columns;
         browse::Action primary;
         browse::Action secondary;
+        // Buttons for the whole list and not one entry, like Max All. The menu shows them with the browser's controls.
+        // Finish adds a button here for each bulk action.
+        std::vector<Button*> extras;
+        // A second filter beside the categories, like Owned and Missing. Each entry names its own with Entry::state.
+        std::vector<std::string> states;
+        std::vector<browse::Bulk> bulk;
         // Reads one entry's art into the image. Runs on a kit thread, only for entries on screen. False when there is
         // none.
         std::function<bool(uint64_t key, ui::icons::Image& image)> art;
@@ -114,6 +143,8 @@ namespace xt
         std::string Format(int column, float value) const;
         // How many entries a category has, or all of them for -1.
         int CountIn(int category) const;
+        // The state the list is filtered to, or -1 for all of them.
+        int State() const;
         // Whether any entry has a group, so the list shows headings. A heading goes before each shown entry whose group
         // differs from the one before it.
         bool Grouped() const;
@@ -140,13 +171,15 @@ namespace xt
 
         // Runs an action on the selected entry on the game thread. Its result flashes on the browser.
         void Run(bool second);
-        // Back to every category and no search.
+        // Back to every category, every state and no search.
         void ClearFilters();
 
         // The rows behind the controls, so both layouts reuse their own typing, picking and confirming.
         TextField* search = nullptr;
         Choice* sort = nullptr;
         Choice* view = nullptr;
+        // The states filter, with All first. Null when the browser has no states.
+        Choice* show = nullptr;
         Slider* amount = nullptr;
         Button* run = nullptr;
         Button* runSecond = nullptr;
@@ -171,6 +204,7 @@ namespace xt
         bool lastDescending = false;
         std::string lastQuery;
         int lastCategory = -2;
+        int lastState = -2;
 
         std::mutex offerLock;
         std::optional<std::vector<browse::Entry>> offered;

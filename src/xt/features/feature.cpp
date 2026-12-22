@@ -206,7 +206,8 @@ namespace xt
         if (Live() && !known)
             return "--";
         if (text)
-            return text(value.load());
+            if (std::string named = text(value.load()); !named.empty())
+                return named;
         return std::format("{:g}{}", value.load(), unit);
     }
 
