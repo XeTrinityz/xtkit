@@ -257,7 +257,7 @@ ModalResult PromptModal(const char* id, const char* title, const char* body, std
     // Requested before the field is submitted. After it, focus would land on
     // Cancel.
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    TextField("##value", value, placeholder);
+    TextField("##value", value, placeholder, /*password=*/false, {}, /*clearable=*/true);
 
     Spacer(t.space.md);
     result = ModalFooter(confirmLabel, danger, /*blocked=*/!allowEmpty && value->empty());

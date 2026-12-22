@@ -178,17 +178,21 @@ bool Dropdown(const char* label, int* value, const std::vector<std::string>& nam
 // The dropdown with no settings row, `width` wide (0 takes the available width). `id` is never
 // shown, so use the "##name" form and pass a `tooltip` to name it.
 // Inside a card header use CardPicker instead.
+// An `icon` leads the text and says what the field is for, like a funnel on a filter. `iconTint` of 0
+// uses the normal faint ink.
 bool DropdownField(const char* id, int* value, const char* const* names, int count,
-                   float width = 0.f, const char* tooltip = nullptr);
+                   float width = 0.f, const char* tooltip = nullptr, IconRef icon = {},
+                   ImU32 iconTint = 0);
 bool DropdownField(const char* id, int* value, const std::vector<std::string>& names,
                    float width = 0.f, const char* tooltip = nullptr);
 // The field width that shows `text` whole, chevron and padding included.
-[[nodiscard]] float DropdownFieldWidth(const char* text);
+[[nodiscard]] float DropdownFieldWidth(const char* text, bool hasIcon = false);
 
 // Text field. ImGui::InputText only supplies IME, selection, clipboard and undo. Its frame is
-// drawn at alpha 0 and the visuals are drawn here.
+// drawn at alpha 0 and the visuals are drawn here. `clearable` puts a clear button at the right end
+// while there is text.
 bool TextField(const char* label, std::string* value, const char* placeholder = "",
-               bool password = false, IconRef icon = {});
+               bool password = false, IconRef icon = {}, bool clearable = false);
 
 // Full-width text field with a magnifier and a clear button.
 bool SearchField(const char* id, std::string* value, const char* placeholder = "Search");

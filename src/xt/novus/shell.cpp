@@ -213,8 +213,10 @@ namespace xt::novus
                     const auto draft = drafts.find(slider);
                     float value = draft != drafts.end() ? draft->second : slider->Value();
                     const float initial = slider->Default();
+                    // The row shows the dragged value, so it asks the text itself. A value with no name shows as the number.
+                    const std::string named = slider->text ? slider->text(value) : std::string();
                     const std::string format = slider->Live() && !slider->Known() ? std::string("--")
-                                               : slider->text                         ? Escaped(slider->text(value))
+                                               : !named.empty()                       ? Escaped(named)
                                                                                       : FormatOf(slider);
                     // A live value has no default to go back to.
                     const bool moved =
@@ -281,7 +283,7 @@ namespace xt::novus
             {
                 auto& text = typed.try_emplace(row, row->ValueText()).first->second;
                 Locked(row, [&](bool live) {
-                    if (TextField(label.c_str(), &text) && live)
+                    if (TextField(label.c_str(), &text, "", false, {}, live) && live)
                         field->Set(text);
                     return false;
                 });
@@ -528,7 +530,7 @@ namespace xt::novus
             // page's own name, so every page reads the same.
             const float pageW = ImGui::GetContentRegionAvail().x;
             const float searchW = std::max(Px(180.0f), pageW * 0.32f);
-            const float stripW = std::max(Px(160.0f), pageW - searchW - t.space.md);
+            float stripW = std::max(Px(160.0f), pageW - searchW - t.space.md);
             std::vector<std::array<char, 64>> labels(std::max<size_t>(page.tabs.size(), 1));
             std::vector<const char*> names;
             for (size_t i = 0; i < page.tabs.size(); ++i)
@@ -540,6 +542,15 @@ namespace xt::novus
                 panels::TabLabel(labels[i].data(), labels[i].size(), name, on);
                 names.push_back(labels[i].data());
             }
+            const auto browserOf = [&] { return tabCount > 0 ? page.tabs[static_cast<size_t>(state.tab)].browser : nullptr; };
+            Browser* browser = browserOf();
+            const auto browserButton = [](xt::Button* button, float width) { return DrawButton(button, width, false); };
+            // A browser's whole-list buttons sit beside its search, in the room the tabs leave.
+            const float extrasRoom = stripW - t.space.md -
+                                     (names.empty() ? 0.0f : TabStripWidth(names.data(), static_cast<int>(names.size())));
+            const float extrasW = browser ? BrowserExtrasWidth(*browser, extrasRoom) : 0.0f;
+            if (extrasW > 0.0f)
+                stripW -= extrasW + t.space.md;
             if (!names.empty())
             {
                 ImGui::BeginGroup();
@@ -549,8 +560,21 @@ namespace xt::novus
                 ImGui::EndGroup();
                 ImGui::SameLine(0.0f, t.space.md);
             }
+            if (extrasW > 0.0f)
+            {
+                // The strip may have just changed the tab. The room was measured for the old one, so it stays empty
+                // for this frame.
+                const bool same = browser == browserOf();
+                ImGui::BeginGroup();
+                if (same)
+                    DrawBrowserExtras(*browser, extrasRoom, browserButton);
+                else
+                    ImGui::Dummy(ImVec2(extrasW, ControlHeight()));
+                ImGui::EndGroup();
+                ImGui::SameLine(0.0f, t.space.md);
+            }
+            browser = browserOf();
             // A browser tab's search is the browser's own, so the pad and this field always agree.
-            Browser* browser = tabCount > 0 ? page.tabs[static_cast<size_t>(state.tab)].browser : nullptr;
             ImGui::BeginGroup();
             PushColumnWidth(searchW);
             if (browser && browser->search)
@@ -576,8 +600,7 @@ namespace xt::novus
                 const ImVec2 room = ImGui::GetContentRegionAvail();
                 // The picked entry's name is right above its buttons, so they don't repeat it.
                 DrawBrowser(*browser, ImVec2(room.x, std::max(Px(160.0f), room.y)),
-                    [](Feature* row) { DrawRow(row, {}); },
-                    [](xt::Button* button, float width) { DrawButton(button, width, false); });
+                    [](Feature* row) { DrawRow(row, {}); }, browserButton);
                 return;
             }
 

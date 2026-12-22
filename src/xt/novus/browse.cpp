@@ -19,6 +19,7 @@
 #include "xt/novus/panels/common.h"
 #include "xt/novus/theme.h"
 #include "xt/novus/widgets/widgets.h"
+#include "xt/ui/gameart.h"
 #include "xt/ui/thumbs.h"
 
 namespace xt::novus
@@ -43,6 +44,14 @@ namespace xt::novus
         constexpr float ScrollLane = 14.0f;
         // A locked entry's art and a locked control dim to this.
         constexpr float LockedAlpha = 0.45f;
+        constexpr float ExtrasMenuMin = 168.0f;
+        constexpr float TagWidth = 160.0f;
+        // A game picture is wide, so a browser with any gets art slots this much wider than tall.
+        constexpr float RowArtWide = 1.75f;
+        constexpr float CellArtWide = 1.4f;
+        // The sort gives up this much of its width to a Show filter beside it.
+        constexpr float SortWidthTight = 120.0f;
+        constexpr const char* ExtrasPopup = "##extraslist";
 
         const browse::Category* CategoryOf(const Browser& browser, int index)
         {
@@ -62,6 +71,24 @@ namespace xt::novus
             return static_cast<int>(entry.key ^ (entry.key >> 32));
         }
 
+        // The entry's own tone when it has one, or else its category's.
+        Tile ToneOf(const Browser& browser, const browse::Entry& entry)
+        {
+            return entry.tone.empty() ? ToneOf(CategoryOf(browser, entry.category)) : look::ToneNamed(entry.tone, entry.name);
+        }
+
+        bool Textured(const Browser& browser)
+        {
+            return std::any_of(browser.Entries().begin(), browser.Entries().end(),
+                [](const browse::Entry& entry) { return entry.texture != nullptr; });
+        }
+
+        const std::string& SymbolOf(const Browser& browser, const browse::Entry& entry)
+        {
+            const browse::Category* category = CategoryOf(browser, entry.category);
+            return !entry.symbol.empty() ? entry.symbol : category ? category->symbol : entry.symbol;
+        }
+
         // The entry's art, or its category's glyph on a tone tile until the art lands or when there is none.
         void DrawArt(Browser& browser, const browse::Entry& entry, ImVec2 min, ImVec2 max, ImDrawList* dl, float lift,
             float alpha)
@@ -74,12 +101,40 @@ namespace xt::novus
                 dl->AddRectFilled(min, max, Col::White((0.04f + 0.03f * Anim::Pulse(1.2f)) * alpha), T().radius.md);
                 return;
             }
-            const browse::Category* category = CategoryOf(browser, entry.category);
-            const std::string& symbol = !entry.symbol.empty() ? entry.symbol : category ? category->symbol : entry.symbol;
             const int first = DimBegin();
-            DrawIconTile(dl, min, max, ToneOf(category), IconRef(look::Glyph(symbol)), T().radius.md, lift);
+            DrawIconTile(dl, min, max, ToneOf(browser, entry), IconRef(look::Glyph(SymbolOf(browser, entry))), T().radius.md,
+                lift);
             if (alpha < 1.0f)
                 DimEnd(first, alpha);
+        }
+
+        // The game's own picture in a wide slot. It sits on no tile of its own, so `plate` puts a quiet one in the
+        // entry's tone behind it. Until the picture is there the glyph stands in on the same plate, so a list doesn't
+        // flash loud tiles while the game loads its pictures.
+        void DrawGameArt(Browser& browser, const browse::Entry& entry, ImVec2 min, ImVec2 max, ImDrawList* dl, float lift,
+            float alpha, bool plate)
+        {
+            const Theme& t = T();
+            const ThemeTile& hue = Tone(ToneOf(browser, entry));
+            const int first = DimBegin();
+            if (plate)
+                dl->AddRectFilled(min, max, hue.soft, t.radius.md);
+            if (alpha < 1.0f)
+                DimEnd(first, alpha);
+            const float pad = plate ? std::round((max.y - min.y) * 0.12f) : 0.0f;
+            const ImVec2 inMin(min.x + pad, min.y + pad);
+            const ImVec2 inMax(max.x - pad, max.y - pad);
+            // A shape takes the whole tint. A coloured picture only takes its alpha.
+            if (ui::gameart::Draw(entry.texture, inMin, inMax, Col::Alpha(entry.tone.empty() ? t.color.ink : hue.text, alpha), dl))
+                return;
+            const float side = inMax.y - inMin.y;
+            const ImVec2 squareMin(std::round((min.x + max.x - side) * 0.5f), inMin.y);
+            const ImVec2 squareMax(squareMin.x + side, inMax.y);
+            if (ui::thumbs::Draw(browser, entry.key, squareMin, squareMax, Col::White(alpha), dl) ||
+                ui::thumbs::Loading(browser, entry.key))
+                return;
+            DrawIconRef(dl, IconRef(look::Glyph(SymbolOf(browser, entry))), ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f),
+                side * (0.84f + 0.06f * lift), Col::Alpha(hue.text, alpha), 1.2f);
         }
 
         // The name broken at spaces into as few lines as fit the width, evened out so the last isn't a stray word. Past
@@ -260,10 +315,21 @@ namespace xt::novus
             const float iconW = height;
             const std::string count = std::format("{} shown", browser.Shown().size());
             const float countW = MeasureText(t.type.small, count.c_str()).x;
-            // What the sort can't have: the count, both view buttons, All and the More list.
-            const float taken = countW + t.space.md + gap + iconW * 2.0f + t.space.xs + t.space.lg +
+            // The Show filter is a list like the sort, with a funnel to say what it is. As wide as its longest choice, so
+            // it doesn't move when another is picked.
+            std::vector<const char*> showNames;
+            float showW = 0.0f;
+            if (browser.show)
+                for (const std::string& option : browser.show->Options())
+                {
+                    showNames.push_back(option.c_str());
+                    showW = std::max(showW, DropdownFieldWidth(option.c_str(), true));
+                }
+            const float showTakes = showW > 0.0f ? showW + gap : 0.0f;
+            // What the sort can't have: the filter, the count, both view buttons, All and the More list.
+            const float taken = showTakes + countW + t.space.md + gap + iconW * 2.0f + t.space.xs + t.space.lg +
                                 ChipWidth("All", browser.CountIn(-1)) + gap + Px(MoreWidth);
-            float sortW = Px(SortWidth);
+            float sortW = Px(showW > 0.0f ? SortWidthTight : SortWidth);
             if (browser.sort && !browser.sort->Options().empty())
             {
                 const std::vector<std::string>& options = browser.sort->Options();
@@ -271,7 +337,7 @@ namespace xt::novus
                 sortW = std::clamp(DropdownFieldWidth(options[static_cast<size_t>(at)].c_str()), sortW,
                     std::max(sortW, width - taken));
             }
-            const float rightW = countW + t.space.md + sortW + gap + iconW * 2.0f + t.space.xs;
+            const float rightW = showTakes + countW + t.space.md + sortW + gap + iconW * 2.0f + t.space.xs;
             float room = width - rightW - t.space.lg;
             const float stripEnd = origin.x + room;
 
@@ -350,6 +416,16 @@ namespace xt::novus
                 if (DropdownField("##sort", &index, browser.sort->Options(), sortW, "Sort"))
                     browser.sort->Pick(index);
             }
+            if (showW > 0.0f)
+            {
+                right -= gap + showW;
+                int index = browser.show->Index();
+                // The funnel lights up while the list is filtered.
+                ImGui::SetCursorScreenPos(ImVec2(right, origin.y));
+                if (DropdownField("##show", &index, showNames.data(), static_cast<int>(showNames.size()), showW, "Show",
+                        IconRef(Icon::Filter), index > 0 ? t.color.accent : 0))
+                    browser.show->Pick(index);
+            }
             right -= t.space.md + countW;
             DrawString(ImGui::GetWindowDrawList(), t.type.small,
                 ImVec2(right, TextTopForCentre(t.type.small, origin.y + height * 0.5f)), t.color.inkFaint, count.c_str());
@@ -363,6 +439,12 @@ namespace xt::novus
             const Theme& t = T();
             return std::round(t.space.md * 2.0f + Px(CellArt) + t.space.sm +
                               static_cast<float>(lines) * t.type.small * NameLeading);
+        }
+
+        // The line a cell's detail takes under its name.
+        float CellDetailHeight()
+        {
+            return std::round(T().type.micro * NameLeading + T().space.xs);
         }
 
         std::vector<std::string_view> CellName(const browse::Entry& entry, float cellW)
@@ -392,7 +474,7 @@ namespace xt::novus
         }
 
         // One grid cell: art on top, the name under it.
-        bool DrawCell(Browser& browser, int index, ImVec2 min, ImVec2 size, ImDrawList* dl, bool& run)
+        bool DrawCell(Browser& browser, int index, ImVec2 min, ImVec2 size, ImDrawList* dl, bool wide, bool& run)
         {
             const Theme& t = T();
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
@@ -402,10 +484,15 @@ namespace xt::novus
             dl->ChannelsSetCurrent(0);
             const float lift = DrawState(dl, hit.id, min, max, hit.hovered, browser.Selected() == index, t.radius.md);
             const float art = Px(CellArt);
-            const ImVec2 artMin(std::round((min.x + max.x - art) * 0.5f), min.y + t.space.md);
+            const float artW = wide ? std::min(size.x - t.space.md * 2.0f, std::round(art * CellArtWide)) : art;
+            const ImVec2 artMin(std::round((min.x + max.x - artW) * 0.5f), min.y + t.space.md);
+            const ImVec2 artMax(artMin.x + artW, artMin.y + art);
             dl->ChannelsSetCurrent(1);
             const bool locked = browser.lock && !browser.lock(entry).empty();
-            DrawArt(browser, entry, artMin, ImVec2(artMin.x + art, artMin.y + art), dl, lift, locked ? LockedAlpha : 1.0f);
+            if (wide)
+                DrawGameArt(browser, entry, artMin, artMax, dl, lift, locked ? LockedAlpha : 1.0f, true);
+            else
+                DrawArt(browser, entry, artMin, artMax, dl, lift, locked ? LockedAlpha : 1.0f);
             dl->ChannelsSetCurrent(0);
             // The same lock the controller layout puts on a locked cell.
             if (locked)
@@ -415,15 +502,26 @@ namespace xt::novus
                 dl->AddCircleFilled(at, badge * 0.5f, Col::Alpha(t.color.surface, 0.9f));
                 DrawIconCentred(dl, Icon::Lock, at, badge * 0.66f, t.color.warn, 1.2f);
             }
-            DrawLines(dl, CellName(entry, size.x), t.type.small, TextWeight::Medium,
-                ImVec2(min.x + t.space.sm, artMin.y + art + t.space.sm), size.x - t.space.sm * 2.0f, true, t.color.ink);
+            const auto name = CellName(entry, size.x);
+            const float nameY = artMin.y + art + t.space.sm;
+            const float room = size.x - t.space.sm * 2.0f;
+            DrawLines(dl, name, t.type.small, TextWeight::Medium, ImVec2(min.x + t.space.sm, nameY), room, true, t.color.ink);
+            if (!entry.detail.empty())
+            {
+                const float used = std::min(MeasureText(t.type.micro, entry.detail.c_str()).x, room);
+                const float midY = nameY + static_cast<float>(name.size()) * t.type.small * NameLeading + t.space.xs +
+                                   t.type.micro * NameLeading * 0.5f;
+                DrawStringClipped(dl, t.type.micro,
+                    ImVec2(min.x + t.space.sm + (room - used) * 0.5f, TextTopForCentre(t.type.micro, midY)), t.color.inkFaint,
+                    entry.detail.c_str(), room);
+            }
             run = run || hit.twice || hit.keyed;
             // The ring picks what it lands on, like the pad does.
             return hit.clicked || hit.twice || hit.keyed || (hit.focused && browser.Selected() != index);
         }
 
         // One list row: art, name, category chip, then a column per number on the right.
-        bool DrawListRow(Browser& browser, int index, ImVec2 min, ImVec2 size, ImDrawList* dl, bool& run)
+        bool DrawListRow(Browser& browser, int index, ImVec2 min, ImVec2 size, ImDrawList* dl, bool wide, bool& run)
         {
             const Theme& t = T();
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
@@ -434,14 +532,19 @@ namespace xt::novus
             dl->ChannelsSetCurrent(0);
             const float lift = DrawState(dl, hit.id, min, max, hit.hovered, browser.Selected() == index, t.radius.md);
             const float art = Px(RowArt);
+            const float artW = wide ? std::round(art * RowArtWide) : art;
             const ImVec2 artMin(min.x + t.space.sm, std::round(midY - art * 0.5f));
+            const ImVec2 artMax(artMin.x + artW, artMin.y + art);
             dl->ChannelsSetCurrent(1);
-            DrawArt(browser, entry, artMin, ImVec2(artMin.x + art, artMin.y + art), dl, lift, 1.0f);
+            if (wide)
+                DrawGameArt(browser, entry, artMin, artMax, dl, lift, 1.0f, true);
+            else
+                DrawArt(browser, entry, artMin, artMax, dl, lift, 1.0f);
             dl->ChannelsSetCurrent(0);
 
             // The name gets its room first. The category chip goes when it doesn't fit, then columns from the left.
             // Grouped, the heading over the rows already names the category.
-            const float nameX = artMin.x + art + t.space.md;
+            const float nameX = artMax.x + t.space.md;
             const float columnW = Px(ColumnWidth);
             const browse::Category* category = CategoryOf(browser, entry.category);
             const float chipW = category ? CategoryChipWidth(*category, false) : 0.0f;
@@ -449,8 +552,15 @@ namespace xt::novus
             const float nameFull = MeasureText(t.type.body, entry.name.c_str(), nullptr, TextWeight::Medium).x;
             const float nameNeed = std::min(nameFull, Px(180));
             size_t columns = std::min(browser.columns.size(), entry.values.size());
+            // The detail is a quiet tag after the name's room. It outlasts the chip and the columns, since it's often
+            // the entry's state.
+            const float tagW = entry.detail.empty() ? 0.0f
+                                                    : std::min(MeasureText(t.type.micro, entry.detail.c_str(), nullptr, TextWeight::Semibold).x +
+                                                                   t.space.sm * 2.0f,
+                                                          Px(TagWidth));
             const auto used = [&](size_t count, bool chip) {
-                return static_cast<float>(count) * columnW + (chip && category ? chipW + t.space.md : 0.0f);
+                return static_cast<float>(count) * columnW + (chip && category ? chipW + t.space.md : 0.0f) +
+                       (tagW > 0.0f ? tagW + t.space.md : 0.0f);
             };
             bool chip = category != nullptr && !browser.Grouped();
             if (used(columns, chip) + nameFull > room)
@@ -476,6 +586,17 @@ namespace xt::novus
                 right = chipMin.x - t.space.md;
             }
 
+            if (tagW > 0.0f && right - tagW - t.space.md - nameX >= Px(60.0f))
+            {
+                const ImVec2 tagMin(right - tagW, std::round(midY - CategoryChipHeight() * 0.5f));
+                const ImVec2 tagMax(right, tagMin.y + CategoryChipHeight());
+                dl->AddRectFilled(tagMin, tagMax, Col::White(0.06f), t.radius.pill);
+                DrawStringClipped(dl, t.type.micro,
+                    ImVec2(tagMin.x + t.space.sm, TextTopForCentre(t.type.micro, midY, TextWeight::Semibold)), t.color.inkMute,
+                    entry.detail.c_str(), tagW - t.space.sm * 2.0f, TextWeight::Semibold);
+                right = tagMin.x - t.space.md;
+            }
+
             if (const float nameW = right - nameX; nameW > 0.0f)
             {
                 // A name too long for one line takes two smaller ones.
@@ -490,7 +611,7 @@ namespace xt::novus
 
         // Only the cells on screen are drawn. Art goes on its own channel so the font and art textures don't
         // alternate. True when an entry was asked to run, by a double click or Enter.
-        bool DrawEntries(Browser& browser, ImVec2 size)
+        bool DrawEntries(Browser& browser, ImVec2 size, bool wide)
         {
             const Theme& t = T();
             bool run = false;
@@ -561,12 +682,15 @@ namespace xt::novus
                 float height = Px(RowHeight);
                 if (grid)
                 {
-                    size_t tall = 1;
+                    // Each cell's detail goes right under its own name, so the row fits the tallest of the two together.
+                    height = CellHeight(1);
                     for (size_t i = from; i < to; ++i)
-                        for (size_t n = 0; n < lines[i].count && tall < CellLines; ++n)
-                            tall = std::max(tall,
-                                CellNameLines(browser.Entries()[static_cast<size_t>(shown[lines[i].first + n])], cellW));
-                    height = CellHeight(tall);
+                        for (size_t n = 0; n < lines[i].count; ++n)
+                        {
+                            const browse::Entry& entry = browser.Entries()[static_cast<size_t>(shown[lines[i].first + n])];
+                            height = std::max(height, CellHeight(std::min(CellNameLines(entry, cellW), CellLines)) +
+                                                          (entry.detail.empty() ? 0.0f : CellDetailHeight()));
+                        }
                 }
                 if (lines[from].heading)
                     height += headingH;
@@ -581,7 +705,7 @@ namespace xt::novus
 
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             // A row past each end too, so the focus ring has somewhere to go.
-            const float past = headingH + below + (grid ? CellHeight(CellLines) : Px(RowHeight));
+            const float past = headingH + below + (grid ? CellHeight(CellLines) + CellDetailHeight() : Px(RowHeight));
             const float from = ImGui::GetScrollY() - past;
             const float to = ImGui::GetScrollY() + ImGui::GetWindowHeight() + past;
 
@@ -606,7 +730,7 @@ namespace xt::novus
                 {
                     const int index = shown[line->first + i];
                     const ImVec2 min(left + static_cast<float>(i) * (cellW + gap), cellY);
-                    if (grid ? DrawCell(browser, index, min, cell, dl, run) : DrawListRow(browser, index, min, cell, dl, run))
+                    if (grid ? DrawCell(browser, index, min, cell, dl, wide, run) : DrawListRow(browser, index, min, cell, dl, wide, run))
                         browser.Select(index);
                 }
             }
@@ -700,7 +824,7 @@ namespace xt::novus
         }
 
         // The selected entry: big art, name, detail, category, the numbers, the about text, then what it can do.
-        void DrawDetail(Browser& browser, ImVec2 size, RowDrawer row, ButtonDrawer button)
+        void DrawDetail(Browser& browser, ImVec2 size, bool wide, RowDrawer row, ButtonDrawer button)
         {
             const Theme& t = T();
             const ImVec2 min = ImGui::GetCursorScreenPos();
@@ -739,12 +863,17 @@ namespace xt::novus
                 const float stage = std::round(std::min(Px(DetailStage), ImGui::GetContentRegionAvail().y * 0.38f));
                 const ImVec2 at = ImGui::GetCursorScreenPos();
                 const ImVec2 end(at.x + inner, at.y + stage);
-                dl->AddRectFilled(at, end, Tone(ToneOf(category)).soft, t.radius.md);
+                dl->AddRectFilled(at, end, Tone(ToneOf(browser, *entry)).soft, t.radius.md);
                 dl->AddRect(at, end, t.color.strokeSoft, t.radius.md, 0, 1.0f);
                 const float art = stage - t.space.md * 2.0f;
                 const ImVec2 artMin(std::round(at.x + (inner - art) * 0.5f), at.y + t.space.md);
-                DrawArt(browser, *entry, artMin, ImVec2(artMin.x + art, artMin.y + art), dl, 0.0f,
-                    locked.empty() ? 1.0f : LockedAlpha);
+                const float alpha = locked.empty() ? 1.0f : LockedAlpha;
+                // The stage is already the plate, so a game picture gets its whole width.
+                if (wide)
+                    DrawGameArt(browser, *entry, ImVec2(at.x + t.space.lg, at.y + t.space.md),
+                        ImVec2(end.x - t.space.lg, end.y - t.space.md), dl, 0.0f, alpha, false);
+                else
+                    DrawArt(browser, *entry, artMin, ImVec2(artMin.x + art, artMin.y + art), dl, 0.0f, alpha);
                 ImGui::Dummy(ImVec2(inner, stage));
             }
             gapBelow(t.space.md);
@@ -833,6 +962,106 @@ namespace xt::novus
             ImGui::Unindent(pad);
             ImGui::EndChild();
         }
+
+        // A whole-list button at its own width, with the pencil when it has options.
+        float ExtraWidth(const xt::Button* extra)
+        {
+            return ButtonWidth(extra->Label().c_str(), ButtonStyle::Subtle) +
+                   (look::HasOptions(extra) ? ControlHeight() + T().space.xs : 0.0f);
+        }
+
+        float ExtrasWidth(const Browser& browser)
+        {
+            float width = 0.0f;
+            for (const xt::Button* extra : browser.extras)
+                width += ExtraWidth(extra) + T().space.sm;
+            return width - T().space.sm;
+        }
+
+        float ExtrasMenuWidth()
+        {
+            return ButtonWidth("Actions", ButtonStyle::Subtle, true);
+        }
+    }
+
+    float BrowserExtrasWidth(const Browser& browser, float room)
+    {
+        if (browser.extras.empty())
+            return 0.0f;
+        const float all = ExtrasWidth(browser);
+        return all <= room ? all : ExtrasMenuWidth();
+    }
+
+    void DrawBrowserExtras(Browser& browser, float room, ButtonDrawer button)
+    {
+        if (browser.extras.empty())
+            return;
+        const Theme& t = T();
+        const panels::IdScope scope(browser.Id());
+        if (ExtrasWidth(browser) <= room)
+        {
+            for (size_t i = 0; i < browser.extras.size(); ++i)
+            {
+                if (i > 0)
+                    ImGui::SameLine(0.0f, t.space.sm);
+                button(browser.extras[i], ExtraWidth(browser.extras[i]));
+            }
+            return;
+        }
+
+        // Only opens, like a dropdown. A click on it while open is an outside click, which already shuts the list.
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float menuW = ExtrasMenuWidth();
+        const bool open = ImGui::IsPopupOpen(ExtrasPopup);
+        if (Button("Actions##extras", ButtonStyle::Subtle, ImVec2(menuW, 0.0f), IconRef(Icon::Bolt)) && !open)
+            ImGui::OpenPopup(ExtrasPopup);
+        if (!ImGui::IsPopupOpen(ExtrasPopup))
+            return;
+
+        const float pad = t.space.sm;
+        const float gap = t.space.xs;
+        const float count = static_cast<float>(browser.extras.size());
+        float widest = Px(ExtrasMenuMin);
+        for (const xt::Button* extra : browser.extras)
+            widest = std::max(widest, ExtraWidth(extra));
+        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        const float edge = Px(6.0f);
+        const float plateW = std::min(widest + pad * 2.0f, screen.x - edge * 2.0f);
+        const float plateH = count * ControlHeight() + (count - 1.0f) * gap + pad * 2.0f;
+        // Its right edge under the button's, since the button sits at the right of the page.
+        const float left = std::clamp(at.x + menuW - plateW, edge, std::max(edge, screen.x - edge - plateW));
+        const float bottom = at.y + ControlHeight();
+        const float top = bottom + edge + plateH < screen.y ? bottom + edge : at.y - edge - plateH;
+        // A margin around the plate for the shadow, since a popup clips to its rect.
+        const float margin = Px(14.0f);
+        ImGui::SetNextWindowPos(ImVec2(left - margin, top - margin));
+        ImGui::SetNextWindowSize(ImVec2(plateW + margin * 2.0f, plateH + margin * 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, 0);
+        const bool begun = ImGui::BeginPopup(ExtrasPopup, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                                                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                                                              ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+        if (!begun)
+            return;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 min(left, top);
+        const ImVec2 max(left + plateW, top + plateH);
+        DropShadow(dl, min, max, t.radius.md, t.elev.modal);
+        GradientRect(dl, min, max, t.color.card, t.color.cardAlt, t.radius.md);
+        dl->AddRect(min, max, t.color.stroke, t.radius.md, 0, 1.0f);
+        // The real buttons, so one that asks first opens its dialog over the list and a locked one says why.
+        bool ran = false;
+        for (size_t i = 0; i < browser.extras.size(); ++i)
+        {
+            ImGui::SetCursorScreenPos(ImVec2(min.x + pad, min.y + pad + static_cast<float>(i) * (ControlHeight() + gap)));
+            ran = button(browser.extras[i], plateW - pad * 2.0f) || ran;
+        }
+        if (ran)
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
     }
 
     void DrawBrowser(Browser& browser, ImVec2 size, RowDrawer row, ButtonDrawer button)
@@ -848,9 +1077,10 @@ namespace xt::novus
         const float detailW = Px(DetailWidth);
         const float listW = std::max(Px(CellWidth), size.x - detailW - t.space.lg);
         ImGui::SetCursorScreenPos(ImVec2(origin.x, top));
-        const bool run = DrawEntries(browser, ImVec2(listW, height));
+        const bool wide = Textured(browser);
+        const bool run = DrawEntries(browser, ImVec2(listW, height), wide);
         ImGui::SetCursorScreenPos(ImVec2(origin.x + listW + t.space.lg, top));
-        DrawDetail(browser, ImVec2(detailW, height), row, button);
+        DrawDetail(browser, ImVec2(detailW, height), wide, row, button);
 
         // A double click or Enter runs the main action, asking first when it asks.
         xt::Button* primary = browser.run;

@@ -1634,8 +1634,15 @@ namespace {
 
 // The field and its popup, in a rect the caller already reserved. Shared by the
 // settings-row Dropdown and the bare DropdownField.
+// The room a field's leading glyph takes, gap included.
+float DropdownIconWidth() {
+    const Theme& t = T();
+    return t.type.body * 1.1f + t.space.sm;
+}
+
 bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
-                const char* const* names, int count, const char* tooltip) {
+                const char* const* names, int count, const char* tooltip, IconRef icon = {},
+                ImU32 iconTint = 0) {
     // The clamp below is UB with count == 0, and names[0] is read after it.
     if (count <= 0 || !names || !value) return false;
 
@@ -1654,7 +1661,8 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
     // A cut name shows whole there.
     const int shown = std::clamp(*value, 0, count - 1);
     const float chevW = t.type.body * 1.2f;
-    const float textRoom = field.GetWidth() - t.space.md - t.space.sm - chevW;
+    const float iconW = icon.Empty() ? 0.f : DropdownIconWidth();
+    const float textRoom = field.GetWidth() - t.space.md - iconW - t.space.sm - chevW;
     if (hovered && MeasureText(t.type.body, names[shown]).x > textRoom + 1.f) tooltip = names[shown];
     if (tooltip && hovered) Tooltip(tooltip);
 
@@ -1678,8 +1686,13 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
     const float openT = Anim::To(SubId(id, 11), open ? 1.f : 0.f, t.motion.fast);
     DrawField(dl, field, openT, hoverT);
 
+    if (!icon.Empty()) {
+        const float glyph = t.type.body * 1.1f;
+        DrawIconRef(dl, icon, ImVec2(field.Min.x + t.space.md + glyph * 0.5f, field.GetCenter().y), glyph,
+                    iconTint ? iconTint : Col::Mix(t.color.inkFaint, t.color.inkMute, hoverT), 1.15f);
+    }
     DrawStringClipped(dl, t.type.body,
-                      ImVec2(field.Min.x + t.space.md, field.GetCenter().y - t.type.body * 0.5f),
+                      ImVec2(field.Min.x + t.space.md + iconW, field.GetCenter().y - t.type.body * 0.5f),
                       t.color.ink, names[shown],
                       textRoom);
 
@@ -1840,10 +1853,11 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
 
 }   // namespace
 
-float DropdownFieldWidth(const char* text) {
+float DropdownFieldWidth(const char* text, bool hasIcon) {
     const Theme& t = T();
     // Matches the text clip in DropdownAt, plus a little air before the chevron.
-    return std::ceil(t.space.md + MeasureText(t.type.body, Tr(text)).x + t.space.xs + t.space.sm + t.type.body * 1.2f);
+    return std::ceil(t.space.md + (hasIcon ? DropdownIconWidth() : 0.f) + MeasureText(t.type.body, Tr(text)).x +
+                     t.space.xs + t.space.sm + t.type.body * 1.2f);
 }
 
 bool Dropdown(const char* label, int* value, const char* const* names, int count) {
@@ -1874,7 +1888,7 @@ bool Dropdown(const char* label, int* value, const char* const* names, int count
 }
 
 bool DropdownField(const char* id, int* value, const char* const* names, int count, float width,
-                   const char* tooltip) {
+                   const char* tooltip, IconRef icon, ImU32 iconTint) {
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     if (w->SkipItems || count <= 0) return false;
 
@@ -1887,7 +1901,7 @@ bool DropdownField(const char* id, int* value, const char* const* names, int cou
     const ImGuiID gid = w->GetID(id);
     focus::Item(gid, field.Min, field.Max, focus::Kind::Body);
 
-    return DropdownAt(gid, w->DrawList, field, value, names, count, tooltip);
+    return DropdownAt(gid, w->DrawList, field, value, names, count, tooltip, icon, iconTint);
 }
 
 bool DropdownField(const char* id, int* value, const std::vector<std::string>& names, float width,
@@ -1915,6 +1929,8 @@ struct FieldExtras {
     ImGuiInputTextFlags flags = 0;
     ImGuiInputTextCallback callback = nullptr;
     void* user = nullptr;
+    // A clear button at the right end while there is text.
+    bool clear = false;
 };
 
 struct FieldCallbackCtx {
@@ -2026,8 +2042,10 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
 
     // Enter on the ring starts typing. The same Enter is gone by the frame the field takes it.
     if (focus::Pressed(id)) ImGui::SetKeyboardFocusHere();
-    ImGui::SetNextItemWidth(size.x);
-    const bool changed = ImGui::InputText(inputId.c_str(), value->data(), value->capacity() + 1,
+    // The text stops short of the clear button, so a long line never runs under it.
+    const bool clears = extra.clear && !password && !value->empty();
+    ImGui::SetNextItemWidth(clears ? std::max(size.x - size.y, size.y) : size.x);
+    bool changed = ImGui::InputText(inputId.c_str(), value->data(), value->capacity() + 1,
                                           flags, &FieldCallback, &ctx);
 
     ImGui::PopFont();
@@ -2037,6 +2055,29 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
     if (value->empty() && !active && placeholder && *placeholder) {
         DrawString(dl, t.type.body, ImVec2(pos.x + textLeft, textTop), t.color.inkFaint,
                    Tr(placeholder));
+    }
+
+    if (clears) {
+        const ImVec2 fmax = pos + size;
+        const ImVec2 zmin(fmax.x - size.y, pos.y);
+        const bool over = ImGui::IsMouseHoveringRect(zmin, fmax) &&
+                          ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows |
+                                                 ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+
+        // Stroked by hand like Dropdown's chevron.
+        const ImVec2 c(zmin.x + size.y * 0.5f, pos.y + size.y * 0.5f);
+        const float arm = size.y * 0.16f;
+        const ImU32 ink = over ? t.color.ink : t.color.inkFaint;
+        dl->AddLine(ImVec2(c.x - arm, c.y - arm), ImVec2(c.x + arm, c.y + arm), ink, Px(1.4f));
+        dl->AddLine(ImVec2(c.x - arm, c.y + arm), ImVec2(c.x + arm, c.y - arm), ink, Px(1.4f));
+
+        if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            value->clear();
+            // An active InputText owns a copy of the text and would write it back.
+            // Deactivating makes it re-read the string.
+            ImGui::ClearActiveID();
+            changed = true;
+        }
     }
 
     // A labelled field is a settings row, so it gets the same gap below as
@@ -2053,8 +2094,10 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
 }  // namespace
 
 bool TextField(const char* label, std::string* value, const char* placeholder, bool password,
-               IconRef icon) {
-    return FieldCore(label, value, placeholder, password, icon, FieldExtras{});
+               IconRef icon, bool clearable) {
+    FieldExtras extra;
+    extra.clear = clearable;
+    return FieldCore(label, value, placeholder, password, icon, extra);
 }
 
 // The command line. Tab and the arrow keys are handled inside InputText's
@@ -2119,36 +2162,7 @@ bool CardFilter(const char* id, std::string* value, const char* placeholder, boo
 }
 
 bool SearchField(const char* id, std::string* value, const char* placeholder) {
-    bool changed = TextField(id, value, placeholder, /*password=*/false, icons::Search);
-    if (value->empty()) return changed;
-
-    // A clear button over the field's right end while there is text.
-    const Theme& t = T();
-    const ImVec2 fmin = ImGui::GetItemRectMin();
-    const ImVec2 fmax = ImGui::GetItemRectMax();
-    const float side = fmax.y - fmin.y;
-    const ImVec2 zmin(fmax.x - side, fmin.y);
-
-    const bool over = ImGui::IsMouseHoveringRect(zmin, fmax) &&
-                      ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows |
-                                             ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-
-    // Stroked by hand like Dropdown's chevron.
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 c(zmin.x + side * 0.5f, fmin.y + side * 0.5f);
-    const float arm = side * 0.16f;
-    const ImU32 ink = over ? t.color.ink : t.color.inkFaint;
-    dl->AddLine(ImVec2(c.x - arm, c.y - arm), ImVec2(c.x + arm, c.y + arm), ink, Px(1.4f));
-    dl->AddLine(ImVec2(c.x - arm, c.y + arm), ImVec2(c.x + arm, c.y - arm), ink, Px(1.4f));
-
-    if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        value->clear();
-        // An active InputText owns a copy of the text and would write it back.
-        // Deactivating makes it re-read the string.
-        ImGui::ClearActiveID();
-        changed = true;
-    }
-    return changed;
+    return TextField(id, value, placeholder, /*password=*/false, icons::Search, /*clearable=*/true);
 }
 
 }  // namespace xt::novus

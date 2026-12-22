@@ -8,10 +8,19 @@
 // entries, and the selected one's card on the right.
 namespace xt::novus
 {
-    // How the shell draws a row and a button, so the browser's controls confirm and flash like every other row.
+    // How the shell draws a row and a button, so the browser's controls confirm and flash like every other row. The
+    // button's is true when it ran.
     using RowDrawer = void (*)(Feature* row);
-    using ButtonDrawer = void (*)(xt::Button* button, float width);
+    using ButtonDrawer = bool (*)(xt::Button* button, float width);
 
     // Render thread. Fills `size` from the cursor.
     void DrawBrowser(Browser& browser, ImVec2 size, RowDrawer row, ButtonDrawer button);
+
+    // The browser's buttons for the whole list. They go in the page head beside the search, so they're there with
+    // nothing picked and with an empty list. Side by side when `room` holds them all, or else behind one Actions
+    // button.
+    // The width they take, or 0 for a browser with none.
+    [[nodiscard]] float BrowserExtrasWidth(const Browser& browser, float room);
+    // Render thread, from the cursor. Give it the room the width was asked with.
+    void DrawBrowserExtras(Browser& browser, float room, ButtonDrawer button);
 }
