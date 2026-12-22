@@ -56,9 +56,24 @@ namespace xt::render::dxgi
             }
         };
 
+        // The menu is drawn for SDR. Both formats also carry SDR, so this is a hint for a bug report. Said once.
+        void WarnIfHdr(IDXGISwapChain* swapChain)
+        {
+            static bool warned = false;
+            DXGI_SWAP_CHAIN_DESC desc{};
+            if (warned || FAILED(swapChain->GetDesc(&desc)))
+                return;
+            const DXGI_FORMAT format = desc.BufferDesc.Format;
+            if (format != DXGI_FORMAT_R10G10B10A2_UNORM && format != DXGI_FORMAT_R16G16B16A16_FLOAT)
+                return;
+            warned = true;
+            log::Warn("render swap chain format {} may be HDR, and the menu is drawn for SDR", static_cast<int>(format));
+        }
+
         std::unique_ptr<Backend> Make(void* surface)
         {
             auto* swapChain = static_cast<IDXGISwapChain*>(surface);
+            WarnIfHdr(swapChain);
             ID3D11Device* device11 = nullptr;
             if (SUCCEEDED(swapChain->GetDevice(IID_PPV_ARGS(&device11))))
             {
