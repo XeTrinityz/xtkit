@@ -957,7 +957,11 @@ namespace xt::novus
             ImGuiStorage* store = ImGui::GetStateStorage();
             const ImGuiID actionsKey = ImGui::GetID("##detailactionsheight");
             const float actionsNeed = store->GetFloat(actionsKey, Px(140.0f));
-            const float actionsH = std::min(actionsNeed, size.y * 0.66f);
+            // The entry's own rows wait behind More, as they do on a pad, so the picture and the text keep their room.
+            // Open, they take all but the name.
+            const ImGuiID moreKey = ImGui::GetID("##detailmore");
+            bool moreOpen = store->GetBool(moreKey, false);
+            const float actionsH = std::min(actionsNeed, moreOpen ? size.y - Px(96.0f) : size.y * 0.66f);
             // An entry with many rows of its own scrolls them under its actions. Each entry starts at the top, where
             // its main action is.
             const bool actionsScroll = actionsNeed > actionsH + 0.5f;
@@ -979,12 +983,14 @@ namespace xt::novus
             const auto gapBelow = [](float height) {
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + height);
             };
+            // A stage the width of the text, so the picture shares its edges. Smaller on a short window, so the numbers
+            // stay in view, and never so tall that the name under it sits in the fade at the bottom.
+            const float stageRoom = ImGui::GetContentRegionAvail().y;
+            const float stage = std::round(std::min({Px(DetailStage), stageRoom * 0.38f,
+                stageRoom - t.space.md - t.type.cardTitle * NameLeading - Px(28.0f)}));
+            // A sliver of a picture says nothing, so it goes when there's no room for a real one.
+            if (stage >= Px(64.0f))
             {
-                // A stage the width of the text, so the picture shares its edges. Smaller on a short window, so the
-                // numbers stay in view, and never so tall that the name under it sits in the fade at the bottom.
-                const float room = ImGui::GetContentRegionAvail().y;
-                const float nameRoom = room - t.space.md - t.type.cardTitle * NameLeading - Px(28.0f);
-                const float stage = std::round(std::max(Px(32.0f), std::min({Px(DetailStage), room * 0.38f, nameRoom})));
                 const ImVec2 at = ImGui::GetCursorScreenPos();
                 const ImVec2 end(at.x + inner, at.y + stage);
                 dl->AddRectFilled(at, end, Tone(ToneOf(browser, *entry)).soft, t.radius.md);
@@ -999,8 +1005,8 @@ namespace xt::novus
                 else
                     DrawArt(browser, *entry, artMin, ImVec2(artMin.x + art, artMin.y + art), dl, 0.0f, alpha);
                 ImGui::Dummy(ImVec2(inner, stage));
+                gapBelow(t.space.md);
             }
-            gapBelow(t.space.md);
             {
                 DisplayFace face;
                 const auto lines = Wrapped(entry->name, t.type.cardTitle, TextWeight::Semibold, inner, TitleLines);
@@ -1071,10 +1077,12 @@ namespace xt::novus
             // they show for a locked entry too.
             if (const std::vector<Feature*> rows = browser.More(); !rows.empty())
             {
-                Spacer(t.space.md);
-                if (more)
+                Spacer(t.space.xs);
+                DisclosureRow("More", &moreOpen);
+                store->SetBool(moreKey, moreOpen);
+                if (moreOpen && more)
                     more(rows);
-                else
+                else if (moreOpen)
                     for (Feature* each : rows)
                         row(each);
             }
