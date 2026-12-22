@@ -1273,34 +1273,51 @@ namespace xt::novus::pad
             return list;
         }
 
-        // Lays the prompts out in lines from the bottom up. Returns the height used.
+        // Lays the prompts out on one line at the bottom, never two, so the list keeps its height. A line that doesn't fit
+        // closes its gaps, then shrinks a little, then leaves out Move, since the D-pad is plain, then drops prompts from
+        // the middle. Back always stays. Returns the height used.
         float DrawPrompts(ImDrawList* dl, const std::vector<Prompt>& list, ImVec2 bottomLeft, float width, bool draw)
         {
-            const float h = S(PromptHeight);
-            const float labelSize = S(PromptLabelSize);
-            const float gap = h * 0.9f;
-            std::vector<std::vector<Prompt>> lines(1);
-            float used = 0;
+            std::vector<Prompt> line;
             for (const Prompt& prompt : list)
+                if (prompts::RowWidth({prompt}, S(PromptHeight), S(PromptLabelSize)) > 0)
+                    line.push_back(prompt);
+
+            float scale = 1.0f;
+            const auto fits = [&](float gapShare) {
+                const float h = S(PromptHeight) * scale;
+                float used = 0;
+                for (const Prompt& prompt : line)
+                    used += (used > 0 ? h * gapShare : 0) + prompts::RowWidth({prompt}, h, S(PromptLabelSize) * scale);
+                return used <= width;
+            };
+            float gapShare = 0.9f;
+            const auto settle = [&] {
+                for (scale = 1.0f; scale >= 0.85f; scale -= 0.05f)
+                    for (gapShare = 0.9f; gapShare >= 0.5f; gapShare -= 0.2f)
+                        if (fits(gapShare))
+                            return true;
+                scale = 0.85f;
+                gapShare = 0.5f;
+                return false;
+            };
+            if (!settle())
             {
-                const float w = prompts::RowWidth({prompt}, h, labelSize);
-                if (w <= 0)
-                    continue;
-                if (used > 0 && used + gap + w > width)
-                {
-                    lines.emplace_back();
-                    used = 0;
-                }
-                used += (used > 0 ? gap : 0) + w;
-                lines.back().push_back(prompt);
+                std::erase_if(line, [](const Prompt& prompt) { return prompt.hint == Hint::Move; });
+                while (!settle() && line.size() > 1)
+                    line.erase(line.end() - 2);
             }
-            const float lineHeight = h + S(10);
-            const float height = lineHeight * static_cast<float>(lines.size());
+
+            const float h = S(PromptHeight) * scale;
+            const float height = h + S(10);
             if (draw)
-                for (size_t i = 0; i < lines.size(); ++i)
-                    prompts::DrawRow(dl, lines[i],
-                        ImVec2(bottomLeft.x, bottomLeft.y - height + lineHeight * (static_cast<float>(i) + 0.5f)), h,
-                        labelSize);
+            {
+                float x = bottomLeft.x;
+                for (const Prompt& prompt : line)
+                    x += prompts::DrawRow(dl, {prompt}, ImVec2(x, bottomLeft.y - height * 0.5f), h,
+                             S(PromptLabelSize) * scale) +
+                         h * gapShare;
+            }
             return height;
         }
 
