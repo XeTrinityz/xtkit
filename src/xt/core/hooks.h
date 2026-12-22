@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <string_view>
+
+#include "xt/core/scan.h"
 
 namespace xt::hooks
 {
@@ -14,7 +17,23 @@ namespace xt::hooks
     {
         return Create(name, target, reinterpret_cast<void*>(detour), reinterpret_cast<void**>(original));
     }
+
+    // Finds a function in the game's code by pattern and hooks it. Returns where it is, or 0 when the pattern doesn't
+    // match once or the hook failed. `loss` says in the log what stops working then.
+    template <class Fn>
+    uintptr_t CreateAt(std::string_view name, std::string_view pattern, Fn detour, Fn* original, std::string_view loss)
+    {
+        const auto target = scan::Need(name, pattern, loss);
+        if (!target || !Create(name, reinterpret_cast<void*>(*target), detour, original))
+            return 0;
+        return *target;
+    }
+
     void EnableAll();
+
+    // Turns on the hooks made so far and nothing else, so the ones made after it still wait for EnableAll. For hooks
+    // that can't wait for the rest, like one that has to be in before the game makes its window.
+    void EnableMade();
 
     // False when a detour was still running after the wait. Then the module must stay loaded.
     bool RemoveAll();

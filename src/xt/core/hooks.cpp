@@ -96,6 +96,14 @@ namespace xt::hooks
                 Enable(entry);
     }
 
+    void EnableMade()
+    {
+        std::scoped_lock guard(lock);
+        for (auto& entry : entries)
+            if (!entry.enabled)
+                Enable(entry);
+    }
+
     bool RemoveAll()
     {
         std::scoped_lock guard(lock);
