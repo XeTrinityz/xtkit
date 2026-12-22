@@ -1,0 +1,32 @@
+# The controller layout on its home list, in a tab, and with the on-screen keyboard up.
+--welcomed --layout controller --pad fake --prompts xbox
+
+wait 400
+pad LS RS
+wait 600
+expect layout controller
+shot home
+pad A
+wait 200
+pad A
+wait 400
+shot rows
+pad RB
+pad RB
+pad RB
+pad RB
+pad RB
+wait 300
+pad A
+wait 400
+shot keyboard
+
+show Items Spawn
+wait 1500
+shot browser
+show Glyphs
+wait 1000
+shot glyphs
+show Settings About
+wait 400
+shot about

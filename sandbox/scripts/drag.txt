@@ -1,0 +1,22 @@
+# Dragging the keyboard and mouse window by its title bar, and the window keeping its place from the centre through a
+# resize.
+--welcomed --layout keyboard --pad none
+
+wait 300
+key F1
+wait 500
+at 0.5 0.1
+down MOUSE1
+wait 100
+move 40 20
+wait 100
+move 40 20
+wait 100
+up MOUSE1
+wait 300
+expect log menu: window dragged
+shot dragged
+resize 1600 900
+wait 500
+shot resized
+expect nolog lost its device

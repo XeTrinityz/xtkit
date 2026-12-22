@@ -1,0 +1,28 @@
+# The keys move the ring to the page search, Enter starts typing, and the typing stays in the menu.
+--welcomed --layout keyboard --pad none
+
+wait 300
+key F1
+wait 500
+expect menu open
+expect layout keyboard
+forget
+key DOWN
+key UP
+key RIGHT
+wait 200
+shot search
+key ENTER
+wait 300
+type god
+wait 300
+shot typed
+expect game nokey G
+expect game notext
+key BACKSPACE
+key BACKSPACE
+key BACKSPACE
+wait 200
+expect game nokey BACKSPACE
+expect game notext
+expect menu open

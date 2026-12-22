@@ -1,0 +1,6 @@
+EXPORTS
+    XInputGetState = FakeGetState
+    XInputSetState = FakeSetState
+    XInputGetCapabilities = FakeGetCapabilities
+    XInputEnable = FakeEnable
+    FakePadSet

@@ -1,0 +1,31 @@
+# Two buttons that ask first, side by side: each opens its own dialog, and the answer runs only the one asked.
+--welcomed --layout keyboard --pad none
+
+wait 300
+key F1
+wait 500
+show Player More
+wait 500
+shot buttons
+at 0.55 0.6
+wheel -10
+wait 500
+shot scrolled
+at 0.355 0.847
+click
+wait 500
+shot swap
+expect nolog swap confirmed
+at 0.59 0.597
+click
+wait 400
+expect log swap confirmed
+expect nolog reset confirmed
+at 0.735 0.753
+click
+wait 500
+shot reset
+at 0.38 0.583
+click
+wait 400
+expect nolog reset confirmed

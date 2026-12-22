@@ -1,0 +1,698 @@
+#include "xt/novus/shell.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+#include <windows.h>
+
+#include <imgui.h>
+
+#include "xt/features/browser.h"
+#include "xt/features/catalog.h"
+#include "xt/features/feature.h"
+#include "xt/input/actions.h"
+#include "xt/input/wndproc.h"
+#include "xt/mod.h"
+#include "xt/novus/anim.h"
+#include "xt/novus/browse.h"
+#include "xt/novus/chrome.h"
+#include "xt/novus/focus.h"
+#include "xt/novus/icons.h"
+#include "xt/novus/look.h"
+#include "xt/novus/notify.h"
+#include "xt/novus/panels/common.h"
+#include "xt/novus/prompts.h"
+#include "xt/novus/support.h"
+#include "xt/novus/theme.h"
+#include "xt/novus/widgets/widgets.h"
+
+namespace xt::novus
+{
+    namespace
+    {
+        struct PageState
+        {
+            int tab = 0;
+            std::string search;
+        };
+
+        int activePage = 0;
+        std::vector<PageState> pageStates;
+        // How long ago each row last ran, so a new result shows once as a toast.
+        std::unordered_map<const Feature*, float> lastSince;
+        // A value being dragged on a slider that waits for release.
+        std::unordered_map<const xt::Slider*, float> drafts;
+        // What's typed into each text row, kept between frames.
+        std::unordered_map<const Feature*, std::string> typed;
+
+        ImGuiStorage& OpenStore()
+        {
+            static ImGuiStorage store;
+            return store;
+        }
+
+        bool Opens(const Feature* row)
+        {
+            return dynamic_cast<const Group*>(row) || (dynamic_cast<const Readout*>(row) && !row->options.empty());
+        }
+
+        bool IsOn(const Feature* row)
+        {
+            return !row->preference && !row->IsDefault() &&
+                   (dynamic_cast<const xt::Toggle*>(row) || dynamic_cast<const xt::Slider*>(row));
+        }
+
+        bool Visible(const Feature* row, std::string_view query)
+        {
+            if (row->hidden && row->hidden())
+                return false;
+            return query.empty() || panels::Matches(row->Label(), query) || panels::Matches(row->Help(), query);
+        }
+
+        // Printf for a slider's value: the number, then its unit with any % doubled.
+        std::string FormatOf(const xt::Slider* slider)
+        {
+            std::string format = "%g";
+            for (const char c : slider->Unit())
+            {
+                format += c;
+                if (c == '%')
+                    format += '%';
+            }
+            return format;
+        }
+
+        // A result a job flashed on its row shows as a toast, once.
+        void Toasts(const Feature* row)
+        {
+            const float since = row->SincePressed();
+            float& last = lastSince.try_emplace(row, std::numeric_limits<float>::infinity()).first->second;
+            if (since < last)
+                if (const std::string text = row->FlashText(); !text.empty())
+                    Notify::Info(row->Label() + ": " + text);
+            last = since;
+        }
+
+        void HelpTip(const std::string& text)
+        {
+            if (!text.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                Tooltip(text.c_str());
+        }
+
+        // A locked row keeps its label readable, shows why under it, dims only its control and drops its changes.
+        template <class Draw>
+        void Locked(const Feature* row, Draw&& draw)
+        {
+            const std::string reason = row->Blocked();
+            if (reason.empty())
+            {
+                draw(true);
+                return;
+            }
+            RowLockBegin(reason.c_str());
+            draw(false);
+            RowLockEnd();
+        }
+
+        // Left and Right on the focused row step its value.
+        void StepFocused(Feature* row, bool live)
+        {
+            if (!RowFocused() || !live)
+                return;
+            if (const int step = focus::Step())
+                row->Step(step);
+        }
+
+        void DrawRow(Feature* row, std::string_view query);
+
+        void DrawOptions(Feature* row, bool open)
+        {
+            if (!DisclosureBegin("##options", open, StableId(row->Id())))
+                return;
+            ImGui::Indent(T().space.lg);
+            for (Feature* option : row->options)
+                DrawRow(option, {});
+            ImGui::Unindent(T().space.lg);
+            DisclosureEnd();
+        }
+
+        void DrawRow(Feature* row, std::string_view query)
+        {
+            if (!Visible(row, query))
+                return;
+            const panels::IdScope scope(row->Id());
+            const std::string& label = row->Label();
+            const std::string& help = row->Help();
+
+            if (const auto toggle = dynamic_cast<xt::Toggle*>(row))
+            {
+                const bool hasOptions = !row->options.empty();
+                const ImGuiID key = StableId(row->Id());
+                bool open = hasOptions && (!query.empty() || OpenStore().GetBool(key, false));
+                Locked(row, [&](bool live) {
+                    bool on = toggle->On();
+                    if (Toggle(label.c_str(), &on, help.empty() ? nullptr : help.c_str(), hasOptions ? &open : nullptr) &&
+                        live)
+                        toggle->Step(on ? 1 : -1);
+                    StepFocused(row, live);
+                });
+                if (hasOptions)
+                {
+                    if (query.empty())
+                        OpenStore().SetBool(key, open);
+                    DrawOptions(row, open);
+                }
+                return;
+            }
+
+            if (const auto slider = dynamic_cast<xt::Slider*>(row))
+            {
+                Locked(row, [&](bool live) {
+                    // A slider that waits for release shows the dragged value but only hands it on when let go.
+                    const auto draft = drafts.find(slider);
+                    float value = draft != drafts.end() ? draft->second : slider->Value();
+                    const float initial = slider->Default();
+                    const std::string format = FormatOf(slider);
+                    const bool moved =
+                        SliderFloat(label.c_str(), &value, slider->Min(), slider->Max(), format.c_str(), nullptr, &initial,
+                            slider->StepSize()) &&
+                        live;
+                    if (!slider->onRelease)
+                    {
+                        if (moved)
+                            slider->SetValue(value);
+                    }
+                    else
+                    {
+                        if (moved)
+                            drafts[slider] = slider->Snapped(value);
+                        if (!SliderHeld())
+                            if (const auto kept = drafts.find(slider); kept != drafts.end())
+                            {
+                                slider->SetValue(kept->second);
+                                drafts.erase(kept);
+                            }
+                    }
+                    StepFocused(row, live);
+                    HelpTip(help);
+                });
+                return;
+            }
+
+            if (const auto choice = dynamic_cast<xt::Choice*>(row))
+            {
+                Locked(row, [&](bool live) {
+                    int index = choice->Index();
+                    const auto& options = choice->Options();
+                    // Two to four short options are a segmented control. Anything else is a dropdown.
+                    bool segmented = options.size() >= 2 && options.size() <= 4;
+                    for (const auto& option : options)
+                        segmented = segmented && option.size() <= 14;
+                    bool changed = false;
+                    if (segmented)
+                    {
+                        std::array<const char*, 4> names{};
+                        for (size_t i = 0; i < options.size(); ++i)
+                            names[i] = options[i].c_str();
+                        changed = Segmented(label.c_str(), &index, names.data(), static_cast<int>(options.size()),
+                            help.empty() ? nullptr : help.c_str());
+                    }
+                    else
+                    {
+                        changed = Dropdown(label.c_str(), &index, options);
+                        HelpTip(help);
+                    }
+                    if (changed && live)
+                        choice->Pick(index);
+                    StepFocused(row, live);
+                    if (choice->run && Button("Run", ButtonStyle::Secondary) && live)
+                        choice->Press();
+                });
+                Toasts(row);
+                return;
+            }
+
+            if (const auto field = dynamic_cast<xt::TextField*>(row))
+            {
+                auto& text = typed.try_emplace(row, row->ValueText()).first->second;
+                Locked(row, [&](bool live) {
+                    if (TextField(label.c_str(), &text) && live)
+                        field->Set(text);
+                    HelpTip(help);
+                });
+                return;
+            }
+
+            if (Opens(row))
+            {
+                Overline(label.c_str());
+                ImGui::Indent(T().space.md);
+                for (Feature* option : row->options)
+                    DrawRow(option, {});
+                ImGui::Unindent(T().space.md);
+                return;
+            }
+
+            if (dynamic_cast<xt::Readout*>(row))
+            {
+                const std::string value = row->ValueText();
+                KeyValue(label.c_str(), value.c_str());
+                HelpTip(help);
+            }
+        }
+
+        void DrawButton(xt::Button* button, float width)
+        {
+            const panels::IdScope scope(button->Id());
+            const std::string reason = button->Blocked();
+            const bool asks = !button->confirm.empty() || button->ask;
+            const int first = reason.empty() ? 0 : DimBegin();
+            // Its own dialog per button. Two buttons in one grid would otherwise draw into the same one.
+            const std::string confirmId = "##confirm" + button->Id();
+            const ButtonStyle style = button->danger ? ButtonStyle::Danger : button->primary ? ButtonStyle::Primary : ButtonStyle::Subtle;
+            const bool pressed = Button(button->Label().c_str(), style,
+                ImVec2(width, 0.0f));
+            if (!reason.empty())
+                DimEnd(first, 0.45f);
+            HelpTip(reason.empty() ? button->Help() : reason);
+
+            if (pressed && reason.empty())
+            {
+                if (asks)
+                {
+                    if (button->ask)
+                        button->confirm = button->ask();
+                    ModalOpen(confirmId.c_str());
+                }
+                else
+                    button->Press();
+            }
+            if (asks && ConfirmModal(confirmId.c_str(), button->Label().c_str(), button->confirm.c_str(),
+                            button->Label().c_str(), button->danger) == ModalResult::Confirm)
+                button->Press();
+            Toasts(button);
+        }
+
+        void DrawCard(const catalog::Section& section, int index, float width, float fixedHeight, std::string_view query)
+        {
+            std::vector<Feature*> rows;
+            std::vector<xt::Button*> buttons;
+            for (Feature* row : section.rows)
+            {
+                if (!Visible(row, query))
+                    continue;
+                if (const auto button = dynamic_cast<xt::Button*>(row))
+                    buttons.push_back(button);
+                else
+                    rows.push_back(row);
+            }
+
+            const panels::IdScope scope(index);
+            PushColumnWidth(width);
+            CardBegin(section.heading.empty() ? nullptr : section.heading.c_str(), look::IconOf(section),
+                look::ToneOf(section), static_cast<int>(rows.size() + buttons.size()), fixedHeight);
+            if (section.status)
+            {
+                const std::string status = section.status->ValueText();
+                Faint(status.c_str());
+            }
+            for (Feature* row : rows)
+                DrawRow(row, query);
+
+            if (!rows.empty() && !buttons.empty())
+                Divider();
+            // Actions go two to a line, and a last odd one takes the whole line.
+            const float gap = T().space.sm;
+            const float full = ImGui::GetContentRegionAvail().x;
+            const float half = std::floor((full - gap) * 0.5f);
+            for (size_t i = 0; i < buttons.size(); ++i)
+            {
+                const bool alone = i + 1 == buttons.size() && i % 2 == 0;
+                if (i % 2 == 1)
+                    ImGui::SameLine(0.0f, gap);
+                DrawButton(buttons[i], alone ? full : half);
+            }
+
+            CardEnd();
+            PopColumnWidth();
+        }
+
+        bool HasRows(const catalog::Section& section, std::string_view query)
+        {
+            return std::any_of(section.rows.begin(), section.rows.end(),
+                [query](const Feature* row) { return Visible(row, query); });
+        }
+
+        void DrawPage(int pageIndex, const catalog::Page& page)
+        {
+            const Theme& t = T();
+            PageState& state = pageStates[static_cast<size_t>(pageIndex)];
+            const int tabCount = static_cast<int>(page.tabs.size());
+            state.tab = std::clamp(state.tab, 0, std::max(0, tabCount - 1));
+
+            // The page head: the tab strip, and the search beside it. A page with one tab shows it under the
+            // page's own name, so every page reads the same.
+            const float pageW = ImGui::GetContentRegionAvail().x;
+            const float searchW = std::max(Px(180.0f), pageW * 0.32f);
+            const float stripW = std::max(Px(160.0f), pageW - searchW - t.space.md);
+            std::vector<std::array<char, 64>> labels(std::max<size_t>(page.tabs.size(), 1));
+            std::vector<const char*> names;
+            for (size_t i = 0; i < page.tabs.size(); ++i)
+            {
+                int on = 0;
+                for (const auto& section : page.tabs[i].sections)
+                    on += static_cast<int>(std::count_if(section.rows.begin(), section.rows.end(), IsOn));
+                const char* name = tabCount == 1 ? page.name.c_str() : page.tabs[i].name.c_str();
+                panels::TabLabel(labels[i].data(), labels[i].size(), name, on);
+                names.push_back(labels[i].data());
+            }
+            if (!names.empty())
+            {
+                ImGui::BeginGroup();
+                PushColumnWidth(stripW);
+                TabStrip("##tabs", &state.tab, names.data(), static_cast<int>(names.size()));
+                PopColumnWidth();
+                ImGui::EndGroup();
+                ImGui::SameLine(0.0f, t.space.md);
+            }
+            // A browser tab's search is the browser's own, so the pad and this field always agree.
+            Browser* browser = tabCount > 0 ? page.tabs[static_cast<size_t>(state.tab)].browser : nullptr;
+            ImGui::BeginGroup();
+            PushColumnWidth(searchW);
+            if (browser && browser->search)
+            {
+                std::string& text = typed.try_emplace(browser->search, browser->Query()).first->second;
+                const size_t first = text.find_first_not_of(' ');
+                const std::string trimmed =
+                    first == std::string::npos ? std::string() : text.substr(first, text.find_last_not_of(' ') - first + 1);
+                if (trimmed != browser->Query())
+                    text = browser->Query();
+                const std::string hint = std::format("Search {} items", browser->CountIn(-1));
+                if (SearchField("##browse", &text, hint.c_str()))
+                    browser->search->Set(text);
+            }
+            else
+                SearchField("##search", &state.search, "Search everything here");
+            PopColumnWidth();
+            ImGui::EndGroup();
+            Spacer(t.space.sm);
+
+            if (browser)
+            {
+                const ImVec2 room = ImGui::GetContentRegionAvail();
+                DrawBrowser(*browser, ImVec2(room.x, std::max(Px(160.0f), room.y)),
+                    [](Feature* row) { DrawRow(row, {}); }, &DrawButton);
+                return;
+            }
+
+            const std::string query = state.search;
+            const bool searching = !query.empty();
+            const float bodyH = std::max(Px(120.0f), ImGui::GetContentRegionAvail().y);
+            ImGui::BeginChild("##body", ImVec2(-1.0f, bodyH), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+            {
+                const float gap = t.space.lg;
+                const float innerW = ImGui::GetContentRegionAvail().x;
+                const float columnW = std::max(Px(200.0f), (innerW - gap) * 0.5f);
+                // Under this a column is too narrow for a label beside its control, so the cards stack in one.
+                const bool single = innerW < Px(820.0f);
+
+                std::vector<const catalog::Section*> sections;
+                const int first = searching ? 0 : state.tab;
+                const int last = searching ? tabCount - 1 : state.tab;
+                for (int i = first; i <= last && i < tabCount; ++i)
+                {
+                    const auto& tab = page.tabs[static_cast<size_t>(i)];
+                    for (const auto& section : tab.sections)
+                        if (HasRows(section, query))
+                            sections.push_back(&section);
+                    if (tab.more)
+                        for (const auto& section : tab.more())
+                            if (HasRows(section, query))
+                                sections.push_back(&section);
+                }
+
+                std::vector<panels::CardCell> grid;
+                grid.reserve(sections.size());
+                for (size_t i = 0; i < sections.size(); ++i)
+                {
+                    const catalog::Section* section = sections[i];
+                    const int index = static_cast<int>(i);
+                    grid.emplace_back([section, index, &query](float width, float fixedHeight) {
+                        DrawCard(*section, index, width, fixedHeight, query);
+                    });
+                }
+                // Stacked cards run their full height and the page scrolls, so there's one scrollbar and not two.
+                panels::CardGrid(grid, columnW, gap, searching ? 9000 + pageIndex : pageIndex * 100 + state.tab,
+                    single ? 0.0f : bodyH, 0.5f, single);
+
+                if (sections.empty())
+                {
+                    if (searching)
+                        EmptyState(icons::Search, "Nothing matches", "Try a shorter word, or clear the search.");
+                    else if (tabCount > 0 && page.tabs[static_cast<size_t>(state.tab)].empty)
+                    {
+                        const std::string why = page.tabs[static_cast<size_t>(state.tab)].empty();
+                        EmptyState(icons::Info, "Nothing here yet", why.c_str());
+                    }
+                }
+            }
+            ImGui::EndChild();
+        }
+
+
+        // A key's name as the welcome shows it.
+        std::string Pretty(const std::string& name)
+        {
+            if (name == "MOUSE3")
+                return "Middle Mouse";
+            if (name == "MOUSE4")
+                return "Mouse 4";
+            if (name == "MOUSE5")
+                return "Mouse 5";
+            return name;
+        }
+
+        // The first time the keyboard and mouse menu opens: how to get back to it, the layout, and the key that lets
+        // the player look around with the menu still up.
+        struct Welcome
+        {
+            bool shown = false;
+            bool capturing = false;
+            // The key they tried can't be the cursor key.
+            bool refused = false;
+        };
+
+        // One line of text with a prompt glyph in front, like the open key.
+        void PromptLine(input::Device device, prompts::Hint hint, const char* text)
+        {
+            const Theme& t = T();
+            const float h = Px(24.0f);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float used = prompts::DrawHint(ImGui::GetWindowDrawList(), device, hint, ImVec2(at.x, at.y + h * 0.5f), h);
+            DrawString(ImGui::GetWindowDrawList(), t.type.small,
+                ImVec2(at.x + used + t.space.sm, TextTopForCentre(t.type.small, at.y + h * 0.5f)), t.color.inkMute, text);
+            ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, h));
+        }
+
+        void DrawWelcome()
+        {
+            static Welcome state;
+            static const auto welcomed = dynamic_cast<xt::Toggle*>(catalog::Find("settings.menu.welcomed"));
+            static const auto layout = dynamic_cast<xt::Choice*>(catalog::Find("settings.menu.layout"));
+            if (!welcomed || welcomed->On())
+                return;
+            constexpr const char* Id = "##welcome";
+            if (!state.shown)
+            {
+                state.shown = true;
+                // Middle Mouse is the one to recommend, so it's picked unless they already chose a key of their own.
+                if (input::CursorKeyName() == "F2")
+                    input::SetCursorKey("MOUSE3");
+                ModalOpen(Id);
+            }
+
+            if (state.capturing)
+                if (const std::string name = input::TakeCapturedKey(); !name.empty())
+                {
+                    state.refused = !input::SetCursorKey(name);
+                    state.capturing = false;
+                }
+
+            if (!ModalBeginBranded(Id, "Welcome to", Px(520.0f)))
+                return;
+            const Theme& t = T();
+            PromptLine(input::Device::Keyboard, prompts::Hint::Open, "opens and closes the menu.");
+            Spacer(t.space.xs);
+            PromptLine(input::Device::Xbox, prompts::Hint::Open, "pressed in together does the same on a controller.");
+            Spacer(t.space.md);
+
+            if (layout)
+            {
+                int index = layout->Index();
+                std::vector<const char*> names;
+                for (const std::string& option : layout->Options())
+                    names.push_back(option.c_str());
+                if (Segmented("Layout", &index, names.data(), static_cast<int>(names.size())))
+                    layout->Pick(index);
+                Spacer(t.space.xs);
+                MutedWrapped("Auto follows what you used last, keyboard and mouse or a controller.");
+                Spacer(t.space.md);
+            }
+
+            const std::string key = state.capturing ? std::string("Press a key or mouse button") : Pretty(input::CursorKeyName());
+            KeyValue("Look-around key", key.c_str());
+            Spacer(t.space.xs);
+            MutedWrapped(state.refused ? "That one can't be used. The open key and the left and right buttons are taken."
+                                       : "With the menu open, press it to look around, and again to use the menu.");
+            Spacer(t.space.md);
+            // Both buttons on one line, so the dialog still fits a small window.
+            const float row = ImGui::GetContentRegionAvail().x;
+            const float changeW = (row - t.space.sm) * 0.4f;
+            if (Button(state.capturing ? "Never Mind" : "Change Key", ButtonStyle::Secondary, ImVec2(changeW, 0.0f)))
+            {
+                state.capturing = !state.capturing;
+                state.refused = false;
+                input::CaptureNextKey(state.capturing);
+            }
+            ImGui::SameLine(0.0f, t.space.sm);
+            const bool done = Button("Done", ButtonStyle::Primary, ImVec2(row - t.space.sm - changeW, 0.0f));
+            if (done)
+                ImGui::CloseCurrentPopup();
+            ModalEnd();
+            if (!done)
+                return;
+            if (state.capturing)
+                input::CaptureNextKey(false);
+            state.capturing = false;
+            welcomed->Step(1);
+        }
+
+        // PgUp and PgDn walk the tabs, and past either end the pages.
+        void StepTab(int direction)
+        {
+            const auto& pages = catalog::Pages();
+            const int count = static_cast<int>(pages.size());
+            if (count == 0)
+                return;
+            int& tab = pageStates[static_cast<size_t>(activePage)].tab;
+            const int next = tab + direction;
+            if (next >= 0 && next < static_cast<int>(pages[static_cast<size_t>(activePage)].tabs.size()))
+            {
+                tab = next;
+                return;
+            }
+            activePage = (activePage + direction + count) % count;
+            const int tabs = static_cast<int>(pages[static_cast<size_t>(activePage)].tabs.size());
+            pageStates[static_cast<size_t>(activePage)].tab = direction > 0 ? 0 : std::max(0, tabs - 1);
+        }
+
+        void ResetFrameStacks()
+        {
+            const int left = detail::ResetContainerStacks() + detail::ResetModalStack() + detail::ResetDisplayDepth() +
+                             detail::ResetPanelStack();
+            if (left)
+                Log::Warn(Cat::Ui, "novus: {} widget frames were left open last frame and were dropped", left);
+        }
+    }
+
+    int panels::detail::ResetSectionStacks()
+    {
+        return 0;
+    }
+
+    void Show(int page, int tab)
+    {
+        if (page < 0 || page >= static_cast<int>(catalog::Pages().size()))
+            return;
+        pageStates.resize(catalog::Pages().size());
+        activePage = page;
+        pageStates[static_cast<size_t>(page)].tab = tab;
+    }
+
+    bool Frame(bool open)
+    {
+        ResetFrameStacks();
+        ImGui::GetStyle().ItemSpacing = ImVec2(T().space.sm, T().space.xs);
+        const float openT = Ease::OutCubic(Anim::To(ImGui::GetID("##shellopen"), open ? 1.0f : 0.0f, T().motion.base));
+        if (!open)
+            return false;
+
+        const auto& pages = catalog::Pages();
+        pageStates.resize(pages.size());
+        activePage = std::clamp(activePage, 0, std::max(0, static_cast<int>(pages.size()) - 1));
+
+        // Only keys pressed with the pointer on and the game in front are the menu's.
+        auto actions = input::TakeActions();
+        if (!input::CursorMode() || !input::Focused())
+            actions.clear();
+        focus::Begin(actions);
+        for (const auto& press : actions)
+            if (press.action == input::Action::PrevTab || press.action == input::Action::NextTab)
+                StepTab(press.action == input::Action::NextTab ? 1 : -1);
+
+        bool keep = true;
+        PanelFlags flags;
+        flags.closable = true;
+        flags.minimisable = false;
+        flags.resizable = false;
+        flags.scrollable = false;
+        flags.branded = true;
+        const std::string title = mod::Name();
+        if (!PanelBegin(title.c_str(), &keep, flags))
+        {
+            if (!keep)
+                input::Close();
+            return true;
+        }
+
+        std::vector<const char*> names;
+        std::vector<IconRef> icons;
+        for (const auto& page : pages)
+        {
+            names.push_back(page.name.c_str());
+            icons.push_back(look::IconOf(page));
+        }
+
+        const ImVec2 shellSize = ImGui::GetContentRegionAvail();
+        // No badges. The tab strip carries what's on.
+        NavRail("##nav", &activePage, icons.data(), names.data(), nullptr, nullptr, static_cast<int>(names.size()),
+            shellSize.y);
+        ImGui::SameLine(0.0f, 0.0f);
+
+        const float gutter = T().space.xl;
+        const float top = T().space.md;
+        ImGui::BeginGroup();
+        {
+            const float pageW = std::max(shellSize.x - NavRailWidth(), Px(200.0f));
+            const float innerW = std::max(pageW - gutter * 2.0f, Px(160.0f));
+            ImGui::Indent(gutter);
+            PushColumnWidth(innerW);
+            Spacer(top + (1.0f - openT) * T().space.sm);
+            if (!pages.empty())
+            {
+                const float bodyH = std::max(Px(80.0f), ImGui::GetContentRegionAvail().y - top);
+                ImGui::BeginChild("##page", ImVec2(innerW, bodyH), ImGuiChildFlags_None,
+                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                DrawPage(activePage, pages[static_cast<size_t>(activePage)]);
+                ImGui::EndChild();
+            }
+            PopColumnWidth();
+            ImGui::Unindent(gutter);
+        }
+        ImGui::EndGroup();
+
+        DrawWelcome();
+        focus::Draw();
+        PanelEnd();
+        if (!keep)
+            input::Close();
+        return true;
+    }
+}

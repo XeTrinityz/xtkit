@@ -1,0 +1,50 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <imgui.h>
+
+#include "xt/input/actions.h"
+
+// Button and key prompts, drawn by the kit for a keyboard, an Xbox pad and a PlayStation pad, so no mod has to find
+// them in its game.
+namespace xt::novus::prompts
+{
+    // What a prompt stands for. Pairs show both buttons in one.
+    enum class Hint
+    {
+        Move,
+        Change,
+        Select,
+        Back,
+        Reset,
+        Options,
+        Tabs,
+        // Keyboard only, the key that gives the menu a pointer.
+        Cursor,
+        // Keyboard only, keep or cancel what's typed.
+        Enter,
+        Escape,
+        // What opens and closes the menu: the open key, or both sticks pressed in.
+        Open,
+    };
+
+    struct Prompt
+    {
+        Hint hint;
+        std::string label;
+    };
+
+    // Which pad's buttons to show. The device used last, unless Settings pins a pad style.
+    input::Device Device();
+
+    // The glyph alone, its left edge at `at.x` and centred on `at.y`. Returns its width.
+    float DrawHint(ImDrawList* dl, input::Device device, Hint hint, ImVec2 at, float height, float alpha = 1.f);
+    float HintWidth(input::Device device, Hint hint, float height);
+
+    // A row of prompts with their labels, laid out from the right edge leftwards when `rightAligned`. Returns the width.
+    float DrawRow(ImDrawList* dl, const std::vector<Prompt>& prompts, ImVec2 at, float height, float labelSize,
+        bool rightAligned = false, float alpha = 1.f);
+    float RowWidth(const std::vector<Prompt>& prompts, float height, float labelSize);
+}

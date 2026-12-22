@@ -1,0 +1,5 @@
+# Every glyph with its name on one sheet. dev/shots.ps1 keeps the 1080p one as the contact sheet.
+--welcomed --contact-sheet --pad none
+
+wait 600
+shot sheet

@@ -1,0 +1,77 @@
+#pragma once
+
+#include <windows.h>
+
+#include <Xinput.h>
+
+#include <string>
+
+// The stand-in game. It reads its input the way the chosen kind of game does and keeps a record of what reached it,
+// so a test can tell what the menu let through.
+namespace sandbox
+{
+    struct Options
+    {
+        // d3d11 or d3d12.
+        std::string api = "d3d12";
+        // messages, raw, dinput or dinput-exclusive. Raw and exclusive DirectInput leave the window without key messages.
+        std::string keys = "messages";
+        // Snapshots with GetDeviceState instead of buffered events, for the DirectInput keys.
+        bool keySnapshots = false;
+        // messages, raw, raw-nolegacy or dinput. DirectInput holds the mouse exclusively.
+        std::string mouse = "messages";
+        // Puts the cursor back in the middle every frame and keeps it in the window, like a game with mouse look.
+        bool recenter = true;
+        // none, xinput1_4, xinput1_3, xinput9_1_0, fake or fake-nested.
+        std::string pad = "xinput1_4";
+        // Hooks the kit in before the swap chain is made, like a mod loaded with the game.
+        bool early = false;
+        int width = 1280;
+        int height = 720;
+        // Settings and welcome for a run that should start the same every time.
+        bool fresh = false;
+        bool welcomed = false;
+        // auto, keyboard or controller. Empty keeps the saved one.
+        std::string layout;
+        // auto, xbox or playstation. Empty keeps the saved one.
+        std::string prompts;
+        // How many entries the Spawn browser has.
+        int items = 240;
+        // Draws every glyph over the game, for the contact sheet.
+        bool contactSheet = false;
+        std::string script;
+        std::string out;
+    };
+
+    // What reached the game since the last Forget. Any thread.
+    struct Seen
+    {
+        bool key[256]{};
+        std::wstring typed;
+        long mouseTravel = 0;
+        int clicks = 0;
+        WORD padPressed = 0;
+    };
+
+    namespace game
+    {
+        // On the window's thread, after the window is made and before the loop.
+        bool Start(HWND window, const Options& options);
+        void Stop();
+        // Once a frame on the window's thread, before drawing.
+        void Frame();
+        // Handles what the game reads from its window. True when the message was the game's.
+        bool OnMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam, LRESULT& result);
+
+        Seen Read();
+        void Forget();
+        // For the screen: how far the camera turned, which follows the mouse and the right stick.
+        float Yaw();
+        float Pitch();
+        // What the game sees held right now, for the overlay.
+        std::string Held();
+
+        // The fake pad's state, for scripts. False when the game isn't on a fake pad.
+        bool SetFakePad(const XINPUT_GAMEPAD& pad);
+    }
+}

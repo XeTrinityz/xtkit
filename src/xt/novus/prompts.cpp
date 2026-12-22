@@ -1,0 +1,353 @@
+#include "xt/novus/prompts.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "xt/features/catalog.h"
+#include "xt/input/wndproc.h"
+#include "xt/novus/color.h"
+#include "xt/novus/icons.h"
+#include "xt/novus/support.h"
+#include "xt/novus/theme.h"
+
+namespace xt::novus::prompts
+{
+    namespace
+    {
+        using input::Device;
+
+        enum class Shape
+        {
+            Face,
+            Bumper,
+            DPad,
+            Key,
+            // A stick seen from above, pressed in.
+            Stick,
+        };
+
+        // One button's look: its shape, the letter or name on it, and for a PlayStation face button which symbol.
+        struct Part
+        {
+            Shape shape = Shape::Key;
+            const char* text = "";
+            int symbol = -1;
+            // For the D-pad, which arms are lit: up, right, down, left.
+            bool arms[4] = {};
+            Icon glyph = Icon::None;
+        };
+
+        constexpr float FaceText = 0.6f;
+
+        ImFont* Font(float size)
+        {
+            return render::Fonts::At(size, render::Weight::SemiBold, render::Face::Display);
+        }
+
+        float Em(float size, render::Face face = render::Face::Display)
+        {
+            return size * render::Fonts::EmScale(face);
+        }
+
+        ImVec2 Measure(const char* text, float size)
+        {
+            return Font(size)->CalcTextSizeA(Em(size), FLT_MAX, 0.0f, text);
+        }
+
+        std::vector<Part> PartsOf(Device device, Hint hint)
+        {
+            const bool xbox = device == Device::Xbox;
+            const auto face = [&](const char* letter, int symbol) {
+                Part part;
+                part.shape = Shape::Face;
+                part.text = xbox ? letter : "";
+                part.symbol = xbox ? -1 : symbol;
+                return part;
+            };
+            const auto bumper = [](const char* text) {
+                Part part;
+                part.shape = Shape::Bumper;
+                part.text = text;
+                return part;
+            };
+            const auto dpad = [](bool up, bool right, bool down, bool left) {
+                Part part;
+                part.shape = Shape::DPad;
+                part.arms[0] = up;
+                part.arms[1] = right;
+                part.arms[2] = down;
+                part.arms[3] = left;
+                return part;
+            };
+            const auto key = [](const char* text, Icon glyph = Icon::None) {
+                Part part;
+                part.text = text;
+                part.glyph = glyph;
+                return part;
+            };
+
+            if (device == Device::Keyboard)
+                switch (hint)
+                {
+                case Hint::Move: return {key("", Icon::ChevronUp), key("", Icon::ChevronDown)};
+                case Hint::Change: return {key("", Icon::ChevronLeft), key("", Icon::ChevronRight)};
+                case Hint::Select:
+                case Hint::Enter: return {key("Enter")};
+                case Hint::Back: return {key("Backspace")};
+                case Hint::Escape: return {key("Esc")};
+                case Hint::Reset: return {key("Del")};
+                case Hint::Options: return {key("Space")};
+                case Hint::Tabs: return {key("PgUp"), key("PgDn")};
+                case Hint::Cursor: {
+                    static std::string name;
+                    name = input::CursorKeyName();
+                    return {key(name.c_str())};
+                }
+                case Hint::Open: {
+                    static std::string name;
+                    name = input::NameOfKey(input::ToggleKey());
+                    return {key(name.c_str())};
+                }
+                }
+            // PlayStation symbols: 0 cross, 1 circle, 2 square, 3 triangle.
+            switch (hint)
+            {
+            case Hint::Move: return {dpad(true, false, true, false)};
+            case Hint::Change: return {dpad(false, true, false, true)};
+            case Hint::Select:
+            case Hint::Enter: return {face("A", 0)};
+            case Hint::Back:
+            case Hint::Escape: return {face("B", 1)};
+            case Hint::Reset: return {face("Y", 3)};
+            case Hint::Options: return {face("X", 2)};
+            case Hint::Tabs: return {bumper(xbox ? "LB" : "L1"), bumper(xbox ? "RB" : "R1")};
+            case Hint::Cursor: return {};
+            case Hint::Open: {
+                Part left;
+                left.shape = Shape::Stick;
+                left.text = xbox ? "LS" : "L3";
+                Part right = left;
+                right.text = xbox ? "RS" : "R3";
+                return {left, right};
+            }
+            }
+            return {};
+        }
+
+        float PartWidth(const Part& part, float h)
+        {
+            switch (part.shape)
+            {
+            case Shape::Face:
+            case Shape::Stick:
+            case Shape::DPad: return h;
+            case Shape::Bumper: return std::max(h * 1.5f, Measure(part.text, h * 0.5f).x + h * 0.6f);
+            case Shape::Key:
+                if (part.glyph != Icon::None)
+                    return h;
+                return std::max(h, Measure(part.text, h * 0.46f).x + h * 0.6f);
+            }
+            return h;
+        }
+
+        void Centered(ImDrawList* dl, const char* text, ImVec2 centre, float size, ImU32 colour)
+        {
+            const ImVec2 extent = Measure(text, size);
+            dl->AddText(Font(size), Em(size), ImVec2(std::round(centre.x - extent.x * 0.5f), std::round(centre.y - extent.y * 0.5f)),
+                colour, text);
+        }
+
+        void DrawPart(ImDrawList* dl, const Part& part, ImVec2 min, float h, float alpha)
+        {
+            const Theme& t = T();
+            const ImU32 fill = Col::White(0.12f * alpha);
+            const ImU32 edge = Col::White(0.22f * alpha);
+            const ImU32 ink = Col::Alpha(t.color.ink, alpha);
+            const float w = PartWidth(part, h);
+            const ImVec2 max(min.x + w, min.y + h);
+            const ImVec2 centre((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+            const float line = std::max(1.0f, h * 0.06f);
+            switch (part.shape)
+            {
+            case Shape::Face:
+            {
+                const float r = h * 0.5f;
+                dl->AddCircleFilled(centre, r, fill, 0);
+                dl->AddCircle(centre, r - line * 0.5f, edge, 0, line);
+                const float s = h * 0.22f;
+                const float stroke = std::max(1.0f, h * 0.085f);
+                switch (part.symbol)
+                {
+                case 0:
+                    dl->AddLine(ImVec2(centre.x - s, centre.y - s), ImVec2(centre.x + s, centre.y + s), ink, stroke);
+                    dl->AddLine(ImVec2(centre.x + s, centre.y - s), ImVec2(centre.x - s, centre.y + s), ink, stroke);
+                    break;
+                case 1: dl->AddCircle(centre, s * 1.05f, ink, 0, stroke); break;
+                case 2:
+                    dl->AddRect(ImVec2(centre.x - s, centre.y - s), ImVec2(centre.x + s, centre.y + s), ink, 0.0f, 0,
+                        stroke);
+                    break;
+                case 3:
+                    dl->AddTriangle(ImVec2(centre.x, centre.y - s * 1.15f), ImVec2(centre.x + s * 1.1f, centre.y + s * 0.8f),
+                        ImVec2(centre.x - s * 1.1f, centre.y + s * 0.8f), ink, stroke);
+                    break;
+                default: Centered(dl, part.text, centre, h * FaceText, ink); break;
+                }
+                break;
+            }
+            case Shape::Stick:
+            {
+                // The rim of the stick's well, then its cap with the side it's on.
+                dl->AddCircle(centre, h * 0.5f - line * 0.5f, edge, 0, line);
+                dl->AddCircleFilled(centre, h * 0.36f, Col::White(0.20f * alpha), 0);
+                Centered(dl, part.text, centre, h * 0.36f, ink);
+                break;
+            }
+            case Shape::Bumper:
+            {
+                const ImVec2 top(min.x, min.y + h * 0.14f);
+                const ImVec2 bottom(max.x, max.y - h * 0.14f);
+                dl->AddRectFilled(top, bottom, fill, h * 0.3f);
+                dl->AddRect(top, bottom, edge, h * 0.3f, 0, line);
+                Centered(dl, part.text, centre, h * 0.5f, ink);
+                break;
+            }
+            case Shape::DPad:
+            {
+                // The whole plus with an outline, so it reads as a D-pad, and the arms in use lit short of the hub.
+                const float half = h * 0.20f;
+                const float round = h * 0.08f;
+                const ImU32 body = Col::White(0.22f * alpha);
+                dl->AddRectFilled(ImVec2(centre.x - half, min.y), ImVec2(centre.x + half, max.y), body, round);
+                dl->AddRectFilled(ImVec2(min.x, centre.y - half), ImVec2(max.x, centre.y + half), body, round);
+                dl->PathClear();
+                const ImVec2 outline[] = {{centre.x - half, min.y}, {centre.x + half, min.y}, {centre.x + half, centre.y - half},
+                    {max.x, centre.y - half}, {max.x, centre.y + half}, {centre.x + half, centre.y + half},
+                    {centre.x + half, max.y}, {centre.x - half, max.y}, {centre.x - half, centre.y + half},
+                    {min.x, centre.y + half}, {min.x, centre.y - half}, {centre.x - half, centre.y - half}};
+                for (const ImVec2& point : outline)
+                    dl->PathLineTo(point);
+                dl->PathStroke(edge, ImDrawFlags_Closed, line);
+                const float inset = line + h * 0.04f;
+                const ImVec2 arms[4][2] = {
+                    {{centre.x - half + inset, min.y + inset}, {centre.x + half - inset, centre.y - half}},
+                    {{centre.x + half, centre.y - half + inset}, {max.x - inset, centre.y + half - inset}},
+                    {{centre.x - half + inset, centre.y + half}, {centre.x + half - inset, max.y - inset}},
+                    {{min.x + inset, centre.y - half + inset}, {centre.x - half, centre.y + half - inset}},
+                };
+                for (int i = 0; i < 4; ++i)
+                    if (part.arms[i])
+                        dl->AddRectFilled(arms[i][0], arms[i][1], ink, round * 0.6f);
+                dl->AddCircleFilled(centre, half * 0.45f, Col::Black(0.25f * alpha), 0);
+                break;
+            }
+            case Shape::Key:
+            {
+                dl->AddRectFilled(min, max, fill, h * 0.22f);
+                dl->AddRect(min, max, edge, h * 0.22f, 0, line);
+                // A keycap's bottom lip, so it reads as a key and not a tag.
+                dl->AddLine(ImVec2(min.x + h * 0.2f, max.y - line), ImVec2(max.x - h * 0.2f, max.y - line),
+                    Col::White(0.10f * alpha), line);
+                if (part.glyph != Icon::None)
+                    DrawIconCentred(dl, part.glyph, centre, h * 0.62f, ink, 1.2f);
+                else
+                    Centered(dl, part.text, centre, h * 0.46f, ink);
+                break;
+            }
+            }
+        }
+
+        float Gap(float h)
+        {
+            return std::round(h * 0.16f);
+        }
+
+        ImFont* LabelFont(float size)
+        {
+            return render::Fonts::At(size, render::Weight::Medium, render::Face::Body);
+        }
+    }
+
+    input::Device Device()
+    {
+        const input::Device last = input::LastDevice();
+        if (last == input::Device::Keyboard)
+            return last;
+        static const auto pinned = dynamic_cast<const Choice*>(catalog::Find("settings.menu.prompts"));
+        if (pinned && pinned->Index() == 1)
+            return input::Device::Xbox;
+        if (pinned && pinned->Index() == 2)
+            return input::Device::PlayStation;
+        return last;
+    }
+
+    float HintWidth(input::Device device, Hint hint, float height)
+    {
+        const auto parts = PartsOf(device, hint);
+        float width = 0;
+        for (const Part& part : parts)
+            width += PartWidth(part, height);
+        if (parts.size() > 1)
+            width += Gap(height) * static_cast<float>(parts.size() - 1);
+        return width;
+    }
+
+    float DrawHint(ImDrawList* dl, input::Device device, Hint hint, ImVec2 at, float height, float alpha)
+    {
+        float x = at.x;
+        const float top = std::round(at.y - height * 0.5f);
+        bool first = true;
+        for (const Part& part : PartsOf(device, hint))
+        {
+            if (!first)
+                x += Gap(height);
+            first = false;
+            DrawPart(dl, part, ImVec2(x, top), height, alpha);
+            x += PartWidth(part, height);
+        }
+        return x - at.x;
+    }
+
+    float RowWidth(const std::vector<Prompt>& prompts, float height, float labelSize)
+    {
+        const input::Device device = prompts::Device();
+        float width = 0;
+        for (const Prompt& prompt : prompts)
+        {
+            const float hint = HintWidth(device, prompt.hint, height);
+            if (hint <= 0)
+                continue;
+            if (width > 0)
+                width += height * 0.9f;
+            width += hint + height * 0.3f +
+                     LabelFont(labelSize)->CalcTextSizeA(Em(labelSize, render::Face::Body), FLT_MAX, 0.0f, prompt.label.c_str()).x;
+        }
+        return width;
+    }
+
+    float DrawRow(ImDrawList* dl, const std::vector<Prompt>& prompts, ImVec2 at, float height, float labelSize,
+        bool rightAligned, float alpha)
+    {
+        const input::Device device = prompts::Device();
+        const float width = RowWidth(prompts, height, labelSize);
+        float x = rightAligned ? at.x - width : at.x;
+        bool first = true;
+        for (const Prompt& prompt : prompts)
+        {
+            if (HintWidth(device, prompt.hint, height) <= 0)
+                continue;
+            if (!first)
+                x += height * 0.9f;
+            first = false;
+            x += DrawHint(dl, device, prompt.hint, ImVec2(x, at.y), height, alpha);
+            x += height * 0.3f;
+            ImFont* font = LabelFont(labelSize);
+            const float px = Em(labelSize, render::Face::Body);
+            const ImVec2 extent = font->CalcTextSizeA(px, FLT_MAX, 0.0f, prompt.label.c_str());
+            dl->AddText(font, px, ImVec2(x, std::round(at.y - extent.y * 0.5f)), Col::Alpha(T().color.inkMute, alpha),
+                prompt.label.c_str());
+            x += extent.x;
+        }
+        return width;
+    }
+}

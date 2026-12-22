@@ -1,0 +1,24 @@
+# Tabbing out and back with the menu open leaves it usable.
+--welcomed --layout auto --pad none
+
+wait 300
+key F1
+wait 400
+away 800
+expect menu open
+expect pointer on
+expect cursor shown
+forget
+at 0.469 0.52
+click
+wait 300
+shot back
+expect game noclick
+key F1
+wait 400
+expect menu closed
+away 800
+forget
+move 100 0
+wait 200
+expect game mouse

@@ -1,0 +1,24 @@
+# On Auto the open menu follows the device used last, and the press that switches it also counts.
+--welcomed --layout auto --pad fake
+
+wait 300
+key F1
+wait 400
+expect layout keyboard
+pad DOWN
+wait 300
+expect layout controller
+expect device xbox
+shot pad
+move 120 40
+wait 300
+expect layout keyboard
+expect pointer on
+expect cursor shown
+shot mouse
+pad A
+wait 300
+expect layout controller
+key F1
+wait 300
+expect menu closed

@@ -1,0 +1,272 @@
+#include "xt/features/browser.h"
+
+#include <algorithm>
+#include <cctype>
+#include <format>
+
+#include "xt/features/catalog.h"
+#include "xt/features/game.h"
+
+namespace xt
+{
+    namespace
+    {
+        std::string Fold(std::string_view text)
+        {
+            std::string folded(text);
+            for (char& c : folded)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return folded;
+        }
+
+        std::string Trimmed(std::string text)
+        {
+            const auto first = text.find_first_not_of(' ');
+            if (first == std::string::npos)
+                return {};
+            return text.substr(first, text.find_last_not_of(' ') - first + 1);
+        }
+    }
+
+    Browser::Browser(std::string id, std::string label, std::string help)
+        : Feature(std::move(id), std::move(label), std::move(help))
+    {
+        saved = false;
+        preference = true;
+    }
+
+    void Browser::Set(std::vector<browse::Entry> list)
+    {
+        std::scoped_lock guard(offerLock);
+        offered = std::move(list);
+    }
+
+    void Browser::Sync()
+    {
+        std::optional<std::vector<browse::Entry>> taken;
+        {
+            std::scoped_lock guard(offerLock);
+            taken.swap(offered);
+        }
+        if (!taken)
+            return;
+        const uint64_t key = SelectedEntry() ? SelectedEntry()->key : 0;
+        entries = std::move(*taken);
+        folded.clear();
+        folded.reserve(entries.size());
+        counts.assign(categories.size(), 0);
+        for (const auto& entry : entries)
+        {
+            folded.push_back(Fold(entry.name + "\n" + entry.detail + "\n" + entry.tags));
+            if (entry.category >= 0 && entry.category < static_cast<int>(counts.size()))
+                ++counts[static_cast<size_t>(entry.category)];
+        }
+        selected = -1;
+        for (int i = 0; i < static_cast<int>(entries.size()); ++i)
+            if (key && entries[static_cast<size_t>(i)].key == key)
+                selected = i;
+        dirty = true;
+    }
+
+    std::string Browser::ValueText() const
+    {
+        return std::format("{} items", entries.size());
+    }
+
+    void Browser::Finish()
+    {
+        using catalog::Make;
+        search = Make<TextField>(Id() + ".search", "Search", "Matches names and kinds.", [this] { return query; },
+            [this](std::string text) { query = Trimmed(std::move(text)); });
+        search->blank = true;
+
+        std::vector<std::string> sorts = {"Name A to Z", "Name Z to A"};
+        for (const auto& column : columns)
+        {
+            sorts.push_back(column.name + " low to high");
+            sorts.push_back(column.name + " high to low");
+        }
+        sort = Make<Choice>(Id() + ".sort", "Sort", "The order of the list.", sorts);
+        view = Make<Choice>(Id() + ".view", "View", "A grid of pictures or a list.",
+            std::vector<std::string>{"Grid", "List"});
+
+        if (primary.most > 1)
+        {
+            amount = Make<Slider>(Id() + ".amount", "Count", "How many to do it to.", 1.0f,
+                static_cast<float>(primary.most), 1.0f, 1.0f, "");
+            amount->saved = false;
+            amount->preference = true;
+        }
+        const auto needs = [this]() -> std::string {
+            if (!SelectedEntry())
+                return "Pick something first";
+            return Locked();
+        };
+        run = Make<Button>(Id() + ".run", primary.label.empty() ? std::string("Use") : primary.label, primary.help,
+            [this] { Run(false); });
+        run->block = needs;
+        run->primary = true;
+        if (!primary.confirm.empty())
+            run->confirm = primary.confirm;
+        run->value = [this] { return SelectedEntry() ? SelectedEntry()->name : std::string(); };
+        options = {run};
+        if (amount)
+            options.push_back(amount);
+        if (secondary.run)
+        {
+            runSecond = Make<Button>(Id() + ".second", secondary.label, secondary.help, [this] { Run(true); });
+            runSecond->block = needs;
+            runSecond->confirm = secondary.confirm;
+            options.push_back(runSecond);
+        }
+        for (Feature* row : {static_cast<Feature*>(search), static_cast<Feature*>(sort), static_cast<Feature*>(view)})
+        {
+            row->preference = true;
+            row->saved = row != search;
+        }
+    }
+
+    const std::vector<browse::Entry>& Browser::Entries() const
+    {
+        return entries;
+    }
+
+    void Browser::Refilter()
+    {
+        const int sortIndex = sort ? sort->Index() : 0;
+        const std::string wanted = Fold(query);
+        if (!dirty && sortIndex == lastSort * 2 + (lastDescending ? 1 : 0) && wanted == lastQuery &&
+            category == lastCategory)
+            return;
+        dirty = false;
+        lastSort = sortIndex / 2;
+        lastDescending = sortIndex % 2 == 1;
+        lastQuery = wanted;
+        lastCategory = category;
+
+        shown.clear();
+        for (int i = 0; i < static_cast<int>(entries.size()); ++i)
+        {
+            const auto& entry = entries[static_cast<size_t>(i)];
+            if (category >= 0 && entry.category != category)
+                continue;
+            if (!wanted.empty() && folded[static_cast<size_t>(i)].find(wanted) == std::string::npos)
+                continue;
+            shown.push_back(i);
+        }
+        const int by = lastSort;
+        const bool down = lastDescending;
+        std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) {
+            const auto& left = entries[static_cast<size_t>(a)];
+            const auto& right = entries[static_cast<size_t>(b)];
+            if (by > 0 && by <= static_cast<int>(left.values.size()))
+            {
+                const float x = left.values[static_cast<size_t>(by - 1)];
+                const float y = right.values[static_cast<size_t>(by - 1)];
+                if (x != y)
+                    return down ? x > y : x < y;
+            }
+            const int order = folded[static_cast<size_t>(a)].compare(folded[static_cast<size_t>(b)]);
+            return by == 0 && down ? order > 0 : order < 0;
+        });
+    }
+
+    const std::vector<int>& Browser::Shown()
+    {
+        Refilter();
+        return shown;
+    }
+
+    int Browser::CountIn(int which) const
+    {
+        if (which < 0)
+            return static_cast<int>(entries.size());
+        return which < static_cast<int>(counts.size()) ? counts[static_cast<size_t>(which)] : 0;
+    }
+
+    int Browser::Category() const
+    {
+        return category;
+    }
+
+    void Browser::SetCategory(int which)
+    {
+        category = std::clamp(which, -1, static_cast<int>(categories.size()) - 1);
+    }
+
+    bool Browser::StepCategory(int direction)
+    {
+        const int next = category + direction;
+        if (next < -1 || next >= static_cast<int>(categories.size()))
+            return false;
+        category = next;
+        return true;
+    }
+
+    std::string Browser::Query() const
+    {
+        return query;
+    }
+
+    int Browser::SortBy() const
+    {
+        return sort ? sort->Index() / 2 : 0;
+    }
+
+    bool Browser::Descending() const
+    {
+        return sort && sort->Index() % 2 == 1;
+    }
+
+    bool Browser::Grid() const
+    {
+        return !view || view->Index() == 0;
+    }
+
+    int Browser::Selected() const
+    {
+        return selected;
+    }
+
+    void Browser::Select(int entry)
+    {
+        selected = entry >= 0 && entry < static_cast<int>(entries.size()) ? entry : -1;
+    }
+
+    const browse::Entry* Browser::SelectedEntry() const
+    {
+        return selected >= 0 ? &entries[static_cast<size_t>(selected)] : nullptr;
+    }
+
+    std::string Browser::Locked() const
+    {
+        const auto* entry = SelectedEntry();
+        return entry && lock ? lock(*entry) : std::string();
+    }
+
+    int Browser::Count() const
+    {
+        return amount ? static_cast<int>(amount->Value()) : 1;
+    }
+
+    void Browser::Run(bool second)
+    {
+        const auto* entry = SelectedEntry();
+        const browse::Action& action = second ? secondary : primary;
+        if (!entry || !action.run || !Locked().empty())
+            return;
+        MarkPressed();
+        Feature* row = second ? static_cast<Feature*>(runSecond) : static_cast<Feature*>(run);
+        game::Post([row, copy = *entry, count = Count(), job = action.run] {
+            const std::string text = job(copy, count);
+            if (row)
+                row->Flash(text);
+        });
+    }
+
+    void Browser::ClearFilters()
+    {
+        category = -1;
+        query.clear();
+    }
+}

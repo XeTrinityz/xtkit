@@ -1,0 +1,23 @@
+# The menu opens and closes, and the game keeps its keys while it's open.
+--welcomed --layout auto --pad fake
+
+wait 500
+shot closed
+key F1
+wait 400
+expect menu open
+expect layout keyboard
+expect pointer on
+expect cursor shown
+shot open
+
+forget
+key W
+key ESC
+expect game key W
+expect game key ESC
+
+key F1
+wait 400
+expect menu closed
+expect nolog menu open

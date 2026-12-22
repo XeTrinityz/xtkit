@@ -1,0 +1,32 @@
+# The first open with keyboard and mouse: the welcome, changing the look-around key from it, and Done.
+--layout auto --pad none
+
+wait 300
+key F1
+wait 700
+expect menu open
+expect layout keyboard
+expect value settings.menu.welcomed Off
+expect value settings.menu.layout Auto
+shot welcome
+at 0.325 0.839
+click
+wait 300
+shot asking
+forget
+key F6
+wait 400
+expect game nokey F6
+shot changed
+at 0.617 0.839
+click
+wait 400
+expect value settings.menu.welcomed On
+expect value settings.menu.layout Auto
+key F6
+wait 300
+expect pointer off
+key F6
+wait 300
+expect pointer on
+shot done

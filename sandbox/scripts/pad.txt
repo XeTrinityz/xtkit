@@ -1,0 +1,42 @@
+# The controller layout on a pad read through two XInput libraries, one calling the other, like Metro Exodus.
+--welcomed --layout auto --pad fake-nested
+
+wait 300
+pad LS RS
+wait 400
+expect menu open
+expect layout controller
+expect device xbox
+shot opened
+
+forget
+pad DOWN
+pad DOWN
+pad DOWN
+wait 200
+shot down3
+expect game nopad DOWN
+
+stick 0 -1 150
+wait 200
+shot stick1
+
+padhold DOWN
+wait 1000
+padrelease DOWN
+wait 200
+shot held
+
+pad RB
+wait 300
+shot nexttab
+pad A
+wait 200
+shot pressed
+expect game nopad A RB
+
+pad B
+pad B
+pad B
+wait 400
+shot back

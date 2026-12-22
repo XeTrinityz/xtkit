@@ -1,0 +1,20 @@
+#pragma once
+
+#include "xt/features/catalog.h"
+#include "xt/novus/icons.h"
+#include "xt/novus/theme.h"
+
+// How catalog pages and sections look, the same in both layouts.
+namespace xt::novus::look
+{
+    // The glyph for a name, or a plain dash for one the kit doesn't know, so a typo shows.
+    Icon Glyph(std::string_view name);
+    IconRef IconOf(const catalog::Page& page);
+    IconRef IconOf(const catalog::Section& section);
+    // The hue the section named, or one picked from its heading that stays put.
+    Tile ToneOf(const catalog::Section& section);
+    // The hue `tone` names, or one picked from `name` that stays put.
+    Tile ToneNamed(std::string_view tone, std::string_view name);
+    // Once at start. Logs every icon or hue name in the catalog that the kit doesn't know.
+    void CheckNames();
+}

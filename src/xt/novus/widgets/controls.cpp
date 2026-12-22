@@ -1,0 +1,2050 @@
+// Buttons, toggles, sliders, segmented controls, dropdowns, text fields.
+// Each one reserves a rect, runs behaviour, animates, then draws.
+//
+// The accent is only for the primary action, selection and focus. Tile colours
+// mark identity, never state.
+//
+// Every distance is a theme token or Px(), since the theme rescales to the
+// viewport each frame.
+
+#define IMGUI_DEFINE_MATH_OPERATORS
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+#include <string>
+
+#include "xt/novus/support.h"
+#include "xt/novus/anim.h"
+#include "xt/novus/color.h"
+#include "xt/novus/focus.h"
+#include "xt/novus/icons.h"
+#include "xt/novus/theme.h"
+#include "xt/novus/widgets/widgets.h"
+
+namespace xt::novus {
+
+// Labels, descriptions, option names and placeholders are translated here, not
+// at call sites. Ids always come from the raw label. See core/i18n.h.
+using core::Tr;
+
+// Shared by every inline control so they line up side by side.
+float ControlHeight() {
+    const Theme& t = T();
+    return t.type.body + t.space.sm * 2.f + Px(4.f);
+}
+
+// The bare field height. Named so DropdownField and anything placed beside a
+// field read the same number.
+float FieldHeight() { return ControlHeight() * 0.92f; }
+
+namespace {
+
+// The row every settings control shares. Label on the left, control on the
+// right, hover highlight across the whole row.
+struct Row {
+    ImRect bb;
+    ImGuiID id;
+    bool hovered = false;
+    bool held = false;
+    bool pressed = false;
+    // The press came from Enter on the focus ring, not the pointer.
+    bool keyed = false;
+    float hoverT = 0.f;
+    ImDrawList* dl = nullptr;
+    float controlLeft = 0.f;   // x where the right-hand control starts
+};
+
+// The help line's leading, used for both measuring and drawing.
+constexpr float kDescLeading = 1.375f;
+
+// The reason the row being drawn is locked, or null. See RowLockBegin.
+const char* g_lockReason = nullptr;
+// Where the locked row's control starts in the draw list, so only it is dimmed.
+int g_lockDimFrom = -1;
+// Whether the row drawn last has the focus ring. See RowFocused.
+bool g_rowFocused = false;
+
+void MarkLockDim(ImDrawList* dl) {
+    if (g_lockReason && g_lockDimFrom < 0) g_lockDimFrom = dl->VtxBuffer.Size;
+}
+
+// The lock and the reason, on the line a row's help would take.
+void DrawLockLine(ImDrawList* dl, ImVec2 pos, float width) {
+    const Theme& t = T();
+    const float glyph = t.type.small;
+    const float cy = pos.y + t.type.small * kDescLeading * 0.5f;
+    DrawIconRef(dl, icons::Lock, ImVec2(pos.x + glyph * 0.5f, cy), glyph, t.color.inkMute);
+    const float x = pos.x + glyph + t.space.xs;
+    DrawStringClipped(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, cy)),
+                      t.color.inkMute, Tr(g_lockReason), std::max(pos.x + width - x, 0.f));
+}
+
+// The gap a stacked control claims below itself, less the ItemSpacing ImGui
+// adds anyway, so every control stands one row gap off the next.
+float RowGapExtra() { return std::max(T().space.md - ImGui::GetStyle().ItemSpacing.y, 0.f); }
+
+// A locked row always has a help line, since that is where its reason goes.
+float RowHeight(bool description) {
+    const Theme& t = T();
+    const float label = t.type.h2 * 1.4f;
+    const float desc =
+        (description || g_lockReason) ? t.space.xs + t.type.small * kDescLeading : 0.f;
+    return t.space.md * 2.f + label + desc;
+}
+
+// The same row with its description wrapped instead of clipped. The end of a
+// description is often where the caveats are, so it is worth the extra height.
+// `textWidth` is the description column. The caller works it out before the row
+// exists, since the height is needed to open it.
+float RowHeightWrapped(const char* description, float textWidth) {
+    const Theme& t = T();
+    if (g_lockReason) return RowHeight(true);
+    const float label = t.type.h2 * 1.4f;
+    const float desc =
+        description
+            ? t.space.xs + WrappedTextHeight(description, t.type.small, textWidth, kDescLeading)
+            : 0.f;
+    return t.space.md * 2.f + label + desc;
+}
+
+bool BeginRow(const char* label, float height, float controlWidth, Row& out,
+              bool clickableRow) {
+    const Theme& t = T();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    g_rowFocused = false;
+    if (w->SkipItems) return false;
+
+    out.id = w->GetID(label);
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, height);
+    out.bb = ImRect(w->DC.CursorPos, w->DC.CursorPos + size);
+
+    // The gap is in the cursor advance, not the row rect. It is declared to the
+    // card so the last row's gap doesn't add to the card's padding. See
+    // NoteTrailingGap.
+    ImGui::ItemSize(ImVec2(size.x, height + RowGapExtra()));
+    NoteTrailingGap(t.space.md);
+    g_rowFocused = focus::Item(out.id, out.bb.Min, out.bb.Max, focus::Kind::Value);
+    if (!ImGui::ItemAdd(out.bb, out.id)) return false;
+
+    if (clickableRow) {
+        // The row is the control, as in Toggle.
+        out.pressed = ImGui::ButtonBehavior(out.bb, out.id, &out.hovered, &out.held);
+        if (!out.pressed && focus::Pressed(out.id)) out.pressed = out.keyed = true;
+    } else {
+        // The row is decoration and must stay out of hit testing. ItemHoverable
+        // would claim g.HoveredId, and then the control's own sub-id inside the
+        // row could never be hovered or dragged. A plain rect test claims nothing.
+        // SetNextItemAllowOverlap would also work but lags the wash a frame.
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        out.hovered = g.HoveredWindow == w && ImGui::IsMouseHoveringRect(out.bb.Min, out.bb.Max);
+    }
+
+    out.hoverT = Anim::To(SubId(out.id, 0), out.hovered ? 1.f : 0.f, t.motion.fast);
+    out.dl = w->DrawList;
+
+    const float e = Ease::OutCubic(out.hoverT);
+    out.dl->AddRectFilled(out.bb.Min, out.bb.Max, Col::White(0.035f + e * 0.025f), t.radius.md);
+    out.dl->AddRect(out.bb.Min, out.bb.Max, Col::Mix(t.color.strokeSoft, t.color.stroke, e),
+                    t.radius.md, 0, 1.f);
+
+    out.controlLeft = out.bb.Max.x - controlWidth - t.space.lg;
+    return true;
+}
+
+// Behaviour for a control inside a decorative row, like a slider grab or a
+// segment cell. The ItemAdd keeps the id alive. Without it ImGui clears the
+// active item next frame, so a press works but a drag never does.
+bool SubControl(const ImRect& bb, ImGuiID id, bool* hovered, bool* held,
+                ImGuiButtonFlags flags = 0) {
+    ImGui::ItemAdd(bb, id);
+    return ImGui::ButtonBehavior(bb, id, hovered, held, flags);
+}
+
+// Draw a row label, clipped so it can never run underneath its own control.
+// A locked row puts its label at the top with the lock line under it.
+void RowLabel(const Row& r, const char* label, float activeT) {
+    const Theme& t = T();
+    const float x = r.bb.Min.x + t.space.lg;
+    const float limit = std::max(r.controlLeft - x - t.space.sm, Px(24.f));
+
+    // TrLabel cuts the "##id" suffix before the clip measures it.
+    const std::string visible = TrLabel(label);
+
+    if (g_lockReason) {
+        const float top = r.bb.Min.y + t.space.md;
+        DrawStringClipped(r.dl, t.type.h2, ImVec2(x, top), t.color.inkFaint, visible.c_str(),
+                          limit, TextWeight::Medium);
+        DrawLockLine(r.dl, ImVec2(x, top + t.type.h2 * 1.4f + t.space.xs), limit);
+        MarkLockDim(r.dl);
+        return;
+    }
+
+    DrawStringClipped(r.dl, t.type.h2,
+                      ImVec2(x, TextTopForCentre(t.type.h2, r.bb.GetCenter().y, TextWeight::Medium)),
+                      Col::Mix(t.color.inkMute, t.color.ink, std::max(activeT, 0.55f)),
+                      visible.c_str(), limit, TextWeight::Medium);
+}
+
+// Field chrome for NumberField, Dropdown and TextField. A low white wash, not
+// `well`, since near-black in a glass card reads as a hole. The border takes the
+// accent with focus.
+void DrawField(ImDrawList* dl, ImRect box, float focusT, float hoverT) {
+    const Theme& t = T();
+    dl->AddRectFilled(box.Min, box.Max, Col::White(0.04f + hoverT * 0.02f), t.radius.md);
+    dl->AddRect(box.Min, box.Max,
+                Col::Mix(Col::Mix(t.color.strokeSoft, t.color.stroke, hoverT),
+                         Col::Alpha(t.color.accent, 0.85f), focusT),
+                t.radius.md, 0, 1.f + focusT * Px(0.6f));
+}
+
+}  // namespace
+
+// Button
+namespace {
+
+// Shared by Button and ButtonWidth so the two can't drift. `visible` is the
+// label with its "##id" suffix already cut.
+float ButtonLabelWidth(const char* visible) {
+    return MeasureText(T().type.small, visible, nullptr, TextWeight::Semibold).x;
+}
+
+float ButtonGlyphWidth(bool hasIcon) { return hasIcon ? Px(16.f) + T().space.sm : 0.f; }
+
+}  // namespace
+
+float ButtonWidth(const char* label, ButtonStyle, bool hasIcon) {
+    // TrLabel, not LabelEnd. Callers reserve space with this, so it has to
+    // measure the translation Button draws.
+    const std::string visible = TrLabel(label);
+    return ButtonLabelWidth(visible.c_str()) +
+           ButtonGlyphWidth(hasIcon) + Px(16.f) * 2.f;
+}
+
+bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon) {
+    const Theme& t = T();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w->SkipItems) return false;
+
+    // The id comes from the raw label. See TrLabel in widgets.h.
+    const ImGuiID id = w->GetID(label);
+
+    // Small type with 16px of side padding.
+    const float labelSize = t.type.small;
+
+    // Cut the "##id" suffix up front. The draw paths below run to the NUL and
+    // take no end pointer.
+    const std::string visible = TrLabel(label);
+    const char* text = visible.c_str();
+
+    // An icon with no label is laid out like an IconButton. No gap after the
+    // glyph, or it sits off-centre, and the glyph is sized from the plate so it
+    // matches IconButtons beside it.
+    const bool labelled = !visible.empty();
+    const float textW = labelled ? ButtonLabelWidth(text) : 0.f;
+
+    const float labelGlyph = icon.Empty() ? 0.f : Px(16.f);
+    const float iconGap = (icon.Empty() || !labelled) ? 0.f : t.space.sm;
+
+    // Zero width measures the label. Negative stretches, as in ImGui. -1 fills
+    // the region and -N leaves N-1 behind.
+    // Height first, so an icon-only button with no width comes out square.
+    ImVec2 actual = size;
+    if (actual.y <= 0.f) actual.y = ControlHeight();
+    if (actual.x < 0.f)
+        actual.x = std::max(ImGui::GetContentRegionAvail().x + actual.x + 1.f, Px(24.f));
+    else if (actual.x == 0.f)
+        actual.x = labelled ? textW + labelGlyph + iconGap + Px(16.f) * 2.f : actual.y;
+
+    // From the shorter side, so a wide icon-only button keeps a glyph that fits.
+    const float iconSize = icon.Empty() ? 0.f
+                           : labelled   ? labelGlyph
+                                        : std::min(actual.x, actual.y) * 0.55f;
+
+    const ImRect bb(w->DC.CursorPos, w->DC.CursorPos + actual);
+    ImGui::ItemSize(actual);
+    focus::Item(id, bb.Min, bb.Max, focus::Kind::Body);
+    if (!ImGui::ItemAdd(bb, id)) return false;
+
+    bool hovered = false, held = false;
+    const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held) || focus::Pressed(id);
+
+    const float hoverT = Ease::OutCubic(Anim::To(SubId(id, 0), hovered ? 1.f : 0.f, t.motion.fast));
+    const float pressT = Anim::To(SubId(id, 1), held ? 1.f : 0.f, t.motion.fast);
+
+    ImDrawList* dl = w->DrawList;
+
+    // Held presses inset slightly so the button feels physical.
+    const float inset = pressT * Px(1.f);
+    const ImVec2 min = bb.Min + ImVec2(inset, inset);
+    const ImVec2 max = bb.Max - ImVec2(inset, inset);
+
+    // Only Primary uses the accent, so the primary action stands out without
+    // being bigger.
+    ImU32 fillTop = 0, fillBottom = 0, outline = 0, labelCol = 0;
+    bool hasOutline = false;
+    switch (style) {
+        case ButtonStyle::Primary:
+            fillTop = Col::Lighten(t.color.accent, hoverT * 0.12f);
+            fillBottom = Col::Lighten(t.color.accentDeep, hoverT * 0.12f);
+            // onAccent so a theme can change the accent and keep label contrast.
+            labelCol = t.color.onAccent;
+            break;
+        case ButtonStyle::Danger:
+            fillTop = fillBottom = Col::Alpha(t.color.danger, 0.10f + 0.10f * hoverT);
+            outline = Col::Alpha(t.color.danger, 0.28f);
+            hasOutline = true;
+            labelCol = Col::Mix(t.color.danger, Col::White(), 0.25f + 0.25f * hoverT);
+            break;
+        case ButtonStyle::Ghost:
+            fillTop = fillBottom = Col::White(hoverT * 0.05f);
+            labelCol = Col::Mix(t.color.inkFaint, t.color.ink, hoverT);
+            break;
+        case ButtonStyle::Subtle:
+            // Quieter than Secondary by dropping the border, not by going
+            // darker. Same reason as DrawField.
+            fillTop = fillBottom = Col::White(0.035f + 0.045f * hoverT);
+            labelCol = Col::Mix(t.color.inkMute, t.color.ink, hoverT);
+            break;
+        default:  // Secondary
+            fillTop = fillBottom = Col::White(0.05f + 0.04f * hoverT);
+            outline = Col::Mix(t.color.strokeSoft, t.color.stroke, hoverT);
+            hasOutline = true;
+            labelCol = Col::Mix(t.color.inkMute, t.color.ink, hoverT);
+            break;
+    }
+
+    GradientRect(dl, min, max, fillTop, fillBottom, t.radius.md);
+    if (hasOutline) {
+        dl->AddRect(min, max, outline, t.radius.md, 0, 1.f);
+    }
+    if (style == ButtonStyle::Primary) {
+        // Lit top edge, brighter on the primary button than on other surfaces.
+        const float hi = t.radius.md * 0.8f;
+        if (max.x - min.x > hi * 2.f) {
+            dl->AddLine(ImVec2(min.x + hi, min.y + 1.f), ImVec2(max.x - hi, min.y + 1.f),
+                        Col::White(0.45f), 1.f);
+        }
+    }
+
+    // Clipped, since a stretched button in a grid can be narrower than its text.
+    // Measured from `actual`, not `max.x - min.x`. Subtracting screen coordinates
+    // loses a hair of float precision, and the corners are inset while held.
+    // Either one can truncate a label that fits exactly.
+    const float room = std::max(actual.x - Px(16.f) * 2.f, Px(8.f));
+    const float drawTextW = std::min(textW, std::max(room - iconSize - iconGap, 0.f));
+
+    const float contentW = drawTextW + iconSize + iconGap;
+    float x = min.x + ((max.x - min.x) - contentW) * 0.5f;
+    const float cy = (min.y + max.y) * 0.5f;
+
+    if (!icon.Empty()) {
+        DrawIconRef(dl, icon, ImVec2(x + iconSize * 0.5f, cy), iconSize, labelCol, 1.1f);
+        x += iconSize + iconGap;
+    }
+
+    // Centred on the ink so it lines up with the icon. See TextTopForCentre.
+    const float textTop = TextTopForCentre(labelSize, cy, TextWeight::Semibold);
+    DrawStringClipped(dl, labelSize, ImVec2(x, textTop), labelCol, text, drawTextW, TextWeight::Semibold);
+
+    return pressed;
+}
+
+namespace {
+
+// A `tint` of 0 uses the normal hover ink. Anything else is drawn flat, as for
+// CopyButton's tick.
+bool IconButtonImpl(const char* id, IconRef icon, const char* tooltip, float size, ImU32 tint) {
+    const Theme& t = T();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w->SkipItems) return false;
+
+    const float side = size > 0.f ? size : ControlHeight();
+    const ImGuiID gid = w->GetID(id);
+    const ImRect bb(w->DC.CursorPos, w->DC.CursorPos + ImVec2(side, side));
+
+    ImGui::ItemSize(ImVec2(side, side));
+    focus::Item(gid, bb.Min, bb.Max, focus::Kind::Body);
+    if (!ImGui::ItemAdd(bb, gid)) return false;
+
+    bool hovered = false, held = false;
+    const bool pressed = ImGui::ButtonBehavior(bb, gid, &hovered, &held) || focus::Pressed(gid);
+    const float hoverT = Ease::OutCubic(Anim::To(SubId(gid, 0), hovered ? 1.f : 0.f, t.motion.fast));
+
+    ImDrawList* dl = w->DrawList;
+    if (hoverT > 0.01f) {
+        dl->AddRectFilled(bb.Min, bb.Max, Col::White(hoverT * 0.06f), t.radius.md);
+    }
+
+    DrawIconRef(dl, icon, bb.GetCenter(), side * 0.55f,
+                tint ? tint : Col::Mix(t.color.inkFaint, t.color.ink, hoverT));
+
+    if (hovered && tooltip) Tooltip(tooltip);
+    return pressed;
+}
+
+}  // namespace
+
+bool IconButton(const char* id, IconRef icon, const char* tooltip, float size, ImU32 tint) {
+    return IconButtonImpl(id, icon, tooltip, size, tint);
+}
+
+// Copy feedback. See widgets.h for why this is a latch rather than a widget.
+namespace {
+
+// Long enough to be seen, short enough to be gone before a second copy.
+constexpr double kCopyFlashSeconds = 1.1;
+
+ImGuiID gCopiedId = 0;
+double gCopiedUntil = 0.0;
+
+}  // namespace
+
+void CopyFlash(ImGuiID id) {
+    gCopiedId = id;
+    gCopiedUntil = ImGui::GetTime() + kCopyFlashSeconds;
+}
+
+bool CopyFlashing(ImGuiID id) {
+    if (id == 0 || id != gCopiedId) return false;
+    // Released here rather than on a timer, so a control that stops drawing
+    // mid-tick leaves nothing behind.
+    if (ImGui::GetTime() >= gCopiedUntil) {
+        gCopiedId = 0;
+        return false;
+    }
+    return true;
+}
+
+bool CopyButton(const char* id, const char* text, const char* tooltip, float size) {
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (!w) return false;
+
+    // The same id IconButtonImpl derives, so the tick belongs to this button.
+    const ImGuiID gid = w->GetID(id);
+    const bool done = CopyFlashing(gid);
+
+    const bool pressed = IconButtonImpl(id, done ? icons::Success : icons::Copy,
+                                        done ? "Copied" : tooltip, size,
+                                        done ? T().color.ok : 0u);
+    if (pressed && text) {
+        ImGui::SetClipboardText(text);
+        CopyFlash(gid);
+    }
+    return pressed;
+}
+
+// Toggle. The thumb overshoots on its way across. A linear slide reads as a
+// round checkbox.
+bool Toggle(const char* label, bool* value, const char* description, bool* expanded) {
+    const Theme& t = T();
+
+    // Translated up front because the row height depends on how the
+    // translated text wraps.
+    description = description && !g_lockReason ? Tr(description) : nullptr;
+
+    const float trackH = Px(26.f);
+    const float trackW = Px(46.f);
+
+    // The disclosure caret sits between label and switch in its own square, so
+    // it is easy to hit.
+    const float chevW = expanded ? Px(20.f) : 0.f;
+    const float chevGap = expanded ? t.space.sm : 0.f;
+    const float controlW = trackW + chevW + chevGap;
+
+    // Worked out before the row opens, since the height depends on the wrap.
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float textLimit =
+        std::max(avail - t.space.lg * 2.f - controlW - t.space.md, Px(24.f));
+
+    const float height = RowHeightWrapped(description, textLimit);
+
+    Row r;
+    if (!BeginRow(label, height, controlW, r, /*clickableRow=*/true)) return false;
+
+    // Both rects up front so the caret can claim its press before the row acts.
+    const ImVec2 tp(r.bb.Max.x - trackW - t.space.lg, r.bb.GetCenter().y - trackH * 0.5f);
+    const ImVec2 tmax = tp + ImVec2(trackW, trackH);
+    const ImRect chev(ImVec2(tp.x - chevGap - chevW, r.bb.Min.y), ImVec2(tp.x - chevGap, r.bb.Max.y));
+
+    // The row is the switch, so the caret claims a click by where the press
+    // started. Testing the release point would let a small drag off the caret
+    // flip the feature.
+    bool changed = false;
+    if (r.pressed) {
+        if (expanded && !r.keyed && chev.Contains(ImGui::GetIO().MouseClickedPos[0])) {
+            *expanded = !*expanded;
+        } else {
+            *value = !*value;
+            changed = true;
+        }
+    }
+
+    // Colours and thumb run two curves off one value so they stay in step.
+    // SnapFirst so a switch shows its value on first draw instead of sliding in.
+    // A Disclosure stops submitting rows while shut, so every reopen is a first draw.
+    const float raw = Anim::ToSnapFirst(SubId(r.id, 1), *value ? 1.f : 0.f, t.motion.base);
+    const float on = Ease::OutCubic(raw);
+    const float slide = std::clamp(Ease::OutBack(raw, 1.10f), -0.15f, 1.15f);
+
+    const std::string visible = TrLabel(label);
+    const float labelX = r.bb.Min.x + t.space.lg;
+    const bool twoLines = description || g_lockReason;
+    const float labelY =
+        twoLines ? r.bb.Min.y + t.space.md
+                 : TextTopForCentre(t.type.h2, r.bb.GetCenter().y, TextWeight::Medium);
+
+    // Only the description wraps. A label is a few words and is clipped.
+    DrawStringClipped(r.dl, t.type.h2, ImVec2(labelX, labelY),
+                      g_lockReason ? t.color.inkFaint
+                                   : Col::Mix(t.color.inkMute, t.color.ink,
+                                              std::max({on, r.hoverT, 0.55f})),
+                      visible.c_str(), textLimit, TextWeight::Medium);
+
+    const ImVec2 descPos(labelX, labelY + t.type.h2 * 1.4f + t.space.xs);
+    if (g_lockReason) {
+        DrawLockLine(r.dl, descPos, textLimit);
+    } else if (description) {
+        WrappedText(r.dl, description, t.type.small, descPos, textLimit, t.color.inkFaint,
+                    TextWeight::Regular, kDescLeading);
+    }
+    MarkLockDim(r.dl);
+
+    // The caret points down while shut and flips up as it opens. Stroked by hand
+    // like Dropdown's, which is crisper than an atlas glyph at this size.
+    if (expanded) {
+        // SnapFirst for the same reason as the switch. Normal state timing, not
+        // the block's open ramp, so every caret turns at the same speed.
+        const float openT = Ease::OutCubic(
+            Anim::ToSnapFirst(SubId(r.id, 2), *expanded ? 1.f : 0.f, t.motion.base));
+        const bool over = r.hovered && ImGui::IsMouseHoveringRect(chev.Min, chev.Max);
+
+        const ImVec2 cc = chev.GetCenter();
+        const float a = chevW * 0.26f;
+        const float dir = 1.f - 2.f * openT;
+        r.dl->PathClear();
+        r.dl->PathLineTo(ImVec2(cc.x - a, cc.y - a * 0.5f * dir));
+        r.dl->PathLineTo(ImVec2(cc.x, cc.y + a * 0.55f * dir));
+        r.dl->PathLineTo(ImVec2(cc.x + a, cc.y - a * 0.5f * dir));
+        r.dl->PathStroke(Col::Mix(t.color.inkFaint, t.color.ink,
+                                  std::max(over ? 1.f : 0.f, openT * 0.5f)),
+                         0, Px(1.6f));
+    }
+
+    DrawSwitch(r.dl, tp, tmax, on, slide);
+
+    return changed;
+}
+
+// The switch itself, shared by the settings row and the list-row switch.
+// Off and on differ in surface, not just hue, so the state reads without seeing
+// the accent colour.
+void DrawSwitch(ImDrawList* dl, ImVec2 min, ImVec2 max, float on, float slide) {
+    const Theme& t = T();
+    const float trackW = max.x - min.x;
+    const float trackH = max.y - min.y;
+    if (trackW <= 0.f || trackH <= 0.f) return;
+
+    {
+        const ImU32 from = Col::Mix(Col::White(0.10f), t.color.accent, on);
+        const ImU32 to = Col::Mix(Col::White(0.10f), t.color.accentDeep, on);
+        const int first = dl->VtxBuffer.Size;
+        dl->AddRectFilled(min, max, from, trackH * 0.5f);
+        GradientPaint(dl, first, min, max, from, to);
+    }
+    dl->AddRect(min, max, Col::Mix(t.color.strokeSoft, Col::Alpha(t.color.accent, 0.55f), on),
+                trackH * 0.5f, 0, 1.f);
+
+    // Padding scales with the track so a small switch keeps its proportions.
+    const float pad = std::max(Px(2.f), trackH * 0.115f);
+    const float knobR = (trackH - pad * 2.f) * 0.5f;
+    const float knobX = min.x + pad + knobR + slide * (trackW - trackH);
+    const ImVec2 knob(knobX, min.y + trackH * 0.5f);
+
+    dl->AddCircleFilled(ImVec2(knob.x, knob.y + Px(2.f)), knobR, Col::Alpha(t.color.shade, 0.55f));
+    dl->AddCircleFilled(knob, knobR, Col::White());
+}
+
+// Sliders
+namespace {
+
+// Whether the slider submitted last is being dragged right now. See SliderHeld
+// in widgets.h.
+bool g_sliderHeld = false;
+
+// Typed numeric entry. Click the readout to type an exact value, since a track
+// only has as many stops as it has pixels. One slot, because only one field can
+// have keyboard focus.
+ImGuiID g_editId = 0;
+char g_editBuf[32] = {};
+bool g_editFocus = false;   // the field wants focus on the frame it opens
+
+bool NumberEditing(ImGuiID id) { return g_editId != 0 && g_editId == id; }
+
+// Opens the field over `id`, seeded with the number. Never with `minText`
+// ("Off"), which the user would have to clear and which doesn't parse.
+void OpenNumberEdit(ImGuiID id, float value, bool integral, const char* fmt) {
+    g_editId = id;
+    g_editFocus = true;
+    if (integral)
+        std::snprintf(g_editBuf, sizeof(g_editBuf), "%d", static_cast<int>(value));
+    else
+        std::snprintf(g_editBuf, sizeof(g_editBuf), (fmt && *fmt) ? fmt : "%.2f", value);
+}
+
+// The open field, drawn in place of the readout. Returns true on the frame a
+// typed value lands in `*value`.
+// Enter or a click elsewhere commits. Escape makes ImGui restore the buffer, so
+// the commit re-parses the old text and reports no change.
+// InputText gives IME, selection, clipboard and undo. Its frame is hidden and
+// our own field drawn under it, as in FieldCore.
+bool DrawNumberEdit(ImGuiID id, const ImRect& box, float* value, float lo, float hi,
+                    bool integral, float size, float align) {
+    const Theme& t = T();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+
+    DrawField(w->DrawList, box, 1.f, 1.f);
+
+    // Aligned like the readout it replaces (0.5 centred, 1 right) so the number
+    // doesn't jump when clicked. InputText has no alignment, so it is done with
+    // left padding solved from the text each frame.
+    // Measured with the Medium font that draws it. Fonts::At defaults to Regular.
+    ImFont* font = render::Fonts::At(size, render::Weight::Medium);
+    const float px = FontPixels(size);
+    const float textW = font ? font->CalcTextSizeA(px, FLT_MAX, 0.f, g_editBuf).x
+                             : MeasureText(size, g_editBuf, nullptr, TextWeight::Medium).x;
+
+    // Inset on both ends. It also leaves room for the caret, or InputText would
+    // scroll the text sideways to keep it visible.
+    const float inset = t.space.sm;
+    const float padX =
+        std::max(inset + (box.GetWidth() - inset * 2.f - textW) * align, t.space.xs);
+
+    // Same half-leading conversion as FieldCore. ImGui pads from its
+    // ascent-descent box and TextTopForCentre works in ems.
+    const float halfLeading = (FontPixels(size) - size) * 0.5f;
+    const float padY =
+        std::max(TextTopForCentre(size, box.GetCenter().y) - halfLeading - box.Min.y, 0.f);
+
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, 0);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, 0);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.color.ink);
+    ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, Col::Alpha(t.color.accent, 0.35f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padX, padY));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+    ImGui::PushFont(font, px);
+
+    // Placed inside a row that already reserved its space, so the cursor is put
+    // back afterwards.
+    const ImVec2 savedCursor = w->DC.CursorPos;
+    ImGui::SetCursorScreenPos(box.Min);
+
+    const bool justOpened = g_editFocus;
+    if (g_editFocus) {
+        ImGui::SetKeyboardFocusHere();
+        g_editFocus = false;
+    }
+
+    ImGui::PushOverrideID(id);
+    ImGui::SetNextItemWidth(box.GetWidth());
+    const bool submit = ImGui::InputText("##number", g_editBuf, sizeof(g_editBuf),
+                                         ImGuiInputTextFlags_EnterReturnsTrue |
+                                             ImGuiInputTextFlags_AutoSelectAll |
+                                             ImGuiInputTextFlags_CharsDecimal);
+
+    // `!active` catches a field that lost focus without a visible deactivation,
+    // like scrolling out of view. Otherwise it would stay stuck in edit mode.
+    const bool active = ImGui::GetActiveID() == ImGui::GetItemID();
+    const bool done = submit || ImGui::IsItemDeactivated() || (!justOpened && !active);
+    ImGui::PopID();
+
+    w->DC.CursorPos = savedCursor;
+    ImGui::PopFont();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(5);
+
+    if (!done) return false;
+    g_editId = 0;
+
+    char* end = nullptr;
+    const float parsed = std::strtof(g_editBuf, &end);
+    if (end == g_editBuf) return false;   // not a number, leave the value alone
+
+    float next = std::clamp(parsed, lo, hi);
+    if (integral) next = std::round(next);
+    if (next == *value) return false;
+    *value = next;
+    return true;
+}
+
+bool SliderCore(const char* label, float* value, float lo, float hi, const char* fmt,
+                bool integral, const char* minText, const float* def,
+                float step = 0.f) {
+    const Theme& t = T();
+
+    // Cleared up front so a culled row doesn't report the previous slider's state.
+    g_sliderHeld = false;
+
+    minText = minText ? Tr(minText) : nullptr;
+
+    // A fixed lane so values line up down a card.
+    const float valuePad = t.space.sm;
+    const float valueW = Px(56.f) + valuePad * 2.f;
+
+    // The reset glyph's lane, left of the track. Reserved whenever there is a
+    // default, so the track doesn't jump when the icon appears.
+    const float resetIcon = Px(15.f);
+    const float resetLane = def ? resetIcon + t.space.sm : 0.f;
+    const float height = RowHeight(false);
+
+    // Room between track and readout for the knob, which hangs half past the
+    // track end at the top of the range.
+    const float knobLane = Px(9.f);
+
+    // From the row width alone, so sliders in a card line up whatever their label.
+    // A third of the room leaves the label enough at small scales.
+    const float lanes = t.space.lg * 2.f + resetLane + knobLane + valueW;
+    const float trackW = std::clamp((ImGui::GetContentRegionAvail().x - lanes) * 0.34f, Px(64.f), Px(160.f));
+
+    Row r;
+    if (!BeginRow(label, height, resetLane + trackW + knobLane + valueW, r,
+                  /*clickableRow=*/false))
+        return false;
+
+    const ImVec2 tp(r.controlLeft + resetLane, r.bb.GetCenter().y);
+
+    // The grab rect is the full row height. The track alone is too thin to hit.
+    const ImRect grab(ImVec2(tp.x - Px(6.f), r.bb.Min.y),
+                      ImVec2(tp.x + trackW + Px(6.f), r.bb.Max.y));
+
+    bool hovered = false, held = false;
+    SubControl(grab, SubId(r.id, 3), &hovered, &held, ImGuiButtonFlags_MouseButtonLeft);
+
+    // For callers that shouldn't act on every value mid-drag. See SliderHeld.
+    g_sliderHeld = held;
+
+    bool changed = false;
+
+    // The readout is a button that opens a typed field. It doesn't overlap
+    // `grab`, so the two never fight over the pointer.
+    const ImRect valueBox(
+        ImVec2(r.bb.Max.x - t.space.md - valueW, r.bb.GetCenter().y - Px(12.f)),
+        ImVec2(r.bb.Max.x - t.space.md, r.bb.GetCenter().y + Px(12.f)));
+
+    const bool editing = NumberEditing(r.id);
+    bool vHover = false, vHeld = false;
+    if (!editing) {
+        if (SubControl(valueBox, SubId(r.id, 20), &vHover, &vHeld,
+                       ImGuiButtonFlags_MouseButtonLeft)) {
+            OpenNumberEdit(r.id, *value, integral, fmt);
+        }
+        if (vHover) ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+    }
+
+    // The slot lifts on hover so the number shows it can be clicked.
+    const float vHoverT = Ease::OutCubic(
+        Anim::To(SubId(r.id, 21), (vHover || editing) ? 1.f : 0.f, t.motion.fast));
+    // Where the pointer has the knob while it's dragged. The value snaps to its steps but the knob doesn't, so it
+    // follows the hand smoothly.
+    float dragged = -1.f;
+    if (held && hi > lo) {
+        const float mx = ImGui::GetIO().MousePos.x;
+        float t01 = std::clamp((mx - tp.x) / trackW, 0.f, 1.f);
+        dragged = t01;
+        float next = lo + t01 * (hi - lo);
+        if (integral) next = std::round(next);
+        // Snapped here, so the readout never shows a value between steps while it's dragged.
+        if (step > 0.f) next = std::clamp(lo + std::round((next - lo) / step) * step, lo, hi);
+        if (next != *value) {
+            *value = next;
+            changed = true;
+        }
+    }
+
+    // Let go, the knob glides onto the step the value took. A click or a key eases there too.
+    const float valueT01 = (hi > lo) ? std::clamp((*value - lo) / (hi - lo), 0.f, 1.f) : 0.f;
+    const ImGuiID glide = SubId(r.id, 31);
+    float t01 = Anim::To(glide, dragged >= 0.f ? dragged : valueT01, dragged >= 0.f ? 0.f : t.motion.fast);
+    if (dragged >= 0.f) t01 = dragged;
+    const float hoverT =
+        Ease::OutCubic(Anim::To(SubId(r.id, 4), (hovered || held) ? 1.f : 0.f, t.motion.fast));
+
+    RowLabel(r, label, 1.f);
+
+    // The knob grows on hover rather than changing colour. Size reads better at
+    // a glance.
+    const float thick = Px(5.f);
+    r.dl->AddRectFilled(ImVec2(tp.x, tp.y - thick * 0.5f), ImVec2(tp.x + trackW, tp.y + thick * 0.5f),
+                        Col::White(0.08f), thick * 0.5f);
+
+    if (t01 > 0.001f) {
+        // The gradient spans the whole track and the fill reveals it, so the
+        // colour at the knob shows where in the range it is.
+        const ImVec2 fmin(tp.x, tp.y - thick * 0.5f);
+        const ImVec2 fmax(tp.x + trackW * t01, tp.y + thick * 0.5f);
+        const int first = r.dl->VtxBuffer.Size;
+        r.dl->AddRectFilled(fmin, fmax, t.color.accent, thick * 0.5f);
+        GradientPaint(r.dl, first, fmin, ImVec2(tp.x + trackW, fmin.y), t.color.accent,
+                      t.color.accentDeep);
+    }
+
+    // A tick at the default, so it is easy to find again.
+    if (def && hi > lo) {
+        const float d01 = std::clamp((*def - lo) / (hi - lo), 0.f, 1.f);
+        const float dx = std::round(tp.x + trackW * d01);
+        const float half = Px(10.f) * 0.5f;
+        r.dl->AddRectFilled(ImVec2(dx - Px(1.f), tp.y - half), ImVec2(dx + Px(1.f), tp.y + half),
+                            t.color.inkMute);
+    }
+
+    const ImVec2 knob(tp.x + trackW * t01, tp.y);
+    const float knobR = Px(6.5f) * (1.f + 0.15f * hoverT);
+    r.dl->AddCircleFilled(ImVec2(knob.x, knob.y + Px(2.f)), knobR, Col::Alpha(t.color.shade, 0.55f));
+    r.dl->AddCircleFilled(knob, knobR, Col::White());
+
+    // At the bottom of the range the readout can be a word instead of a number.
+    // The epsilon is relative to the range, since a value loaded from JSON may
+    // only be close to `lo`.
+    const float slack = integral ? 0.5f : std::max((hi - lo) * 5e-4f, 1e-6f);
+
+    if (editing) {
+        changed |= DrawNumberEdit(r.id, valueBox, value, lo, hi, integral, t.type.small, 0.5f);
+    } else {
+        char buf[64];
+        const bool atMin = minText && *minText && *value <= lo + slack;
+        if (atMin) {
+            std::snprintf(buf, sizeof(buf), "%s", minText);
+        } else if (integral) {
+            // An integer format carries its unit too: "%d ms", "%d bytes".
+            std::snprintf(buf, sizeof(buf), fmt ? fmt : "%d", static_cast<int>(*value));
+        } else {
+            std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.2f", *value);
+        }
+
+        // Plate on hover only. At rest it would look like a second control.
+        if (vHoverT > 0.01f) {
+            r.dl->AddRectFilled(valueBox.Min, valueBox.Max, Col::White(0.05f * vHoverT),
+                                t.radius.sm);
+            r.dl->AddRect(valueBox.Min, valueBox.Max, Col::Alpha(t.color.strokeSoft, vHoverT),
+                          t.radius.sm, 0, 1.f);
+        }
+
+        const ImVec2 vs = MeasureText(t.type.small, buf, nullptr, TextWeight::Medium);
+        // Tinted toward the accent when it shows the word, so the mode reads at
+        // a glance. Hover brightens it to full ink.
+        const ImU32 rest =
+            atMin ? Col::Mix(t.color.inkMute, t.color.accent, 0.6f) : t.color.inkMute;
+
+        // Right-aligned so values in a card line up.
+        DrawString(r.dl, t.type.small,
+                   ImVec2(valueBox.Max.x - valuePad - vs.x,
+                          TextTopForCentre(t.type.small, tp.y, TextWeight::Medium)),
+                   Col::Mix(rest, t.color.ink, vHoverT), buf, nullptr, TextWeight::Medium);
+    }
+
+    // The reset icon shows only off the default. It uses the readout's slack so
+    // a float round trip through JSON doesn't leave it stuck on.
+    if (def) {
+        const bool offDefault = std::fabs(*value - *def) > slack;
+        const float showT =
+            Ease::OutCubic(Anim::To(SubId(r.id, 12), offDefault ? 1.f : 0.f, t.motion.fast));
+        if (showT > 0.01f) {
+            const ImVec2 rc(r.controlLeft + resetIcon * 0.5f, r.bb.GetCenter().y);
+            const float side = resetIcon + t.space.xs * 2.f;
+            const ImRect rb(rc - ImVec2(side * 0.5f, side * 0.5f),
+                            rc + ImVec2(side * 0.5f, side * 0.5f));
+
+            // Only clickable while off the default, so the fade-out can't eat a click.
+            bool rHover = false, rHeld = false;
+            if (offDefault) {
+                if (SubControl(rb, SubId(r.id, 13), &rHover, &rHeld,
+                               ImGuiButtonFlags_MouseButtonLeft)) {
+                    *value = *def;
+                    changed = true;
+                }
+                if (rHover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            }
+
+            const float rHoverT =
+                Ease::OutCubic(Anim::To(SubId(r.id, 14), rHover ? 1.f : 0.f, t.motion.fast));
+            const ImU32 col =
+                Col::Alpha(Col::Mix(t.color.inkFaint, t.color.accent, rHoverT), showT);
+            DrawIconRef(r.dl, icons::Refresh, rc, resetIcon, col, 1.1f);
+        }
+    }
+
+    return changed;
+}
+
+}  // namespace
+
+float SettingRowGap() { return T().space.md; }
+
+void RowLockBegin(const char* reason) {
+    g_lockReason = reason && *reason ? reason : nullptr;
+    g_lockDimFrom = -1;
+}
+
+void RowLockEnd() {
+    if (g_lockDimFrom >= 0) DimEnd(g_lockDimFrom, 0.45f);
+    g_lockReason = nullptr;
+    g_lockDimFrom = -1;
+}
+
+bool SliderHeld() { return g_sliderHeld; }
+
+bool RowFocused() { return g_rowFocused; }
+
+bool SliderFloat(const char* label, float* value, float lo, float hi, const char* fmt,
+                 const char* minText, const float* def, float step) {
+    return SliderCore(label, value, lo, hi, fmt, false, minText, def, step);
+}
+
+bool SliderInt(const char* label, int* value, int lo, int hi, const char* minText,
+               const int* def, const char* fmt) {
+    float v = static_cast<float>(*value);
+    const float defF = def ? static_cast<float>(*def) : 0.f;
+    if (!SliderCore(label, &v, static_cast<float>(lo), static_cast<float>(hi), fmt, true,
+                    minText, def ? &defF : nullptr)) {
+        return false;
+    }
+    *value = static_cast<int>(v);
+    return true;
+}
+
+// Number field (unbounded)
+bool NumberField(const char* label, float* value, float step, const char* fmt) {
+    const Theme& t = T();
+    const float fieldW = Px(116.f);
+    const float height = RowHeight(false);
+
+    Row r;
+    if (!BeginRow(label, height, fieldW, r, /*clickableRow=*/false)) return false;
+
+    RowLabel(r, label, 1.f);
+
+    const float fieldH = ControlHeight() * 0.86f;
+    const ImRect field(ImVec2(r.controlLeft, r.bb.GetCenter().y - fieldH * 0.5f),
+                       ImVec2(r.bb.Max.x - t.space.md, r.bb.GetCenter().y + fieldH * 0.5f));
+
+    // A drag surface. A click that didn't pass the drag threshold opens a typed
+    // field instead, since an unbounded drag can't land on an exact value.
+    const bool editing = NumberEditing(r.id);
+    bool hovered = false, held = false, pressed = false;
+    if (!editing) pressed = SubControl(field, SubId(r.id, 5), &hovered, &held);
+
+    bool changed = false;
+    if (held) {
+        const float dx = ImGui::GetIO().MouseDelta.x;
+        if (dx != 0.f) {
+            // Divided by the scale, or the same drag moves twice as far at 4K.
+            *value += (dx / std::max(Scale(), 0.1f)) * step;
+            changed = true;
+        }
+    }
+    if (pressed && !ImGui::IsMouseDragPastThreshold(ImGuiMouseButton_Left))
+        OpenNumberEdit(r.id, *value, false, fmt);
+    if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
+    const float hoverT =
+        Ease::OutCubic(Anim::To(SubId(r.id, 6), (hovered || held) ? 1.f : 0.f, t.motion.fast));
+
+    if (editing) {
+        changed |=
+            DrawNumberEdit(r.id, field, value, -FLT_MAX, FLT_MAX, false, t.type.body, 0.5f);
+        return changed;
+    }
+
+    DrawField(r.dl, field, held ? 1.f : 0.f, hoverT);
+
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.2f", *value);
+    const ImVec2 vs = MeasureText(t.type.body, buf, nullptr, TextWeight::Medium);
+    DrawString(r.dl, t.type.body,
+               ImVec2(field.GetCenter().x - vs.x * 0.5f, field.GetCenter().y - vs.y * 0.5f),
+               t.color.ink, buf, nullptr, TextWeight::Medium);
+
+    return changed;
+}
+
+// Colour preview, and the picker behind it.
+// A full-width band of the colour with its hex and opacity on it. Clicking it
+// opens a picker. The channel sliders under it stay, since they are the only way
+// to move one channel without touching the others.
+// The backing is `well`, so a low opacity reads as a faint colour, not a new hue.
+namespace {
+
+// The band, shared by the read-only preview and the picker's field. Hover and
+// open only change the border. The fill is never tinted, since it is the colour
+// being judged.
+void DrawColorBand(ImDrawList* dl, const ImRect& bb, ImU32 color, const char* note, float hoverT,
+                   float openT) {
+    const Theme& t = T();
+
+    dl->AddRectFilled(bb.Min, bb.Max, t.color.well, t.radius.md);
+    dl->AddRectFilled(bb.Min, bb.Max, color, t.radius.md);
+    dl->AddRect(bb.Min, bb.Max,
+                Col::Mix(Col::Mix(t.color.strokeSoft, t.color.stroke, hoverT),
+                         Col::Alpha(t.color.accent, 0.9f), openT),
+                t.radius.md, 0, 1.f + openT * Px(0.8f));
+
+    // No ink token reads on every user colour, so pick black or white from the
+    // luminance of what was painted. Treating `well` as opaque is close enough.
+    const int cr = (color >> IM_COL32_R_SHIFT) & 0xFF;
+    const int cg = (color >> IM_COL32_G_SHIFT) & 0xFF;
+    const int cb = (color >> IM_COL32_B_SHIFT) & 0xFF;
+    const int ca = (color >> IM_COL32_A_SHIFT) & 0xFF;
+
+    const ImU32 shown =
+        Col::Mix(Col::Opaque(t.color.well), Col::Opaque(color), static_cast<float>(ca) / 255.f);
+    const float lum = (0.299f * static_cast<float>((shown >> IM_COL32_R_SHIFT) & 0xFF) +
+                       0.587f * static_cast<float>((shown >> IM_COL32_G_SHIFT) & 0xFF) +
+                       0.114f * static_cast<float>((shown >> IM_COL32_B_SHIFT) & 0xFF)) /
+                      255.f;
+    const ImU32 ink = lum > 0.55f ? Col::Black(0.78f) : Col::White(0.92f);
+
+    char text[48];
+    std::snprintf(text, sizeof(text), "#%02X%02X%02X \xC2\xB7 %d%%", cr, cg, cb,
+                  static_cast<int>(static_cast<float>(ca) / 255.f * 100.f + 0.5f));
+
+    const float cy = bb.GetCenter().y;
+    const float pad = t.space.md;
+    DrawString(dl, t.type.body,
+               ImVec2(bb.Min.x + pad, TextTopForCentre(t.type.body, cy, TextWeight::Semibold)),
+               ink, text, nullptr, TextWeight::Semibold);
+
+    if (!note || !*note) return;
+    note = Tr(note);
+    const float noteW = MeasureTracked(t.type.micro, note);
+    DrawTracked(dl, t.type.micro,
+                ImVec2(bb.Max.x - pad - noteW,
+                       TextTopForCentre(t.type.micro, cy, TextWeight::Semibold)),
+                Col::Alpha(ink, 0.75f), note);
+}
+
+// Shared so both entry points reserve the same rect.
+float BandHeight(float height) { return height > 0.f ? height : Px(56.f); }
+
+}   // namespace
+
+void ColorPreview(ImU32 color, const char* note, float height) {
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w->SkipItems) return;
+
+    const float h = BandHeight(height);
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, h);
+    const ImRect bb(w->DC.CursorPos, w->DC.CursorPos + size);
+
+    // Same trailing gap as a settings row. See NoteTrailingGap.
+    ImGui::ItemSize(ImVec2(size.x, h + RowGapExtra()));
+    NoteTrailingGap(T().space.md);
+    if (!ImGui::ItemAdd(bb, 0)) return;
+
+    DrawColorBand(w->DrawList, bb, color, note, 0.f, 0.f);
+}
+
+// The picker
+namespace {
+
+// One record, since the picker is a popup and only one can be open.
+struct PickerState {
+    ImGuiID owner = 0;
+
+    // HSV is kept here because RGB can't carry it back. Every hue is the same
+    // grey at S = 0 and every saturation is black at V = 0, so re-deriving from
+    // RGB would snap the hue to red.
+    float hue = 0.f, sat = 0.f, val = 0.f;
+
+    // The RGB that hue/sat/val were last read from or wrote. A channel slider
+    // changing it from outside shows up here. Exact compare is fine since these
+    // are the floats we wrote.
+    float from[3]{-1.f, -1.f, -1.f};
+
+    // The hex text and the colour it was formatted from. It is only re-formatted
+    // when the colour moved some other way, or it would overwrite typing.
+    std::string hex;
+    ImU32 hexFrom = 0;
+};
+
+PickerState& Picker() {
+    static PickerState p;
+    return p;
+}
+
+// The plate's metrics. The window height, the child height and the preset row
+// position all have to agree, or the child clips the swatches.
+constexpr float kPickerSquareRef = 150.f;    // the saturation/value square
+constexpr float kPickerSwatchRef = 24.f;     // one preset
+constexpr float kPickerTrackRef = 16.f;      // the hue and opacity tracks
+constexpr float kPickerContentRef = 248.f;   // the content column at 1080p
+
+[[nodiscard]] float Clamp01(float v) { return std::clamp(v, 0.f, 1.f); }
+
+[[nodiscard]] ImU32 PackRgba(const float rgba[4], bool hasAlpha) {
+    return IM_COL32(static_cast<int>(Clamp01(rgba[0]) * 255.f + 0.5f),
+                    static_cast<int>(Clamp01(rgba[1]) * 255.f + 0.5f),
+                    static_cast<int>(Clamp01(rgba[2]) * 255.f + 0.5f),
+                    hasAlpha ? static_cast<int>(Clamp01(rgba[3]) * 255.f + 0.5f) : 255);
+}
+
+[[nodiscard]] ImU32 HueColour(float h) {
+    float r = 0.f, g = 0.f, b = 0.f;
+    ImGui::ColorConvertHSVtoRGB(h, 1.f, 1.f, r, g, b);
+    return IM_COL32(static_cast<int>(r * 255.f + 0.5f), static_cast<int>(g * 255.f + 0.5f),
+                    static_cast<int>(b * 255.f + 0.5f), 255);
+}
+
+// Takes on a colour the picker didn't write. That is the first frame it opens,
+// and any frame a slider or the feature moved the channels.
+void AdoptColour(PickerState& p, const float rgba[3]) {
+    if (p.from[0] == rgba[0] && p.from[1] == rgba[1] && p.from[2] == rgba[2]) return;
+
+    float h = 0.f, s = 0.f, v = 0.f;
+    ImGui::ColorConvertRGBtoHSV(Clamp01(rgba[0]), Clamp01(rgba[1]), Clamp01(rgba[2]), h, s, v);
+
+    // Keep the old hue where RGB can't carry one. See PickerState.
+    p.hue = (s > 0.0001f && v > 0.0001f) ? h : p.hue;
+    p.sat = s;
+    p.val = v;
+    p.from[0] = rgba[0];
+    p.from[1] = rgba[1];
+    p.from[2] = rgba[2];
+}
+
+// Every write goes through here, so AdoptColour compares against the exact
+// floats handed to the feature.
+void WriteHsv(PickerState& p, float rgba[4]) {
+    float r = 0.f, g = 0.f, b = 0.f;
+    ImGui::ColorConvertHSVtoRGB(p.hue, p.sat, p.val, r, g, b);
+    rgba[0] = r;
+    rgba[1] = g;
+    rgba[2] = b;
+    p.from[0] = r;
+    p.from[1] = g;
+    p.from[2] = b;
+}
+
+// Presets are the theme's tile hues, which are known to read on this ground.
+// White is added after them. Nitro is left out because the theme reserves it.
+constexpr Tile kPresetTones[]{Tile::Blue,   Tile::Emerald, Tile::Amber, Tile::Rose,
+                              Tile::Cyan,   Tile::Purple,  Tile::Teal};
+
+// The handle on a vertical hue or opacity track. `pos` is 0 at the top.
+void DrawTrackHandle(ImDrawList* dl, const ImRect& track, float pos) {
+    const Theme& t = T();
+    const float y = track.Min.y + std::clamp(pos, 0.f, 1.f) * track.GetHeight();
+    const float half = Px(3.f);
+    const ImVec2 min(track.Min.x - Px(3.f), y - half);
+    const ImVec2 max(track.Max.x + Px(3.f), y + half);
+
+    // White with a dark shadow so it shows over both light and dark ends.
+    dl->AddRectFilled(min + ImVec2(0.f, Px(1.f)), max + ImVec2(0.f, Px(1.f)), Col::Black(0.35f),
+                      t.radius.sm);
+    dl->AddRectFilled(min, max, Col::White(0.95f), t.radius.sm);
+}
+
+// The hue ramp as six two-stop segments, one per span between primaries, since
+// GradientRect takes two stops.
+void DrawHueTrack(ImDrawList* dl, const ImRect& track) {
+    const Theme& t = T();
+    constexpr int kSegments = 6;
+    for (int i = 0; i < kSegments; ++i) {
+        const float y0 = track.Min.y + track.GetHeight() * static_cast<float>(i) / kSegments;
+        const float y1 = track.Min.y + track.GetHeight() * static_cast<float>(i + 1) / kSegments;
+
+        ImDrawFlags corners = ImDrawFlags_RoundCornersNone;
+        if (i == 0) corners = ImDrawFlags_RoundCornersTop;
+        else if (i == kSegments - 1) corners = ImDrawFlags_RoundCornersBottom;
+
+        // Half a pixel of overlap, or the two AA edges show as a line across.
+        const float bleed = i + 1 < kSegments ? Px(0.5f) : 0.f;
+        GradientRect(dl, ImVec2(track.Min.x, y0), ImVec2(track.Max.x, y1 + bleed),
+                     HueColour(static_cast<float>(i) / kSegments),
+                     HueColour(static_cast<float>(i + 1) / kSegments), t.radius.sm, corners);
+    }
+}
+
+// Everything inside the plate. Returns true on frames the colour moved.
+bool DrawPickerBody(PickerState& p, float rgba[4], bool hasAlpha, float contentW) {
+    const Theme& t = T();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    const float gap = t.space.sm;
+    const float trackW = Px(kPickerTrackRef);
+    const int tracks = hasAlpha ? 2 : 1;
+    const float svW = contentW - static_cast<float>(tracks) * (trackW + gap);
+    const float svH = Px(kPickerSquareRef);
+
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImRect sv(origin, origin + ImVec2(svW, svH));
+    const ImRect hue(ImVec2(sv.Max.x + gap, sv.Min.y), ImVec2(sv.Max.x + gap + trackW, sv.Max.y));
+    const ImRect alpha(ImVec2(hue.Max.x + gap, sv.Min.y), ImVec2(hue.Max.x + gap + trackW, sv.Max.y));
+
+    bool changed = false;
+
+    // Behaviour before drawing. Real items, so a drag that leaves the popup keeps
+    // tracking, and the colour drawn below is this frame's.
+    ImGui::SetCursorScreenPos(sv.Min);
+    ImGui::InvisibleButton("##sv", sv.GetSize());
+    if (ImGui::IsItemActive()) {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        p.sat = Clamp01((m.x - sv.Min.x) / std::max(sv.GetWidth(), 1.f));
+        p.val = 1.f - Clamp01((m.y - sv.Min.y) / std::max(sv.GetHeight(), 1.f));
+        WriteHsv(p, rgba);
+        changed = true;
+    }
+
+    ImGui::SetCursorScreenPos(hue.Min);
+    ImGui::InvisibleButton("##hue", hue.GetSize());
+    if (ImGui::IsItemActive()) {
+        p.hue = Clamp01((ImGui::GetIO().MousePos.y - hue.Min.y) / std::max(hue.GetHeight(), 1.f));
+        WriteHsv(p, rgba);
+        changed = true;
+    }
+
+    if (hasAlpha) {
+        ImGui::SetCursorScreenPos(alpha.Min);
+        ImGui::InvisibleButton("##alpha", alpha.GetSize());
+        if (ImGui::IsItemActive()) {
+            rgba[3] = 1.f - Clamp01((ImGui::GetIO().MousePos.y - alpha.Min.y) /
+                                    std::max(alpha.GetHeight(), 1.f));
+            changed = true;
+        }
+    }
+
+    const ImU32 solid = HueColour(p.hue);
+    const ImU32 current = PackRgba(rgba, /*hasAlpha=*/false);
+
+    // The saturation/value square. White to hue across, then clear to black down.
+    // Rounded fills repainted per vertex, since AddRectFilledMultiColor can't round.
+    // The black pass runs bottom to top from opaque black, because GradientPaint
+    // reads AA coverage from the base alpha.
+    {
+        const int first = dl->VtxBuffer.Size;
+        dl->AddRectFilled(sv.Min, sv.Max, Col::White(), t.radius.sm);
+        GradientPaint(dl, first, ImVec2(sv.Min.x, sv.Min.y), ImVec2(sv.Max.x, sv.Min.y),
+                      Col::White(), solid);
+    }
+    {
+        const int first = dl->VtxBuffer.Size;
+        dl->AddRectFilled(sv.Min, sv.Max, Col::Black(), t.radius.sm);
+        GradientPaint(dl, first, ImVec2(sv.Min.x, sv.Max.y), ImVec2(sv.Min.x, sv.Min.y),
+                      Col::Black(1.f), Col::Black(0.f));
+    }
+    dl->AddRect(sv.Min, sv.Max, t.color.strokeSoft, t.radius.sm, 0, 1.f);
+
+    // Filled with the colour and ringed white over black, so it shows in both
+    // pale and dark corners.
+    {
+        const ImVec2 c(sv.Min.x + p.sat * sv.GetWidth(), sv.Min.y + (1.f - p.val) * sv.GetHeight());
+        const float r = Px(7.f);
+        dl->AddCircleFilled(c, r, Col::Opaque(current), 24);
+        dl->AddCircle(c, r, Col::White(0.95f), 24, Px(2.f));
+        dl->AddCircle(c, r + Px(1.2f), Col::Black(0.35f), 24, 1.f);
+    }
+
+    DrawHueTrack(dl, hue);
+    dl->AddRect(hue.Min, hue.Max, t.color.strokeSoft, t.radius.sm, 0, 1.f);
+    DrawTrackHandle(dl, hue, p.hue);
+
+    if (hasAlpha) {
+        // Over `well`, not a checkerboard, to match how the band shows opacity.
+        dl->AddRectFilled(alpha.Min, alpha.Max, t.color.well, t.radius.sm);
+        GradientRect(dl, alpha.Min, alpha.Max, Col::Opaque(current), Col::Alpha(current, 0.f),
+                     t.radius.sm);
+        dl->AddRect(alpha.Min, alpha.Max, t.color.strokeSoft, t.radius.sm, 0, 1.f);
+        DrawTrackHandle(dl, alpha, 1.f - Clamp01(rgba[3]));
+    }
+
+    // Hex commits through the same HSV record, so the square and tracks follow a
+    // pasted colour.
+    ImGui::SetCursorScreenPos(ImVec2(origin.x, sv.Max.y + t.space.md));
+    if (p.hexFrom != current) {
+        p.hex = Col::FormatHex(current);
+        p.hexFrom = current;
+    }
+    if (TextField("##hex", &p.hex, "#RRGGBB")) {
+        if (const std::optional<ImU32> parsed = Col::ParseHex(p.hex)) {
+            const float r = static_cast<float>((*parsed >> IM_COL32_R_SHIFT) & 0xFF) / 255.f;
+            const float g = static_cast<float>((*parsed >> IM_COL32_G_SHIFT) & 0xFF) / 255.f;
+            const float b = static_cast<float>((*parsed >> IM_COL32_B_SHIFT) & 0xFF) / 255.f;
+            const float typed[3]{r, g, b};
+            AdoptColour(p, typed);
+            WriteHsv(p, rgba);
+            changed = true;
+            // The field wrote this, so don't re-format it under the caret.
+            p.hexFrom = PackRgba(rgba, /*hasAlpha=*/false);
+        }
+    }
+
+    // Presets are placed by the same sum PickerPlateHeight uses, not from the
+    // cursor. The cursor includes ItemSpacing the plate height doesn't.
+    const float swatchH = Px(kPickerSwatchRef);
+    const int count = static_cast<int>(std::size(kPresetTones)) + 1;   // plus white
+    const float swatchGap = t.space.xs;
+    const float swatchW =
+        (contentW - swatchGap * static_cast<float>(count - 1)) / static_cast<float>(count);
+
+    const float swatchTop = sv.Max.y + t.space.md + ControlHeight() + t.space.sm;
+    for (int i = 0; i < count; ++i) {
+        const ImU32 preset = i < static_cast<int>(std::size(kPresetTones))
+                                 ? Col::Opaque(Tone(kPresetTones[i]).from)
+                                 : Col::White();
+        const ImVec2 min(origin.x + (swatchW + swatchGap) * static_cast<float>(i), swatchTop);
+        const ImVec2 max(min.x + swatchW, min.y + swatchH);
+
+        ImGui::SetCursorScreenPos(min);
+        ImGui::PushID(i);
+        const bool pressed = ImGui::InvisibleButton("##preset", ImVec2(swatchW, swatchH));
+        const bool over = ImGui::IsItemHovered();
+        ImGui::PopID();
+
+        dl->AddRectFilled(min, max, preset, t.radius.sm);
+        dl->AddRect(min, max, over ? Col::White(0.55f) : t.color.strokeSoft, t.radius.sm, 0,
+                    1.f);
+
+        if (pressed) {
+            const float picked[3]{
+                static_cast<float>((preset >> IM_COL32_R_SHIFT) & 0xFF) / 255.f,
+                static_cast<float>((preset >> IM_COL32_G_SHIFT) & 0xFF) / 255.f,
+                static_cast<float>((preset >> IM_COL32_B_SHIFT) & 0xFF) / 255.f};
+            AdoptColour(p, picked);
+            WriteHsv(p, rgba);
+            changed = true;
+        }
+    }
+
+    ImGui::SetCursorScreenPos(ImVec2(origin.x, swatchTop + swatchH));
+    return changed;
+}
+
+// The plate height, shared by the window, the child and the body.
+float PickerPlateHeight() {
+    const Theme& t = T();
+    // The trailing Px(2) keeps the swatches' bottom AA edge from being clipped.
+    return t.space.md * 2.f + Px(kPickerSquareRef) + t.space.md + ControlHeight() + t.space.sm +
+           Px(kPickerSwatchRef) + Px(2.f);
+}
+
+}   // namespace
+
+bool ColorPicker(const char* id, float rgba[4], bool hasAlpha, const char* note, float height) {
+    const Theme& t = T();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w->SkipItems || !rgba || !id) return false;
+
+    const float h = BandHeight(height);
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, h);
+    const ImRect bb(w->DC.CursorPos, w->DC.CursorPos + size);
+
+    ImGui::ItemSize(ImVec2(size.x, h + RowGapExtra()));
+    NoteTrailingGap(T().space.md);
+
+    // From the caller's string, never the colour, or two bands of the same colour
+    // would share an id.
+    const ImGuiID bandId = w->GetID(id);
+    if (!ImGui::ItemAdd(bb, bandId)) return false;
+
+    bool hovered = false, held = false;
+    const bool clicked = ImGui::ButtonBehavior(bb, bandId, &hovered, &held);
+    if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+    char popupName[24];
+    std::snprintf(popupName, sizeof(popupName), "##cp%08X", static_cast<unsigned>(bandId));
+
+    // Opens, never toggles. A click on the band while open is an outside click,
+    // so ImGui has already closed it. See DropdownAt.
+    bool open = ImGui::IsPopupOpen(popupName);
+    if (clicked && !open) {
+        ImGui::OpenPopup(popupName);
+        open = true;
+        PickerState& p = Picker();
+        if (p.owner != bandId) {
+            // A different band starts fresh, hue included.
+            p = PickerState{};
+            p.owner = bandId;
+        }
+    }
+
+    const float hoverT = Ease::OutCubic(Anim::To(SubId(bandId, 0), hovered ? 1.f : 0.f, t.motion.fast));
+    const float openT = Ease::OutCubic(Anim::To(SubId(bandId, 1), open ? 1.f : 0.f, t.motion.fast));
+
+    DrawColorBand(w->DrawList, bb, PackRgba(rgba, hasAlpha), note, std::max(hoverT, held ? 1.f : 0.f),
+                  openT);
+
+    if (!open) return false;
+
+    PickerState& p = Picker();
+    p.owner = bandId;
+    AdoptColour(p, rgba);
+
+    const float pad = t.space.md;
+    // Has a floor because ImGui asserts on an item of negative size.
+    const float contentW =
+        std::max(Px(180.f), std::min(Px(kPickerContentRef), size.x - pad * 2.f));
+    const float plateW = contentW + pad * 2.f;
+    const float plateH = PickerPlateHeight();
+
+    // The window has a margin around the plate for the shadow, since a popup
+    // clips to its own rect.
+    const float margin = Px(14.f);
+    const float screenH = ImGui::GetIO().DisplaySize.y;
+    const bool below = bb.Max.y + Px(6.f) + plateH < screenH;
+    const float plateTop = below ? bb.Max.y + Px(6.f) : bb.Min.y - Px(6.f) - plateH;
+
+    // Left-aligned to the band, then pulled back onto the screen.
+    const float plateLeft =
+        std::min(bb.Min.x, std::max(Px(4.f), ImGui::GetIO().DisplaySize.x - plateW - Px(4.f)));
+    ImGui::SetNextWindowPos(ImVec2(plateLeft - margin, plateTop - margin));
+    ImGui::SetNextWindowSize(ImVec2(plateW + margin * 2.f, plateH + margin * 2.f));
+
+    // ImGui's popup chrome is off and we draw our own. PopupBorderSize, not
+    // WindowBorderSize. See DropdownAt.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, 0);
+
+    const bool begun = ImGui::BeginPopup(popupName, ImGuiWindowFlags_NoMove |
+                                                        ImGuiWindowFlags_NoResize |
+                                                        ImGuiWindowFlags_NoSavedSettings |
+                                                        ImGuiWindowFlags_NoScrollbar |
+                                                        ImGuiWindowFlags_NoScrollWithMouse);
+
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+
+    bool changed = false;
+    if (begun) {
+        ImDrawList* pdl = ImGui::GetWindowDrawList();
+        const ImVec2 plateMin = ImGui::GetWindowPos() + ImVec2(margin, margin);
+        const ImVec2 plateMax = plateMin + ImVec2(plateW, plateH);
+
+        // Opaque. Stacked translucent layers over the game turn to mud.
+        DropShadow(pdl, plateMin, plateMax, t.radius.md, t.elev.modal);
+        GradientRect(pdl, plateMin, plateMax, t.color.card, t.color.cardAlt, t.radius.md);
+        pdl->AddRect(plateMin, plateMax, t.color.stroke, t.radius.md, 0, 1.f);
+
+        // A child so the hex field sizes to the content column, not the popup
+        // with its shadow margins.
+        ImGui::SetCursorScreenPos(plateMin + ImVec2(pad, pad));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
+        ImGui::BeginChild("##cpbody", ImVec2(contentW, plateH - pad * 2.f), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        changed = DrawPickerBody(p, rgba, hasAlpha, contentW);
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+
+        ImGui::EndPopup();
+    }
+
+    return changed;
+}
+
+// Segmented control
+namespace {
+
+// An option list, translated once so the measure and the draw use the same text.
+// The pointers are the catalog's (good for the frame, see core/i18n.h) or the
+// caller's own.
+std::vector<const char*> TrOptions(const char* const* names, int count) {
+    std::vector<const char*> out;
+    if (count <= 0) return out;
+    out.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) out.push_back(Tr(names[i]));
+    return out;
+}
+
+}  // namespace
+
+bool Segmented(const char* label, int* value, const char* const* names, int count,
+               const char* description) {
+    const Theme& t = T();
+    if (count <= 0) return false;
+
+    const std::vector<const char*> translated = TrOptions(names, count);
+    names = translated.data();   // count > 0, checked above
+
+    float widest = 0.f;
+    for (int i = 0; i < count; ++i) {
+        widest = std::max(widest, MeasureText(t.type.small, names[i]).x);
+    }
+    const float cellW = widest + t.space.lg * 1.4f;
+    const float groupW = cellW * count;
+
+    // The description goes inside the row. Drawn after it, it would read as a
+    // label for the row below. Translated up front since the height depends on
+    // the wrap.
+    description = (description && *description && !g_lockReason) ? Tr(description) : nullptr;
+    const float textLimit = std::max(
+        ImGui::GetContentRegionAvail().x - t.space.lg * 2.f - groupW - t.space.md, Px(24.f));
+    const float height = description ? RowHeightWrapped(description, textLimit) : RowHeight(false);
+
+    Row r;
+    if (!BeginRow(label, height, groupW, r, /*clickableRow=*/false)) return false;
+
+    if (description) {
+        // Top-aligned here. RowLabel centres, which only suits one line.
+        const std::string visible = TrLabel(label);
+        const float labelX = r.bb.Min.x + t.space.lg;
+        const float labelY = r.bb.Min.y + t.space.md;
+        DrawStringClipped(r.dl, t.type.h2, ImVec2(labelX, labelY), t.color.ink, visible.c_str(),
+                          textLimit, TextWeight::Medium);
+        WrappedText(r.dl, description, t.type.small,
+                    ImVec2(labelX, labelY + t.type.h2 * 1.4f + t.space.xs), textLimit,
+                    t.color.inkFaint, TextWeight::Regular, kDescLeading);
+    } else {
+        RowLabel(r, label, 1.f);
+    }
+
+    const float groupH = ControlHeight() * 0.92f;
+    const ImRect group(ImVec2(r.controlLeft, r.bb.GetCenter().y - groupH * 0.5f),
+                       ImVec2(r.bb.Max.x - t.space.md, r.bb.GetCenter().y + groupH * 0.5f));
+
+    // A recessed well holding a raised glass pill, so selection shows by
+    // elevation rather than accent.
+    r.dl->AddRectFilled(group.Min, group.Max, t.color.well, t.radius.md);
+    r.dl->AddRect(group.Min, group.Max, t.color.strokeSoft, t.radius.md, 0, 1.f);
+
+    // A value outside [0, count) means no selection and draws no pill. The game
+    // state may not match any listed option. It is kept out of the animation, so
+    // the pill appears in place when a real value comes back.
+    const bool hasSelection = *value >= 0 && *value < count;
+    if (hasSelection) {
+        // The pill slides between cells.
+        const float sel =
+            Anim::ToSnapFirst(SubId(r.id, 7), static_cast<float>(*value), t.motion.base);
+        const float pad = Px(3.f);
+        const ImVec2 pillMin(group.Min.x + sel * cellW + pad, group.Min.y + pad);
+        const ImVec2 pillMax(pillMin.x + cellW - pad * 2.f, group.Max.y - pad);
+
+        GradientRect(r.dl, pillMin, pillMax, Col::White(0.11f), Col::White(0.05f),
+                     t.radius.md - Px(2.f));
+        r.dl->AddRect(pillMin, pillMax, t.color.stroke, t.radius.md - Px(2.f), 0, 1.f);
+    }
+
+    bool changed = false;
+    for (int i = 0; i < count; ++i) {
+        const ImRect cell(ImVec2(group.Min.x + cellW * i, group.Min.y),
+                          ImVec2(group.Min.x + cellW * (i + 1), group.Max.y));
+        bool hovered = false, held = false;
+        if (SubControl(cell, SubId(r.id, 20u + static_cast<unsigned>(i)), &hovered, &held) &&
+            *value != i) {
+            *value = i;
+            changed = true;
+        }
+
+        const float cellHoverT = Anim::To(SubId(r.id, 40u + static_cast<unsigned>(i)),
+                                          hovered ? 1.f : 0.f, t.motion.fast);
+        const ImVec2 ts = MeasureText(t.type.small, names[i]);
+        const bool active = (*value == i);
+        DrawString(r.dl, t.type.small,
+                   ImVec2(cell.GetCenter().x - ts.x * 0.5f, cell.GetCenter().y - ts.y * 0.5f),
+                   active ? t.color.ink : Col::Mix(t.color.inkFaint, t.color.ink, cellHoverT),
+                   names[i], nullptr, active ? TextWeight::Semibold : TextWeight::Regular);
+    }
+
+    return changed;
+}
+
+// Dropdown
+namespace {
+
+// The field and its popup, in a rect the caller already reserved. Shared by the
+// settings-row Dropdown and the bare DropdownField.
+bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
+                const char* const* names, int count, const char* tooltip) {
+    // The clamp below is UB with count == 0, and names[0] is read after it.
+    if (count <= 0 || !names || !value) return false;
+
+    const Theme& t = T();
+
+    // Translated once, since the popup measures every entry. The popup's name
+    // comes from `id`, not the entries.
+    const std::vector<const char*> translated = TrOptions(names, count);
+    if (count > 0) names = translated.data();
+
+    bool hovered = false, held = false;
+    const bool clicked = SubControl(field, SubId(id, 8), &hovered, &held) || focus::Pressed(id);
+
+    // `hovered`, not IsItemHovered. The open popup submits its own items after
+    // this, which changes the last item.
+    if (tooltip && hovered) Tooltip(tooltip);
+
+    // A real ImGui popup. Being its own window, it blocks hover and clicks on
+    // items behind it, even ones submitted later in the frame. It also closes on
+    // an outside click.
+    char popupName[24];
+    std::snprintf(popupName, sizeof(popupName), "##dd%08X", static_cast<unsigned>(id));
+
+    // Only opens, never toggles, like BeginCombo. A click on the field while open
+    // is an outside click, so ImGui already closes it. Toggling here could reopen
+    // it at once.
+    bool open = ImGui::IsPopupOpen(popupName);
+    if (clicked && !open) {
+        ImGui::OpenPopup(popupName);
+        open = true;
+    }
+
+    const float hoverT =
+        Ease::OutCubic(Anim::To(SubId(id, 10), hovered ? 1.f : 0.f, t.motion.fast));
+    const float openT = Anim::To(SubId(id, 11), open ? 1.f : 0.f, t.motion.fast);
+    DrawField(dl, field, openT, hoverT);
+
+    const int shown = std::clamp(*value, 0, count - 1);
+    const float chevW = t.type.body * 1.2f;
+    DrawStringClipped(dl, t.type.body,
+                      ImVec2(field.Min.x + t.space.md, field.GetCenter().y - t.type.body * 0.5f),
+                      t.color.ink, names[shown],
+                      field.GetWidth() - t.space.md - t.space.sm - chevW);
+
+    // The chevron flips with the open animation. Stroked by hand, which is
+    // crisper than an atlas glyph at this size.
+    const ImVec2 cc(field.Max.x - t.space.sm - chevW * 0.5f, field.GetCenter().y);
+    const float rot = Ease::OutCubic(openT);
+    {
+        const float a = chevW * 0.30f;
+        const float dir = 1.f - 2.f * rot;
+        dl->PathClear();
+        dl->PathLineTo(ImVec2(cc.x - a, cc.y - a * 0.5f * dir));
+        dl->PathLineTo(ImVec2(cc.x, cc.y + a * 0.55f * dir));
+        dl->PathLineTo(ImVec2(cc.x + a, cc.y - a * 0.5f * dir));
+        dl->PathStroke(Col::Mix(t.color.inkFaint, t.color.accent, rot), 0, Px(1.6f));
+    }
+
+    bool changed = false;
+    if (open) {
+        const float rowH = t.type.body + t.space.sm * 1.9f;
+        const float plateW = field.GetWidth();
+
+        // The plate is capped and long lists scroll inside it. The cap is a share
+        // of the viewport, rounded down to a whole row so it never ends mid-entry.
+        const float contentH = rowH * static_cast<float>(count) + t.space.xs * 2.f;
+        const float maxH = std::max(ImGui::GetIO().DisplaySize.y * 0.45f, rowH * 4.f);
+        const float plateH =
+            contentH <= maxH
+                ? contentH
+                : std::floor((maxH - t.space.xs * 2.f) / rowH) * rowH + t.space.xs * 2.f;
+        const bool scrolls = plateH < contentH;
+
+        // A margin around the plate for the shadow, since a popup clips to its rect.
+        const float margin = Px(14.f);
+
+        // Flip above the field when there is no room below.
+        const float screenH = ImGui::GetIO().DisplaySize.y;
+        const bool below = field.Max.y + Px(6.f) + plateH < screenH;
+        const float plateTop = below ? field.Max.y + Px(6.f) : field.Min.y - Px(6.f) - plateH;
+
+        ImGui::SetNextWindowPos(ImVec2(field.Min.x - margin, plateTop - margin));
+        ImGui::SetNextWindowSize(ImVec2(plateW + margin * 2.f, plateH + margin * 2.f));
+
+        // ImGui's popup chrome is off and we draw our own. PopupBorderSize, not
+        // WindowBorderSize, which a popup never reads. The wrong one leaves a
+        // grey square box around the plate.
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.f);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, 0);
+
+        const bool begun = ImGui::BeginPopup(
+            popupName, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                           ImGuiWindowFlags_NoScrollWithMouse);
+
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+
+        if (begun) {
+            // `pdl`, not `dl`. The popup has its own draw list.
+            ImDrawList* pdl = ImGui::GetWindowDrawList();
+            const ImVec2 listMin = ImGui::GetWindowPos() + ImVec2(margin, margin);
+            const ImVec2 listMax = listMin + ImVec2(plateW, plateH);
+
+            // Opaque. Stacked translucent layers over the game turn to mud.
+            DropShadow(pdl, listMin, listMax, t.radius.md, t.elev.modal);
+            GradientRect(pdl, listMin, listMax, t.color.card, t.color.cardAlt, t.radius.md);
+            pdl->AddRect(listMin, listMax, t.color.stroke, t.radius.md, 0, 1.f);
+
+            // A capped list puts its rows in a child for the clip, wheel and
+            // scroll. Rows are placed from the child's cursor, which moves with
+            // the scroll.
+            if (scrolls) {
+                ImGui::SetCursorScreenPos(listMin + ImVec2(0.f, t.space.xs));
+                ImGui::BeginChild("##ddscroll", ImVec2(plateW, plateH - t.space.xs * 2.f),
+                                  ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+                pdl = ImGui::GetWindowDrawList();
+                // Rows are pitched exactly, so no ItemSpacing on top.
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 0.f));
+            }
+
+            const ImVec2 rowsOrigin =
+                scrolls ? ImGui::GetCursorScreenPos() : listMin + ImVec2(0.f, t.space.xs);
+            const float rowLeft = listMin.x + Px(4.f);
+            const float rowRight = listMax.x - Px(4.f);
+
+            for (int i = 0; i < count; ++i) {
+                const ImVec2 rowMin(rowLeft, rowsOrigin.y + rowH * i);
+                const ImVec2 rowMax(rowRight, rowsOrigin.y + rowH * (i + 1));
+
+                // A real item, so the click is consumed here and doesn't land
+                // behind the popup.
+                ImGui::SetCursorScreenPos(rowMin);
+                ImGui::PushID(i);
+                const ImGuiID optId = ImGui::GetID("##opt");
+                focus::Item(optId, rowMin, rowMax, focus::Kind::Body, i == shown);
+                const bool pressed =
+                    ImGui::InvisibleButton("##opt", rowMax - rowMin) || focus::Pressed(optId);
+                const bool over = ImGui::IsItemHovered();
+                ImGui::PopID();
+
+                const bool isCurrent = (i == shown);
+                if (over) pdl->AddRectFilled(rowMin, rowMax, Col::White(0.06f), t.radius.sm);
+
+                const ImVec2 rowCentre((rowMin.x + rowMax.x) * 0.5f, (rowMin.y + rowMax.y) * 0.5f);
+                DrawStringClipped(pdl, t.type.body,
+                                  ImVec2(rowMin.x + t.space.sm,
+                                         TextTopForCentre(t.type.body, rowCentre.y)),
+                                  isCurrent ? t.color.ink : t.color.inkMute, names[i],
+                                  (rowMax.x - rowMin.x) - t.space.sm * 2.f - t.type.body,
+                                  isCurrent ? TextWeight::Semibold : TextWeight::Regular);
+
+                if (isCurrent) {
+                    DrawIconCentred(pdl, Icon::Check,
+                                    ImVec2(rowMax.x - t.space.sm - t.type.body * 0.5f,
+                                           rowCentre.y),
+                                    t.type.body, t.color.accent, 1.2f);
+                }
+
+                if (pressed) {
+                    if (*value != i) {
+                        *value = i;
+                        changed = true;
+                    }
+                    ImGui::CloseCurrentPopup();
+                }
+
+                // Scroll to the current entry, only on the frame it appears or it
+                // fights the wheel.
+                if (isCurrent && scrolls && ImGui::IsWindowAppearing())
+                    ImGui::SetScrollHereY(0.5f);
+            }
+
+            if (scrolls) {
+                ImGui::PopStyleVar();
+                // Sits in the plate's 4px inset, the only clear gutter.
+                OverlayScrollbar();
+                ImGui::EndChild();
+            }
+
+            ImGui::EndPopup();
+        }
+    }
+
+    return changed;
+}
+
+}   // namespace
+
+bool Dropdown(const char* label, int* value, const char* const* names, int count) {
+    const Theme& t = T();
+    if (count <= 0) return false;
+
+    const float fieldW = Px(180.f);
+    const float height = RowHeight(false);
+
+    Row r;
+    if (!BeginRow(label, height, fieldW, r, /*clickableRow=*/false)) return false;
+
+    RowLabel(r, label, 1.f);
+
+    const float fieldH = ControlHeight() * 0.92f;
+    const ImRect field(ImVec2(r.controlLeft, r.bb.GetCenter().y - fieldH * 0.5f),
+                       ImVec2(r.bb.Max.x - t.space.md, r.bb.GetCenter().y + fieldH * 0.5f));
+
+    return DropdownAt(r.id, r.dl, field, value, names, count, /*tooltip=*/nullptr);
+}
+
+bool DropdownField(const char* id, int* value, const char* const* names, int count, float width,
+                   const char* tooltip) {
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w->SkipItems || count <= 0) return false;
+
+    const float fieldW = width > 0.f ? width : ImGui::GetContentRegionAvail().x;
+    // Same height as the row form's field.
+    const float fieldH = FieldHeight();
+
+    const ImRect field(w->DC.CursorPos, w->DC.CursorPos + ImVec2(fieldW, fieldH));
+    ImGui::ItemSize(field);
+    const ImGuiID gid = w->GetID(id);
+    focus::Item(gid, field.Min, field.Max, focus::Kind::Body);
+
+    return DropdownAt(gid, w->DrawList, field, value, names, count, tooltip);
+}
+
+bool DropdownField(const char* id, int* value, const std::vector<std::string>& names, float width,
+                   const char* tooltip) {
+    std::vector<const char*> ptrs;
+    ptrs.reserve(names.size());
+    for (const auto& s : names) ptrs.push_back(s.c_str());
+    return DropdownField(id, value, ptrs.data(), static_cast<int>(ptrs.size()), width, tooltip);
+}
+
+bool Dropdown(const char* label, int* value, const std::vector<std::string>& names) {
+    std::vector<const char*> ptrs;
+    ptrs.reserve(names.size());
+    for (const auto& s : names) ptrs.push_back(s.c_str());
+    return Dropdown(label, value, ptrs.data(), static_cast<int>(ptrs.size()));
+}
+
+// Text field. ImGui::InputText is only used for IME, selection, clipboard and
+// undo. Its frame is hidden and every visible pixel is ours.
+namespace {
+
+// Extra InputText behaviour on top of the string resize. Lets TextField and
+// CommandField share one field body.
+struct FieldExtras {
+    ImGuiInputTextFlags flags = 0;
+    ImGuiInputTextCallback callback = nullptr;
+    void* user = nullptr;
+};
+
+struct FieldCallbackCtx {
+    std::string* value = nullptr;
+    ImGuiInputTextCallback forward = nullptr;
+    void* user = nullptr;
+};
+
+int FieldCallback(ImGuiInputTextCallbackData* d) {
+    auto* c = static_cast<FieldCallbackCtx*>(d->UserData);
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        c->value->resize(static_cast<size_t>(d->BufTextLen));
+        d->Buf = c->value->data();
+        return 0;
+    }
+    if (!c->forward) return 0;
+
+    // The caller's callback expects its own user data, so swap it in and back.
+    void* saved = d->UserData;
+    d->UserData = c->user;
+    const int r = c->forward(d);
+    d->UserData = saved;
+    return r;
+}
+
+bool FieldCore(const char* label, std::string* value, const char* placeholder, bool password,
+               IconRef icon, const FieldExtras& extra) {
+    const Theme& t = T();
+    const float height = ControlHeight();
+
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w->SkipItems) return false;
+
+    // We draw the label above the field. InputText would draw it to the right of
+    // the frame, past the card edge. A "##"-only label draws nothing.
+    // LabelEnd returns null when there is no "##", not the terminator.
+    const char* suffix = LabelEnd(label);
+    const char* visibleEnd = suffix ? suffix : label + std::strlen(label);
+    if (visibleEnd != label) {
+        const std::string visible(label, visibleEnd);
+        Faint(visible.c_str());
+        if (g_lockReason) {
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float lineH = t.type.small * kDescLeading;
+            DrawLockLine(w->DrawList, at, ImGui::GetContentRegionAvail().x);
+            ImGui::Dummy(ImVec2(0.f, lineH));
+        }
+        ImGui::Dummy(ImVec2(0.f, t.space.xs * 0.5f));
+    }
+    MarkLockDim(w->DrawList);
+
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, height);
+    const ImVec2 pos = w->DC.CursorPos;
+    ImDrawList* dl = w->DrawList;
+
+    const ImGuiID id = w->GetID(label);
+    focus::Item(id, pos, pos + size, focus::Kind::Field);
+    const bool active = ImGui::GetActiveID() == id;
+    const float focusT = Ease::OutCubic(Anim::To(SubId(id, 0), active ? 1.f : 0.f, t.motion.fast));
+    // Check the hovered window too. A bare rect test says yes when a popup or
+    // another panel lies over the field.
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const bool hovered = g.HoveredWindow == w && ImGui::IsMouseHoveringRect(pos, pos + size);
+    const float hoverT = Anim::To(SubId(id, 1), hovered ? 1.f : 0.f, t.motion.fast);
+
+    // Our field, drawn first, under InputText.
+    DrawField(dl, ImRect(pos, pos + size), focusT, hoverT);
+
+    const float iconSize = icon.Empty() ? 0.f : t.type.body * 1.3f;
+    const float textLeft = t.space.md + (icon.Empty() ? 0.f : iconSize + t.space.sm);
+
+    if (!icon.Empty()) {
+        // The icon follows the focus colour like the border does.
+        DrawIconRef(dl, icon,
+                    ImVec2(pos.x + t.space.md + iconSize * 0.5f, pos.y + size.y * 0.5f),
+                    iconSize, Col::Mix(t.color.inkFaint, t.color.accent, focusT), 1.15f);
+    }
+
+    // Shared by InputText and the placeholder. TextTopForCentre so the text lines
+    // up with the icon. Em-box centring sits low.
+    const float cy = pos.y + size.y * 0.5f;
+    const float textTop = TextTopForCentre(t.type.body, cy);
+
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, 0);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, 0);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.color.ink);
+    ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, Col::Alpha(t.color.accent, 0.35f));
+
+    // ImGui lays out a FontPixels(body) box while `textTop` is for a body-tall
+    // box. The same half-leading DrawString applies converts between them, so
+    // typed text and placeholder land on the same pixel.
+    const float halfLeading = (FontPixels(t.type.body) - t.type.body) * 0.5f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(textLeft, std::max(textTop - halfLeading - pos.y, 0.f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, t.radius.md);
+
+    // InputText draws with the current font, so push the body size.
+    ImGui::PushFont(render::Fonts::At(t.type.body), FontPixels(t.type.body));
+
+    ImGuiInputTextFlags flags = ImGuiInputTextFlags_CallbackResize | extra.flags;
+    if (password) flags |= ImGuiInputTextFlags_Password;
+
+    // Prefixed so ImGui draws no label. Nothing is persisted under this id.
+    const std::string inputId = std::string("##") + label;
+
+    FieldCallbackCtx ctx{value, extra.callback, extra.user};
+
+    // Enter on the ring starts typing. The same Enter is gone by the frame the field takes it.
+    if (focus::Pressed(id)) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(size.x);
+    const bool changed = ImGui::InputText(inputId.c_str(), value->data(), value->capacity() + 1,
+                                          flags, &FieldCallback, &ctx);
+
+    ImGui::PopFont();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(5);
+
+    if (value->empty() && !active && placeholder && *placeholder) {
+        DrawString(dl, t.type.body, ImVec2(pos.x + textLeft, textTop), t.color.inkFaint,
+                   Tr(placeholder));
+    }
+
+    // A labelled field is a settings row, so it gets the same gap below as
+    // BeginRow. ItemSize, not Dummy, so IsItemHovered still means the field.
+    // Unlabelled fields are inline ones that lay themselves out.
+    if (visibleEnd != label) {
+        ImGui::ItemSize(ImVec2(0.f, RowGapExtra()));
+        NoteTrailingGap(T().space.md);
+    }
+
+    return changed;
+}
+
+}  // namespace
+
+bool TextField(const char* label, std::string* value, const char* placeholder, bool password,
+               IconRef icon) {
+    return FieldCore(label, value, placeholder, password, icon, FieldExtras{});
+}
+
+// The command line. Tab and the arrow keys are handled inside InputText's
+// callback. While the field is active ImGui owns a copy of the text, so
+// replacing the string from outside would be overwritten next frame.
+namespace {
+
+struct CommandFieldCtx {
+    const CommandFieldHooks* hooks = nullptr;
+};
+
+int CommandFieldCallback(ImGuiInputTextCallbackData* d) {
+    auto* c = static_cast<CommandFieldCtx*>(d->UserData);
+    if (!c || !c->hooks) return 0;
+
+    const auto replace = [d](const std::string& text) {
+        if (static_cast<int>(text.size()) + 1 > d->BufSize) return;
+        d->DeleteChars(0, d->BufTextLen);
+        if (!text.empty()) d->InsertChars(0, text.c_str());
+    };
+
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
+        if (!c->hooks->complete) return 0;
+        const std::string current(d->Buf, static_cast<size_t>(std::max(d->BufTextLen, 0)));
+        if (const std::optional<std::string> next = c->hooks->complete(current)) replace(*next);
+        return 0;
+    }
+
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackHistory) {
+        if (!c->hooks->recall) return 0;
+        const int direction = d->EventKey == ImGuiKey_UpArrow ? -1 : 1;
+        if (const std::optional<std::string> next = c->hooks->recall(direction)) replace(*next);
+        return 0;
+    }
+    return 0;
+}
+
+}  // namespace
+
+bool CommandField(const char* id, std::string* value, const char* placeholder,
+                  const CommandFieldHooks& hooks, bool focus, IconRef icon) {
+    // Before the item. SetKeyboardFocusHere targets the next one submitted.
+    if (focus) ImGui::SetKeyboardFocusHere();
+
+    CommandFieldCtx ctx{&hooks};
+    FieldExtras extra;
+    extra.flags = ImGuiInputTextFlags_EnterReturnsTrue |
+                  ImGuiInputTextFlags_CallbackCompletion | ImGuiInputTextFlags_CallbackHistory;
+    extra.callback = &CommandFieldCallback;
+    extra.user = &ctx;
+
+    // With EnterReturnsTrue the return means submitted, not changed.
+    return FieldCore(id, value, placeholder, /*password=*/false, icon, extra);
+}
+
+// An empty card shows only its empty state, unless a filter emptied it and the
+// user still needs to clear it. See widgets.h.
+bool CardFilter(const char* id, std::string* value, const char* placeholder, bool haveRows) {
+    if (!haveRows && value->empty()) return false;
+    SearchField(id, value, placeholder);
+    return true;
+}
+
+bool SearchField(const char* id, std::string* value, const char* placeholder) {
+    bool changed = TextField(id, value, placeholder, /*password=*/false, icons::Search);
+    if (value->empty()) return changed;
+
+    // A clear button over the field's right end while there is text.
+    const Theme& t = T();
+    const ImVec2 fmin = ImGui::GetItemRectMin();
+    const ImVec2 fmax = ImGui::GetItemRectMax();
+    const float side = fmax.y - fmin.y;
+    const ImVec2 zmin(fmax.x - side, fmin.y);
+
+    const bool over = ImGui::IsMouseHoveringRect(zmin, fmax) &&
+                      ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows |
+                                             ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+
+    // Stroked by hand like Dropdown's chevron.
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 c(zmin.x + side * 0.5f, fmin.y + side * 0.5f);
+    const float arm = side * 0.16f;
+    const ImU32 ink = over ? t.color.ink : t.color.inkFaint;
+    dl->AddLine(ImVec2(c.x - arm, c.y - arm), ImVec2(c.x + arm, c.y + arm), ink, Px(1.4f));
+    dl->AddLine(ImVec2(c.x - arm, c.y + arm), ImVec2(c.x + arm, c.y - arm), ink, Px(1.4f));
+
+    if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        value->clear();
+        // An active InputText owns a copy of the text and would write it back.
+        // Deactivating makes it re-read the string.
+        ImGui::ClearActiveID();
+        changed = true;
+    }
+    return changed;
+}
+
+}  // namespace xt::novus

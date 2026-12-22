@@ -1,0 +1,63 @@
+#pragma once
+
+#include <functional>
+#include <string_view>
+
+#include "xt/features/ticker.h"
+#include "xt/render/render.h"
+
+// How a mod starts and stops. The kit does everything in the right order. The mod hands it its game's name and the
+// parts only it knows.
+namespace xt
+{
+    struct Setup
+    {
+        // The game's name the way players write it, like "Pacific Drive". The mod is "That Pacific Drive Mod".
+        std::string_view game;
+        std::string_view version;
+        // On the start thread, before the menu is up. Hooks that must be in before the game makes its window or swap
+        // chain go here.
+        std::function<void()> early;
+        // The mod's pages. The kit adds Settings and Reset after them.
+        std::function<void()> pages;
+        // After the settings file is read, before the menu draws. For anything that depends on a saved setting.
+        std::function<void()> loaded;
+        // Once the game's window is known. Reads game art into the icon atlas, then calls icons::Finish.
+        std::function<void()> art;
+        // Last, with the menu up. Scans and the game-thread hook that calls ticker::Tick.
+        std::function<void()> start;
+        // At shutdown, after every feature is put back. Undoes what start did.
+        std::function<void()> stop;
+        ticker::Hooks ticks;
+        render::Overlay overlay = nullptr;
+    };
+
+    // Starts the mod on a thread of its own and returns at once. Safe from DllMain.
+    void Start(Setup setup);
+
+    // Puts back every feature, saves, and takes the kit out of the game. From the game thread it restores at once,
+    // from anywhere else it waits up to a second for the game thread to do it. False when a hook was still busy, and
+    // then the module must stay loaded.
+    bool Stop();
+
+    // True once the render hooks are in, for a test that needs them before the game makes its swap chain.
+    bool Hooked();
+}
+
+// The whole DllMain of a mod, plus an exported xt_Shutdown for loaders that unload mods. One per mod, in its main file.
+//
+//     XT_MOD({.game = "Pacific Drive", .version = "1.3.0", .pages = &pages::Add, .start = &game::Start});
+#define XT_MOD(...)                                                                                                     \
+    BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID)                                                         \
+    {                                                                                                                   \
+        if (reason == DLL_PROCESS_ATTACH)                                                                               \
+        {                                                                                                               \
+            DisableThreadLibraryCalls(module);                                                                          \
+            ::xt::Start(::xt::Setup __VA_ARGS__);                                                                       \
+        }                                                                                                               \
+        return TRUE;                                                                                                    \
+    }                                                                                                                   \
+    extern "C" __declspec(dllexport) bool xt_Shutdown()                                                                 \
+    {                                                                                                                   \
+        return ::xt::Stop();                                                                                            \
+    }

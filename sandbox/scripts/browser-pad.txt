@@ -1,0 +1,87 @@
+# The item browser on a pad: search with the keyboard, spawn, how many, the second action with its question, clearing,
+# categories on the bumpers, sorting and the list view.
+--welcomed --layout controller --pad fake --prompts xbox
+
+wait 300
+pad LS RS
+wait 400
+pad DOWN
+pad DOWN
+pad A
+wait 200
+pad DOWN
+pad DOWN
+pad A
+wait 500
+shot grid
+
+pad UP
+pad A
+wait 300
+type rusty pistol
+key ENTER
+wait 300
+expect value items.spawn.search rusty pistol
+pad DOWN
+wait 200
+shot searched
+pad A
+wait 300
+expect log sandbox: spawn Rusty Pistol x1
+
+pad X
+wait 300
+shot more
+pad DOWN
+pad RIGHT
+pad RIGHT
+wait 200
+expect value items.spawn.amount 3
+pad UP
+pad A
+wait 300
+expect log sandbox: spawn Rusty Pistol x3
+pad DOWN
+pad DOWN
+pad A
+wait 300
+shot crate
+pad RIGHT
+pad A
+wait 300
+expect log sandbox: crate of Rusty Pistol
+expect log A crate of Rusty Pistol is on its way
+pad B
+wait 200
+
+pad Y
+wait 200
+expect value items.spawn.search
+pad RB
+wait 300
+shot weapons
+pad UP
+pad RIGHT
+pad A
+wait 300
+pad DOWN
+pad DOWN
+pad DOWN
+pad A
+wait 300
+expect value items.spawn.sort Weight high to low
+pad RIGHT
+pad A
+wait 300
+expect value items.spawn.view List
+pad DOWN
+wait 300
+shot list
+
+pad B
+wait 200
+pad B
+pad B
+wait 400
+expect menu closed
+expect game nopad A B X Y RB DOWN RIGHT UP

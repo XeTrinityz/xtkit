@@ -1,0 +1,40 @@
+# The controller layout with PlayStation prompts, read through two XInput libraries like Metro Exodus does.
+--welcomed --layout auto --pad fake-nested --prompts playstation
+
+wait 300
+pad LS RS
+wait 400
+expect menu open
+expect layout controller
+shot home
+pad A
+wait 200
+pad A
+wait 300
+shot basics
+pad RB
+wait 200
+pad DOWN
+pad DOWN
+pad DOWN
+pad DOWN
+pad A
+wait 300
+shot confirm
+pad B
+wait 200
+pad RB
+pad RB
+pad RB
+pad RB
+wait 300
+pad A
+wait 300
+shot keyboard
+pad B
+wait 200
+pad B
+pad B
+pad B
+wait 400
+expect menu closed

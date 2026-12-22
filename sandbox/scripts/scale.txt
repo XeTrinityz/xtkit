@@ -1,0 +1,21 @@
+# Dragging Menu Scale: the menu holds its size while the slider is held and takes the new one when it's let go.
+--welcomed --layout keyboard --pad none
+
+wait 300
+key F1
+wait 500
+show Settings General
+wait 400
+at 0.675 0.619
+down MOUSE1
+wait 150
+move 12 0
+wait 150
+move 12 0
+wait 300
+expect value settings.menu.scale 100%
+shot held
+up MOUSE1
+wait 500
+shot released
+expect value settings.menu.scale 110%

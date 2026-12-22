@@ -1,0 +1,123 @@
+# Every kind of row on a pad: toggle, locked row, slider, choice and its pick list, buttons with and without a question, group, text on
+# the on-screen keyboard and a row's own options.
+--welcomed --layout auto --pad fake --prompts xbox
+
+wait 300
+pad LS RS
+wait 400
+expect menu open
+expect layout controller
+shot home
+
+pad A
+wait 200
+pad A
+wait 300
+shot basics
+pad A
+wait 200
+expect value player.basics.god On
+pad DOWN
+pad DOWN
+pad A
+wait 200
+expect value player.basics.locked Off
+shot locked
+pad DOWN
+pad DOWN
+pad RIGHT
+wait 200
+expect value player.basics.speed 110%
+shot slider
+pad Y
+wait 200
+expect value player.basics.speed 100%
+
+pad RB
+wait 300
+shot more
+pad RIGHT
+wait 200
+expect value player.more.difficulty Hard
+pad DOWN
+pad A
+wait 300
+shot pick
+pad DOWN
+pad DOWN
+pad DOWN
+pad A
+wait 200
+expect value player.more.many Option 4
+pad DOWN
+pad A
+wait 200
+expect log teleport to Camp
+pad DOWN
+pad A
+wait 200
+expect log heal pressed
+pad DOWN
+pad A
+wait 300
+shot confirm
+pad RIGHT
+pad A
+wait 200
+expect log reset confirmed
+
+pad RB
+wait 300
+shot time
+pad RB
+wait 300
+pad A
+wait 300
+shot group
+pad DOWN
+pad A
+wait 200
+expect value world.weather.Fog Off
+pad B
+wait 200
+pad RB
+wait 300
+shot empty
+
+pad RB
+wait 300
+pad A
+wait 300
+shot keyboard
+pad A
+pad DOWN
+pad DOWN
+pad DOWN
+pad RIGHT
+pad RIGHT
+pad RIGHT
+wait 200
+shot done
+pad A
+wait 300
+expect log name is Sandboxq
+
+pad DOWN
+pad DOWN
+pad X
+wait 300
+shot options
+pad DOWN
+pad DOWN
+pad A
+wait 200
+expect log deleted
+
+pad B
+wait 200
+pad B
+wait 200
+pad B
+wait 400
+expect menu closed
+expect game nopad A B X Y RB DOWN RIGHT

@@ -1,0 +1,130 @@
+# xtkit
+
+The menu and plumbing my C++ mods share, so every one of them looks and handles the same.
+
+It has the menu in two layouts, a window for keyboard and mouse and a sheet for a controller, the row types (toggle,
+slider, choice, button, group, readout, text field), settings.toml, keyboard, mouse and pad input, the DX11 and DX12
+Present hooks, logs, pattern scans and MinHook hooks. Nothing in it knows about any one game.
+
+## Using it in a mod
+
+Add it to the mod as a submodule and pull it in from CMake.
+
+```
+git submodule add https://github.com/XeTrinityz/xtkit.git external/xtkit
+```
+
+```cmake
+set(XTKIT_DIR "${CMAKE_SOURCE_DIR}/external/xtkit" CACHE PATH "xtkit source folder")
+add_subdirectory("${XTKIT_DIR}" xtkit)
+target_link_libraries(MyMod PRIVATE xtkit::xtkit)
+```
+
+The mod's vcpkg.json needs imgui (dx11-binding, dx12-binding, win32-binding, freetype), minhook, nlohmann-json and
+tomlplusplus. Copy `builtin-baseline` from the kit's vcpkg.json too. The baseline picks the imgui version, and the kit
+won't build on an older imgui.
+
+## Updating
+
+Each release is tagged, like `v0.1.0`. To move a mod to a newer one:
+
+```
+git -C external/xtkit fetch --tags
+git -C external/xtkit checkout v0.2.0
+git add external/xtkit
+```
+
+Read [CHANGELOG.md](CHANGELOG.md) first. Each release lists what a mod has to change, like renamed calls, new vcpkg
+packages, a new baseline or settings.toml keys that moved. The kit doesn't keep old names around, so a player's
+settings can reset after an update. The log's first line says which kit a mod was built on.
+
+A mod's whole start and stop is one block in its main file. The kit writes DllMain, starts everything in the right
+order on its own thread, adds the Settings page, reads settings.toml, and at shutdown puts every feature back on the
+game thread before it lets go.
+
+```cpp
+#include "xt/entry.h"
+
+XT_MOD({
+    .game = "Pacific Drive",      // the mod is "That Pacific Drive Mod"
+    .version = "1.3.0",
+    .pages = &pages::Add,
+    .art = &art::Load,            // optional, game art for rows through xt::ui::icons
+    .start = &game::Start,        // scans, and the game-thread hook that calls xt::ticker::Tick
+    .stop = &game::Stop,
+});
+```
+
+The rest of `xt::Setup` is optional: `early` for hooks that must go in before the game makes its window, `loaded` for
+anything that depends on a saved setting, `ticks` for the mod's own work around the 20 Hz ticks, and `overlay` for
+markers drawn outside the menu. `xt::game::Post` runs a job on the game thread from anywhere. A loader that unloads
+mods calls the exported `xt_Shutdown`.
+
+The kit calls the mod "That <Game> Mod" and draws that title, its mark and the About page itself. Pages and cards use
+the kit's own glyphs by name, so a mod with no game art still looks finished.
+
+A page looks like this.
+
+```cpp
+auto& page = AddPage("Player", "user");
+auto& basics = AddTab(page, "Basics");
+auto* god = Make<Toggle>("player.basics.god", "God Mode", "Nothing can hurt you.");
+god->tick = [] { game::SetGod(true); };
+Add(basics, "Health", {god}).Look("shield", "rose");
+```
+
+A big list from the game, like every item, goes in a browser that takes a whole tab. The mod gives the entries, the
+art and what to do with one. The kit draws it in both layouts.
+
+```cpp
+auto* spawn = Make<Browser>("items.spawn", "Spawn", "Every item there is.");
+spawn->categories = {{"Weapons", "crosshair", "rose"}, {"Food", "heart", "emerald"}};
+spawn->columns = {{"Weight", " kg"}, {"Value", ""}};
+spawn->primary = {"Spawn", [](const browse::Entry& entry, int count) { return game::Spawn(entry.key, count); }, 99};
+spawn->art = &art::Read;
+AddBrowser(page, "Spawn", spawn);
+spawn->Set(game::ReadItems());
+```
+
+Glyph names are listed in the sandbox's Glyphs page and on the contact sheet `dev/shots.ps1` makes. A name the kit
+doesn't know is logged at start.
+
+`xt::novus::menu::Show("Items", "Spawn")` puts the menu on a page's tab, like for a hotkey that opens a list.
+
+`xt::toast::Success("Saved")` and its Info, Warn and Error siblings show a short note in the corner from any thread.
+
+A mod's overlay can draw the same button prompts the menu does, for the pad or keyboard in use, with
+`xt::novus::prompts::DrawRow`. A free camera's key hints are one call.
+
+## Building on its own
+
+`dev/build.ps1` builds the library alone, plus the sandbox. It needs Visual Studio with the C++ CMake tools.
+
+## Sandbox
+
+`build/release/sandbox/Release/xtsandbox.exe` is a stand-in game with the menu on it. It has sample pages with every
+kind of row, so the menu can be tried without starting a game. It sets itself up the same way a mod does, in
+`sandbox/main.cpp`.
+
+Options pick how the game reads its input, so it can act like the games the kit has trouble with. `--help` lists them.
+
+- `--api d3d11` or `d3d12`.
+- `--keys` from the window, raw input or DirectInput. `dinput-exclusive` leaves the window with no key messages, like
+  Metro Exodus in fullscreen.
+- `--mouse` from the window, raw input or an exclusive DirectInput mouse. The game puts the cursor back in the middle
+  every frame unless `--recenter off`.
+- `--pad` picks the XInput library. `fake` and `fake-nested` are stand-ins a script can press buttons on. The nested one
+  reads through two libraries, like Metro Exodus does.
+- `--early` hooks the kit in before the game makes its swap chain.
+- `--prompts xbox` or `playstation` pins the pad's button prompts.
+- `--items 3000` fills the Spawn browser with that many entries, for a stress run.
+- `--contact-sheet` draws every glyph with its name over the game.
+
+The lines at the bottom right show what reached the game.
+
+`--script` plays a test from `sandbox/scripts` with real keyboard and mouse input, takes screenshots and checks what the
+menu and the game saw. `dev/sandbox.ps1` plays every script on every kind of input and lists what failed. A script
+brings the window to the front for a few seconds, and won't start while a fullscreen window is in front.
+
+`dev/shots.ps1` takes the screenshots the design is checked against: each layout at 1080p and 4K on D3D11 and D3D12,
+and the glyph contact sheet. The window can be bigger than the screen for the 4K ones.

@@ -1,0 +1,18 @@
+# The keyboard and mouse layout, open on its first page and on the Settings page.
+--welcomed --layout keyboard --pad fake
+
+wait 400
+key F1
+wait 600
+expect layout keyboard
+shot open
+
+show Items Spawn
+wait 1500
+shot browser
+show Glyphs
+wait 1000
+shot glyphs
+show Settings About
+wait 400
+shot about
