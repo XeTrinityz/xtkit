@@ -32,6 +32,20 @@ namespace xt::browse
         std::array<float, 4> values{};
         // A kit glyph by name, shown when there's no art, like "crosshair". Empty uses the category's.
         std::string symbol;
+        // A heading the list groups the entry under, like a storyline. Groups keep the order they first come in the
+        // list the mod set, and the sort works inside each. A browser whose entries have no group has no headings.
+        std::string group;
+    };
+
+    // What an action found, flashed on the browser and shown as a toast. A failure is a warning.
+    struct Outcome
+    {
+        Outcome(std::string text = {}, bool failed = false) : text(std::move(text)), failed(failed)
+        {
+        }
+
+        std::string text;
+        bool failed = false;
     };
 
     struct Category
@@ -47,13 +61,15 @@ namespace xt::browse
     {
         std::string name;
         std::string unit;
+        // Shows a value in place of the number and unit, like 1.9 km for 1888 metres. Empty shows the number.
+        std::function<std::string(float value)> text;
     };
 
     struct Action
     {
         std::string label;
         // Game thread. Returns what the row flashes, or empty for Done.
-        std::function<std::string(const Entry& entry, int count)> run;
+        std::function<Outcome(const Entry& entry, int count)> run;
         // Above 1 shows how many to do it to.
         int most = 1;
         // Asked before it runs when not empty.
@@ -94,8 +110,14 @@ namespace xt
         const std::vector<browse::Entry>& Entries() const;
         // Indexes into Entries that pass the search and category, in sort order.
         const std::vector<int>& Shown();
+        // A column's value as the menu shows it, through the column's text when it has one. Render thread.
+        std::string Format(int column, float value) const;
         // How many entries a category has, or all of them for -1.
         int CountIn(int category) const;
+        // Whether any entry has a group, so the list shows headings. A heading goes before each shown entry whose group
+        // differs from the one before it.
+        bool Grouped() const;
+        const std::string& GroupOf(int entry) const;
 
         int Category() const;
         // -1 for every category.
@@ -135,6 +157,9 @@ namespace xt
         std::vector<browse::Entry> entries;
         std::vector<int> shown;
         std::vector<int> counts;
+        // Each entry's group's place in the list the mod set.
+        std::vector<int> groupRank;
+        bool grouped = false;
         // Lowercase name, detail and tags, for the search.
         std::vector<std::string> folded;
         std::string query;

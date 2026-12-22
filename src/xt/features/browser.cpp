@@ -55,9 +55,17 @@ namespace xt
         folded.clear();
         folded.reserve(entries.size());
         counts.assign(categories.size(), 0);
+        groupRank.clear();
+        grouped = false;
+        std::vector<std::string> groups;
         for (const auto& entry : entries)
         {
-            folded.push_back(Fold(entry.name + "\n" + entry.detail + "\n" + entry.tags));
+            auto at = std::find(groups.begin(), groups.end(), entry.group);
+            if (at == groups.end())
+                at = groups.insert(groups.end(), entry.group);
+            groupRank.push_back(static_cast<int>(at - groups.begin()));
+            grouped |= !entry.group.empty();
+            folded.push_back(Fold(entry.name + "\n" + entry.detail + "\n" + entry.tags + "\n" + entry.group));
             if (entry.category >= 0 && entry.category < static_cast<int>(counts.size()))
                 ++counts[static_cast<size_t>(entry.category)];
         }
@@ -88,7 +96,7 @@ namespace xt
         }
         sort = Make<Choice>(Id() + ".sort", "Sort", "The order of the list.", sorts);
         view = Make<Choice>(Id() + ".view", "View", "A grid of pictures or a list.",
-            std::vector<std::string>{"Grid", "List"});
+            std::vector<std::string>{"Grid", "List"}, 1);
 
         if (primary.most > 1)
         {
@@ -157,6 +165,9 @@ namespace xt
         const int by = lastSort;
         const bool down = lastDescending;
         std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) {
+            // Groups first, in the mod's order, so each heading's entries sit together.
+            if (grouped && groupRank[static_cast<size_t>(a)] != groupRank[static_cast<size_t>(b)])
+                return groupRank[static_cast<size_t>(a)] < groupRank[static_cast<size_t>(b)];
             const auto& left = entries[static_cast<size_t>(a)];
             const auto& right = entries[static_cast<size_t>(b)];
             if (by > 0 && by <= static_cast<int>(left.values.size()))
@@ -182,6 +193,25 @@ namespace xt
         if (which < 0)
             return static_cast<int>(entries.size());
         return which < static_cast<int>(counts.size()) ? counts[static_cast<size_t>(which)] : 0;
+    }
+
+    std::string Browser::Format(int column, float value) const
+    {
+        if (column < 0 || column >= static_cast<int>(columns.size()))
+            return std::format("{:g}", value);
+        const browse::Column& which = columns[static_cast<size_t>(column)];
+        return which.text ? which.text(value) : std::format("{:g}{}", value, which.unit);
+    }
+
+    bool Browser::Grouped() const
+    {
+        return grouped;
+    }
+
+    const std::string& Browser::GroupOf(int entry) const
+    {
+        static const std::string none;
+        return entry >= 0 && entry < static_cast<int>(entries.size()) ? entries[static_cast<size_t>(entry)].group : none;
     }
 
     int Browser::Category() const
@@ -258,9 +288,9 @@ namespace xt
         MarkPressed();
         Feature* row = second ? static_cast<Feature*>(runSecond) : static_cast<Feature*>(run);
         game::Post([row, copy = *entry, count = Count(), job = action.run] {
-            const std::string text = job(copy, count);
+            const browse::Outcome outcome = job(copy, count);
             if (row)
-                row->Flash(text);
+                row->Flash(outcome.text, outcome.failed);
         });
     }
 

@@ -51,11 +51,6 @@ namespace xt::novus
             return category ? look::ToneNamed(category->tone, category->name) : Tile::Blue;
         }
 
-        std::string Number(float value, const std::string& unit)
-        {
-            return std::format("{:g}{}", value, unit);
-        }
-
         // The entry's art, or its category's glyph on a tone tile until the art lands or when there is none.
         void DrawArt(Browser& browser, const browse::Entry& entry, ImVec2 min, ImVec2 max, ImDrawList* dl, float lift,
             float alpha)
@@ -311,6 +306,7 @@ namespace xt::novus
             dl->ChannelsSetCurrent(0);
 
             // The name gets its room first. The category chip goes when it doesn't fit, then columns from the left.
+            // Grouped, the heading over the rows already names the category.
             const float nameX = artMin.x + art + t.space.md;
             const float columnW = Px(ColumnWidth);
             const browse::Category* category = CategoryOf(browser, entry.category);
@@ -323,7 +319,7 @@ namespace xt::novus
             const auto used = [&](size_t count, bool chip) {
                 return static_cast<float>(count) * columnW + (chip && category ? chipW + t.space.md : 0.0f);
             };
-            bool chip = category != nullptr;
+            bool chip = category != nullptr && !browser.Grouped();
             if (used(columns, chip) + nameNeed > room)
                 chip = false;
             while (columns > 0 && used(columns, chip) + nameNeed > room)
@@ -333,7 +329,7 @@ namespace xt::novus
             const size_t firstColumn = std::min(browser.columns.size(), entry.values.size()) - columns;
             for (size_t i = firstColumn + columns; i-- > firstColumn;)
             {
-                const std::string value = Number(entry.values[i], browser.columns[i].unit);
+                const std::string value = browser.Format(static_cast<int>(i), entry.values[i]);
                 const float width = std::min(MeasureText(t.type.small, value.c_str()).x, columnW - t.space.sm);
                 DrawStringClipped(dl, t.type.small, ImVec2(right - width, TextTopForCentre(t.type.small, midY)),
                     t.color.inkMute, value.c_str(), columnW - t.space.sm);
@@ -377,34 +373,74 @@ namespace xt::novus
                                    : width,
                 grid ? Px(CellHeight) : Px(RowHeight));
             const float pitch = cell.y + (grid ? gap : t.space.xs);
-            const int rows = (static_cast<int>(shown.size()) + columns - 1) / columns;
+
+            // Each line is a heading or a row of entries. A new group starts a new line, so its cells start a new
+            // grid row.
+            struct Line
+            {
+                float y = 0.0f;
+                size_t first = 0;
+                size_t count = 0;
+                bool heading = false;
+            };
+            const bool grouped = browser.Grouped();
+            const float headingH = OverlineHeight();
+            std::vector<Line> lines;
+            float bottom = 0.0f;
+            for (size_t at = 0, column = 0; at < shown.size(); ++at)
+            {
+                const std::string& group = browser.GroupOf(shown[at]);
+                if (grouped && (at == 0 || group != browser.GroupOf(shown[at - 1])))
+                {
+                    column = 0;
+                    // Entries without a group still start their own row, just with no heading over it.
+                    if (!group.empty())
+                    {
+                        lines.push_back({bottom, at, 0, true});
+                        bottom += headingH;
+                    }
+                }
+                if (column == 0)
+                {
+                    lines.push_back({bottom, at, 0, false});
+                    bottom += pitch;
+                }
+                ++lines.back().count;
+                column = (column + 1) % static_cast<size_t>(columns);
+            }
 
             const ImVec2 origin = ImGui::GetCursorScreenPos();
-            const float scroll = ImGui::GetScrollY();
             // A row past each end too, so the focus ring has somewhere to go.
-            const int firstRow = std::max(0, static_cast<int>(scroll / pitch) - 1);
-            const int lastRow = std::min(rows, static_cast<int>((scroll + ImGui::GetWindowHeight()) / pitch) + 2);
+            const float from = ImGui::GetScrollY() - pitch;
+            const float to = ImGui::GetScrollY() + ImGui::GetWindowHeight() + pitch;
 
             // A grid whose cells hit their widest sits in the middle of the room it has.
             const float inset = grid ? std::max(0.0f, std::floor((width - static_cast<float>(columns) * (cell.x + gap) + gap) * 0.5f)) : 0.0f;
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->ChannelsSplit(2);
-            for (int row = firstRow; row < lastRow; ++row)
-                for (int column = 0; column < columns; ++column)
+            const auto start = std::lower_bound(lines.begin(), lines.end(), from,
+                [&](const Line& line, float y) { return line.y + (line.heading ? headingH : pitch) <= y; });
+            for (auto line = start; line != lines.end() && line->y < to; ++line)
+            {
+                if (line->heading)
                 {
-                    const size_t at = static_cast<size_t>(row * columns + column);
-                    if (at >= shown.size())
-                        break;
-                    const int index = shown[at];
-                    const ImVec2 min(origin.x + inset + static_cast<float>(column) * (cell.x + gap),
-                        origin.y + static_cast<float>(row) * pitch);
+                    dl->ChannelsSetCurrent(0);
+                    ImGui::SetCursorScreenPos(ImVec2(origin.x + inset + t.space.xs, origin.y + line->y));
+                    Overline(browser.GroupOf(shown[line->first]).c_str());
+                    continue;
+                }
+                for (size_t column = 0; column < line->count; ++column)
+                {
+                    const int index = shown[line->first + column];
+                    const ImVec2 min(origin.x + inset + static_cast<float>(column) * (cell.x + gap), origin.y + line->y);
                     if (grid ? DrawCell(browser, index, min, cell, dl, run) : DrawListRow(browser, index, min, cell, dl, run))
                         browser.Select(index);
                 }
+            }
             dl->ChannelsMerge();
 
             ImGui::SetCursorScreenPos(origin);
-            ImGui::Dummy(ImVec2(width, std::max(0.0f, static_cast<float>(rows) * pitch - (grid ? gap : t.space.xs))));
+            ImGui::Dummy(ImVec2(width, std::max(0.0f, bottom - (grid ? gap : t.space.xs))));
 
             if (shown.empty())
             {
@@ -484,32 +520,26 @@ namespace xt::novus
                 ImGui::Dummy(ImVec2(inner, MeasureText(t.type.cardTitle, "H", nullptr, TextWeight::Semibold).y));
             }
             {
-                const ImVec2 lineAt = ImGui::GetCursorScreenPos();
-                const float lineH = SmallLineHeight();
-                float x = lineAt.x;
-                // The detail only when the category chip after it doesn't already say it.
-                const browse::Category* named = CategoryOf(browser, entry->category);
-                if (!entry->detail.empty() && !(named && named->name.rfind(entry->detail, 0) == 0))
-                    x += DrawStringClipped(dl, t.type.small, lineAt, t.color.inkMute, entry->detail.c_str(), inner * 0.6f) +
-                         t.space.sm;
+                // The category only when the detail doesn't already say it, like the controller layout's strip.
+                std::string line = entry->detail;
                 if (const browse::Category* category = CategoryOf(browser, entry->category))
                 {
-                    const ThemeTile& hue = Tone(ToneOf(category));
-                    const float chipW =
-                        MeasureText(t.type.micro, category->name.c_str(), nullptr, TextWeight::Semibold).x + t.space.sm * 2.0f;
-                    const ImVec2 chipMin(x, lineAt.y);
-                    dl->AddRectFilled(chipMin, ImVec2(x + chipW, lineAt.y + lineH), hue.soft, t.radius.pill);
-                    DrawString(dl, t.type.micro,
-                        ImVec2(x + t.space.sm, TextTopForCentre(t.type.micro, lineAt.y + lineH * 0.5f, TextWeight::Semibold)),
-                        hue.text, category->name.c_str(), nullptr, TextWeight::Semibold);
+                    if (line.empty())
+                        line = category->name;
+                    else if (category->name.rfind(line, 0) != 0)
+                        line += "  \xC2\xB7  " + category->name;
                 }
-                ImGui::Dummy(ImVec2(inner, lineH));
+                if (!line.empty())
+                {
+                    DrawStringClipped(dl, t.type.small, ImGui::GetCursorScreenPos(), t.color.inkMute, line.c_str(), inner);
+                    ImGui::Dummy(ImVec2(inner, SmallLineHeight()));
+                }
             }
             Spacer(t.space.md);
 
             for (size_t i = 0; i < browser.columns.size() && i < entry->values.size(); ++i)
             {
-                const std::string value = Number(entry->values[i], browser.columns[i].unit);
+                const std::string value = browser.Format(static_cast<int>(i), entry->values[i]);
                 KeyValue(browser.columns[i].name.c_str(), value.c_str());
             }
             if (!entry->about.empty())

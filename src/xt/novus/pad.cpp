@@ -648,6 +648,46 @@ namespace xt::novus::pad
             return browser.Grid() ? 4 : 1;
         }
 
+        // A browser's shown entries in rows. Each group starts a new row, under its heading.
+        struct BrowseRows
+        {
+            // The first shown index of each row, then the count.
+            std::vector<int> first;
+            // Whether a group's heading sits above each row.
+            std::vector<bool> headed;
+
+            int Count() const
+            {
+                return static_cast<int>(headed.size());
+            }
+
+            int RowOf(int index) const
+            {
+                return static_cast<int>(std::upper_bound(first.begin(), first.end() - 1, index) - first.begin()) - 1;
+            }
+        };
+
+        BrowseRows RowsOf(xt::Browser& browser)
+        {
+            BrowseRows rows;
+            const auto& shown = browser.Shown();
+            const int count = static_cast<int>(shown.size());
+            const int across = Across(browser);
+            const bool grouped = browser.Grouped();
+            for (int i = 0; i < count; ++i)
+            {
+                const bool heading = grouped && (i == 0 || browser.GroupOf(shown[static_cast<size_t>(i)]) !=
+                                                               browser.GroupOf(shown[static_cast<size_t>(i - 1)]));
+                if (heading || rows.first.empty() || i - rows.first.back() == across)
+                {
+                    rows.first.push_back(i);
+                    rows.headed.push_back(heading);
+                }
+            }
+            rows.first.push_back(count);
+            return rows;
+        }
+
         void ApplyBrowse(Level& top, input::Press press)
         {
             xt::Browser* browser = BrowserOf(top.page, top.tab);
@@ -655,24 +695,29 @@ namespace xt::novus::pad
                 return;
             const int count = static_cast<int>(browser->Shown().size());
             const int across = Across(*browser);
+            const BrowseRows rows = RowsOf(*browser);
+            const int row = count > 0 ? rows.RowOf(top.focus) : 0;
+            const int column = count > 0 ? top.focus - rows.first[static_cast<size_t>(row)] : 0;
+            // The same column in another row, or that row's last entry when it's shorter.
+            const auto columnIn = [&](int other) {
+                return std::min(rows.first[static_cast<size_t>(other)] + column, rows.first[static_cast<size_t>(other) + 1] - 1);
+            };
             constexpr int Buttons = 3;
             switch (press.action)
             {
             case Action::Up:
                 if (top.bar >= 0)
                     break;
-                if (top.focus >= across)
-                    top.focus -= across;
+                if (row > 0)
+                    top.focus = columnIn(row - 1);
                 else if (!press.repeat)
-                    top.bar = std::min(top.focus % across, Buttons - 1);
+                    top.bar = std::min(column, Buttons - 1);
                 break;
             case Action::Down:
                 if (top.bar >= 0)
                     top.bar = -1;
-                else if (top.focus + across < count)
-                    top.focus += across;
-                else if (top.focus / across < (count - 1) / across)
-                    top.focus = count - 1;
+                else if (row + 1 < rows.Count())
+                    top.focus = columnIn(row + 1);
                 break;
             case Action::Left:
             case Action::Right:
@@ -680,8 +725,8 @@ namespace xt::novus::pad
                 const int direction = press.action == Action::Left ? -1 : 1;
                 if (top.bar >= 0)
                     top.bar = std::clamp(top.bar + direction, 0, Buttons - 1);
-                else if (across > 1 && top.focus + direction >= 0 && top.focus + direction < count &&
-                         (top.focus + direction) / across == top.focus / across)
+                else if (across > 1 && count > 0 && top.focus + direction >= rows.first[static_cast<size_t>(row)] &&
+                         top.focus + direction < rows.first[static_cast<size_t>(row) + 1])
                     top.focus += direction;
                 break;
             }
@@ -869,6 +914,23 @@ namespace xt::novus::pad
             while (!cut.empty() && cut.back() == ' ')
                 cut.pop_back();
             return cut + "...";
+        }
+
+        // A name broken over two lines at a word, the second cut short when it still doesn't fit.
+        std::pair<std::string, std::string> TwoLines(ImFont* font, float size, const std::string& text, float width)
+        {
+            if (Measure(font, size, text).x <= width)
+                return {text, {}};
+            size_t split = std::string::npos;
+            for (size_t space = text.find(' '); space != std::string::npos; space = text.find(' ', space + 1))
+            {
+                if (Measure(font, size, text.substr(0, space)).x > width)
+                    break;
+                split = space;
+            }
+            if (split == std::string::npos)
+                return {Fit(font, size, text, width, Face::Body), {}};
+            return {text.substr(0, split), Fit(font, size, text.substr(split + 1), width, Face::Body)};
         }
 
         // Left edge at x, centred on y. Returns the width drawn.
@@ -1132,11 +1194,19 @@ namespace xt::novus::pad
             else
             {
                 const auto& tab = page.tabs[entry.tab];
+                const float tile = S(36);
                 if (!tab.sections.empty())
                 {
-                    const float tile = S(36);
                     DrawIconTile(dl, ImVec2(x, cy - tile * 0.5f), ImVec2(x + tile, cy + tile * 0.5f),
                         look::ToneOf(tab.sections.front()), look::IconOf(tab.sections.front()), S(10));
+                    x += tile + S(14);
+                }
+                // A browser tab has no cards, so it takes its first category's look.
+                else if (tab.browser && !tab.browser->categories.empty())
+                {
+                    const auto& category = tab.browser->categories.front();
+                    DrawIconTile(dl, ImVec2(x, cy - tile * 0.5f), ImVec2(x + tile, cy + tile * 0.5f),
+                        look::ToneNamed(category.tone, category.name), IconRef(look::Glyph(category.symbol)), S(10));
                     x += tile + S(14);
                 }
                 name = tab.name;
@@ -1528,7 +1598,7 @@ namespace xt::novus::pad
         {
             std::string text;
             for (size_t i = 0; i < browser.columns.size() && i < entry.values.size(); ++i)
-                text += (text.empty() ? "" : "   ") + std::format("{:g}{}", entry.values[i], browser.columns[i].unit);
+                text += (text.empty() ? "" : "   ") + browser.Format(static_cast<int>(i), entry.values[i]);
             return text;
         }
 
@@ -1618,32 +1688,59 @@ namespace xt::novus::pad
             // The entries, scrolled so the focus stays a row from either edge.
             const float gap = S(8);
             const float cellW = across > 1 ? std::floor((width - gap * static_cast<float>(across - 1)) / static_cast<float>(across)) : width;
-            const float cellH = across > 1 ? cellW + S(32) : S(RowHeight);
+            // Grid cells hold two lines of name, so long names like a safehouse's still read.
+            const float cellH = across > 1 ? cellW + S(42) : S(RowHeight);
             const float pitch = cellH + gap;
-            const int rows = (count + across - 1) / across;
+            const float headH = S(SectionHead);
+            const BrowseRows rows = RowsOf(*browser);
+            std::vector<float> rowTops(static_cast<size_t>(rows.Count()));
+            float cursor = 0;
+            for (int row = 0; row < rows.Count(); ++row)
+            {
+                if (rows.headed[static_cast<size_t>(row)])
+                    cursor += headH;
+                rowTops[static_cast<size_t>(row)] = cursor;
+                cursor += pitch;
+            }
             const float viewTop = y;
             const float viewHeight = listBottom - viewTop;
             static float wanted = 0;
             if (count > 0)
             {
-                const float rowTop = static_cast<float>(top.focus / across) * pitch;
+                const int row = rows.RowOf(top.focus);
+                const float rowTop = rowTops[static_cast<size_t>(row)];
                 const float margin = std::min(pitch * 0.5f, viewHeight * 0.25f);
-                wanted = std::clamp(wanted, rowTop + cellH + margin - viewHeight, rowTop - margin);
+                // A group's first row brings its heading into view too, as far as the room allows.
+                const float above =
+                    rows.headed[static_cast<size_t>(row)] ? std::clamp(viewHeight - cellH - margin * 2, 0.0f, headH) : 0.0f;
+                wanted = std::clamp(wanted, rowTop + cellH + margin - viewHeight, rowTop - above - margin);
             }
-            const float contentHeight = static_cast<float>(rows) * pitch - gap;
+            const float contentHeight = cursor - gap;
             wanted = std::clamp(wanted, 0.0f, std::max(0.0f, contentHeight - viewHeight));
             const float scroll = Anim::To(LevelId(top, 3) + static_cast<ImGuiID>(across), wanted, Motion(t.motion.base));
             dl->PushClipRect(ImVec2(min.x - S(8), viewTop), ImVec2(max.x + S(8), listBottom), true);
-            const int firstRow = std::max(0, static_cast<int>(scroll / pitch));
-            const int lastRow = std::min(rows - 1, static_cast<int>((scroll + viewHeight) / pitch) + 1);
-            for (int row = firstRow; row <= lastRow; ++row)
-                for (int column = 0; column < across; ++column)
+            const auto firstRow = std::lower_bound(rowTops.begin(), rowTops.end(), scroll - pitch) - rowTops.begin();
+            for (auto row = static_cast<size_t>(firstRow); row < rowTops.size(); ++row)
+            {
+                const float rowY = viewTop + rowTops[row] - scroll;
+                if (rows.headed[row])
                 {
-                    const int index = row * across + column;
-                    if (index >= count)
+                    // The group's name, then a hairline out to the edge.
+                    if (rowY - headH > listBottom)
                         break;
+                    const float cy = rowY - headH * 0.5f;
+                    const float used = Text(dl, browser->GroupOf(shown[static_cast<size_t>(rows.first[row])]), left + S(4), cy,
+                        S(CardTitleSize), t.color.ink, Weight::Medium, Face::Display, width - S(8));
+                    if (left + S(4) + used + S(16) < max.x)
+                        dl->AddLine(ImVec2(left + S(4) + used + S(12), cy), ImVec2(max.x, cy), t.color.strokeSoft, S(1));
+                }
+                if (rowY > listBottom)
+                    break;
+                for (int index = rows.first[row]; index < rows.first[row + 1]; ++index)
+                {
+                    const int column = index - rows.first[row];
                     const browse::Entry& entry = entries[static_cast<size_t>(shown[static_cast<size_t>(index)])];
-                    const ImVec2 a(left + static_cast<float>(column) * (cellW + gap), viewTop + static_cast<float>(row) * pitch - scroll);
+                    const ImVec2 a(left + static_cast<float>(column) * (cellW + gap), rowY);
                     const ImVec2 b(a.x + cellW, a.y + cellH);
                     const bool focused = top.bar < 0 && index == top.focus;
                     dl->AddRectFilled(a, b, Col::White(0.04f), S(12));
@@ -1662,10 +1759,17 @@ namespace xt::novus::pad
                             dl->AddCircleFilled(at, S(13), Col::Alpha(t.color.surface, 0.9f));
                             DrawIconCentred(dl, Icon::Lock, at, S(17), t.color.warn, 1.2f);
                         }
-                        const ImVec2 extent = Measure(FontOf(Weight::Medium), S(14), entry.name);
-                        const float nameX = std::max(a.x + S(8), (a.x + b.x) * 0.5f - extent.x * 0.5f);
-                        Text(dl, entry.name, nameX, b.y - S(16), S(14), focused ? t.color.ink : t.color.inkMute, Weight::Medium,
-                            Face::Body, cellW - S(16));
+                        const auto lines = TwoLines(FontOf(Weight::Medium), S(14), entry.name, cellW - S(16));
+                        const float nameY = a.y + cellW + (lines.second.empty() ? S(11) : S(2));
+                        for (int line = 0; line < 2; ++line)
+                        {
+                            const std::string& part = line == 0 ? lines.first : lines.second;
+                            if (part.empty())
+                                continue;
+                            const ImVec2 extent = Measure(FontOf(Weight::Medium), S(14), part);
+                            Text(dl, part, std::max(a.x + S(8), (a.x + b.x) * 0.5f - extent.x * 0.5f), nameY + S(18) * line,
+                                S(14), focused ? t.color.ink : t.color.inkMute, Weight::Medium, Face::Body, cellW - S(16));
+                        }
                     }
                     else
                     {
@@ -1683,6 +1787,7 @@ namespace xt::novus::pad
                             DrawIconCentred(dl, Icon::Lock, ImVec2(b.x - used - S(32), cy), S(16), t.color.warn);
                     }
                 }
+            }
             dl->PopClipRect();
             if (count == 0)
             {
