@@ -867,7 +867,11 @@ void DropShadow(ImDrawList* dl, ImVec2 min, ImVec2 max, float rounding, float st
     }
 }
 
-void Tooltip(const char* text, float wrapWidth) {
+namespace {
+
+// `anchorMin` to `anchorMax` is what the tooltip is about. It goes below and right of it, and
+// flips to the other side at a screen edge.
+void TooltipFor(const char* text, float wrapWidth, ImVec2 anchorMin, ImVec2 anchorMax, ImVec2 gap) {
     if (!text || !*text) return;
 
     // One tooltip a frame, first caller wins. With nested hover regions the inner
@@ -889,13 +893,13 @@ void Tooltip(const char* text, float wrapWidth) {
                        : MeasureText(t.type.micro, text);
     size.x = std::min(size.x, wrap);
 
-    ImVec2 pos = ImGui::GetMousePos() + ImVec2(Px(14.f), Px(18.f));
+    ImVec2 pos(anchorMin.x + gap.x, anchorMax.y + gap.y);
     const ImVec2 box = size + pad * 2.f;
 
     // Flip rather than clamp at the screen edge, or it covers what it describes.
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
-    if (pos.x + box.x > screen.x) pos.x = ImGui::GetMousePos().x - box.x - Px(8.f);
-    if (pos.y + box.y > screen.y) pos.y = ImGui::GetMousePos().y - box.y - Px(8.f);
+    if (pos.x + box.x > screen.x) pos.x = anchorMax.x - box.x - Px(8.f);
+    if (pos.y + box.y > screen.y) pos.y = anchorMin.y - box.y - Px(8.f);
 
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     DropShadow(dl, pos, pos + box, t.radius.sm, t.elev.modal);
@@ -907,6 +911,17 @@ void Tooltip(const char* text, float wrapWidth) {
     if (font) {
         dl->AddText(font, px, pos + pad, t.color.inkMute, text, nullptr, wrap);
     }
+}
+
+}  // namespace
+
+void Tooltip(const char* text, float wrapWidth) {
+    const ImVec2 at = ImGui::GetMousePos();
+    TooltipFor(text, wrapWidth, at, at, ImVec2(Px(14.f), Px(18.f)));
+}
+
+void TooltipAt(const char* text, ImVec2 min, ImVec2 max, float wrapWidth) {
+    TooltipFor(text, wrapWidth, min, max, ImVec2(0.f, Px(6.f)));
 }
 
 // Indicators
@@ -1066,7 +1081,10 @@ void ProgressBar(float t01, float height) {
 }
 
 void DrawSpinner(ImDrawList* dl, ImVec2 centre, float radius) {
-    const Theme& t = T();
+    DrawSpinner(dl, centre, radius, T().color.accent);
+}
+
+void DrawSpinner(ImDrawList* dl, ImVec2 centre, float radius, ImU32 colour) {
     if (!dl || radius <= 0.f) return;
 
     const float time = static_cast<float>(ImGui::GetTime());
@@ -1077,11 +1095,11 @@ void DrawSpinner(ImDrawList* dl, ImVec2 centre, float radius) {
     const float thickness = std::max(Px(2.f), radius * 0.26f);
 
     // A faint track ring so the arc doesn't float in empty space.
-    dl->AddCircle(centre, radius, Col::Alpha(t.color.accent, 0.14f), 0, thickness);
+    dl->AddCircle(centre, radius, Col::Alpha(colour, 0.14f), 0, thickness);
 
     dl->PathClear();
     dl->PathArcTo(centre, radius, spin, spin + sweep, 28);
-    dl->PathStroke(t.color.accent, 0, thickness);
+    dl->PathStroke(colour, 0, thickness);
 }
 
 void Spinner(float radius) {
@@ -1093,6 +1111,10 @@ void Spinner(float radius) {
 }
 
 void EmptyState(IconRef icon, const char* title, const char* body) {
+    EmptyState(icon, title, body, nullptr);
+}
+
+bool EmptyState(IconRef icon, const char* title, const char* body, const char* action) {
     // Translated before measuring, since a translation is rarely the same length.
     title = title ? Tr(title) : nullptr;
     body = body ? Tr(body) : nullptr;
@@ -1120,14 +1142,15 @@ void EmptyState(IconRef icon, const char* title, const char* body) {
     // The glyph shrinks and then goes when the region is too short, since the
     // words matter more. Overflowing would make the region scroll.
     float glyph = Px(56.f);
+    const float actionH = (action && *action) ? gap + ControlHeight() : 0.f;
     // Against the larger of the real body and the slot, so both blocks fit and a
     // long body can shift down instead of clipping.
     if (avail.y > 0.f)
-        glyph = std::min(glyph, avail.y - titleH - std::max(bodyH, bodySlot) - gap);
+        glyph = std::min(glyph, avail.y - titleH - std::max(bodyH, bodySlot) - actionH - gap);
     if (glyph < Px(20.f)) glyph = 0.f;  // too small to read as a mark
 
-    const float slotBlockH = glyph + (glyph > 0.f ? gap : 0.f) + titleH + bodySlot;
-    const float realBlockH = glyph + (glyph > 0.f ? gap : 0.f) + titleH + bodyH;
+    const float slotBlockH = glyph + (glyph > 0.f ? gap : 0.f) + titleH + bodySlot + actionH;
+    const float realBlockH = glyph + (glyph > 0.f ? gap : 0.f) + titleH + bodyH + actionH;
 
     // Never above the region's top edge.
     float top = origin.y + std::max((avail.y - slotBlockH) * 0.5f, 0.f);
@@ -1158,9 +1181,20 @@ void EmptyState(IconRef icon, const char* title, const char* body) {
         y += bodyH;
     }
 
+    bool pressed = false;
+    if (actionH > 0.f) {
+        y += gap;
+        const float width = ButtonWidth(action, ButtonStyle::Secondary);
+        ImGui::SetCursorScreenPos(ImVec2(std::round(cx - width * 0.5f), y));
+        pressed = Button(action, ButtonStyle::Secondary, ImVec2(width, 0.f));
+        y += ControlHeight();
+        ImGui::SetCursorScreenPos(origin);
+    }
+
     // Everything above went straight to the draw list, so claim the space for
     // ImGui's layout.
     ImGui::Dummy(ImVec2(avail.x, std::max(avail.y, y - origin.y)));
+    return pressed;
 }
 
 void FocusRing(ImDrawList* dl, ImVec2 min, ImVec2 max, float radius, float unit, ImU32 colour) {

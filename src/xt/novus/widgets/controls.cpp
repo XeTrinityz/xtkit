@@ -59,6 +59,8 @@ struct Row {
     float hoverT = 0.f;
     ImDrawList* dl = nullptr;
     float controlLeft = 0.f;   // x where the right-hand control starts
+    // The help RowLabel puts under the label, already translated. See HelpedRowHeight.
+    const char* help = nullptr;
 };
 
 // The help line's leading, used for both measuring and drawing.
@@ -66,6 +68,7 @@ constexpr float kDescLeading = 1.375f;
 
 // The reason the row being drawn is locked, or null. See RowLockBegin.
 const char* g_lockReason = nullptr;
+bool g_lockCut = false;
 // Where the locked row's control starts in the draw list, so only it is dimmed.
 int g_lockDimFrom = -1;
 // Whether the row drawn last has the focus ring. See RowFocused.
@@ -73,6 +76,21 @@ bool g_rowFocused = false;
 // The picture the rows being drawn lead with, and whether its room is kept. See RowIconBegin.
 IconRef g_rowIcon;
 bool g_rowIconRoom = false;
+// The help the rows being drawn put under their label, and whether the last one did. See
+// RowHelpBegin.
+const char* g_rowHelp = nullptr;
+bool g_rowHelpShown = false;
+// The button the rows being drawn end with, and whether one was pressed. See RowActionBegin.
+IconRef g_rowAction;
+const char* g_rowActionTip = nullptr;
+bool g_rowActionPressed = false;
+float g_rowActionSince = -1.f;
+bool g_rowActionFailed = false;
+bool g_rowActionBusy = false;
+// See ButtonBusy and SliderTyped.
+bool g_buttonBusy = false;
+const char* g_sliderSeed = nullptr;
+const std::function<std::optional<float>(std::string_view)>* g_sliderParse = nullptr;
 
 // The picture is a little taller than the text it leads.
 float RowIconSide(float size) { return std::round(size * 1.4f); }
@@ -103,8 +121,10 @@ void DrawLockLine(ImDrawList* dl, ImVec2 pos, float width) {
     const float cy = pos.y + t.type.small * kDescLeading * 0.5f;
     DrawIconRef(dl, icons::Lock, ImVec2(pos.x + glyph * 0.5f, cy), glyph, t.color.inkMute);
     const float x = pos.x + glyph + t.space.xs;
+    const float room = std::max(pos.x + width - x, 0.f);
+    g_lockCut = MeasureText(t.type.small, Tr(g_lockReason)).x > room;
     DrawStringClipped(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, cy)),
-                      t.color.inkMute, Tr(g_lockReason), std::max(pos.x + width - x, 0.f));
+                      t.color.inkMute, Tr(g_lockReason), room);
 }
 
 // The gap a stacked control claims below itself, less the ItemSpacing ImGui
@@ -134,6 +154,31 @@ float RowHeightWrapped(const char* description, float textWidth) {
             : 0.f;
     return t.space.md * 2.f + label + desc;
 }
+
+// The height of a row whose label RowLabel draws, and in `help` what goes under that label.
+// The help only shows when it takes two lines or fewer beside a control `controlWidth` wide.
+// In a narrower column it would stand as a stack of syllables, so the row stays one line and
+// the caller's tooltip has it.
+float HelpedRowHeight(float controlWidth, const char*& help) {
+    const Theme& t = T();
+    help = nullptr;
+    if (g_lockReason || !g_rowHelp) return RowHeight(false);
+
+    const char* text = Tr(g_rowHelp);
+    const float width = ImGui::GetContentRegionAvail().x - t.space.lg * 2.f - controlWidth -
+                        t.space.sm - RowIconRoom(t.type.h2);
+    if (width < Px(24.f)) return RowHeight(false);
+    const float oneLine = WrappedTextHeight(text, t.type.small, FLT_MAX, kDescLeading);
+    if (WrappedTextHeight(text, t.type.small, width, kDescLeading) > oneLine * 2.f + 0.5f)
+        return RowHeight(false);
+
+    help = text;
+    g_rowHelpShown = true;
+    return RowHeightWrapped(text, width);
+}
+
+// The room the button a row ends with takes, gap included. See RowActionBegin.
+float RowActionRoom() { return g_rowAction.Empty() ? 0.f : FieldHeight() + T().space.sm; }
 
 bool BeginRow(const char* label, float height, float controlWidth, Row& out,
               bool clickableRow) {
@@ -212,8 +257,65 @@ void RowLabel(const Row& r, const char* label, float activeT) {
     const float cy = r.bb.GetCenter().y;
     const ImU32 ink = Col::Mix(t.color.inkMute, t.color.ink, std::max(activeT, 0.55f));
     DrawRowIcon(r.dl, ImVec2(left, cy), t.type.h2, ink);
+    if (r.help) {
+        // Top-aligned with the help under it, the way Toggle lays out its description.
+        const float top = r.bb.Min.y + t.space.md;
+        DrawStringClipped(r.dl, t.type.h2, ImVec2(x, top), ink, visible.c_str(), limit,
+                          TextWeight::Medium);
+        WrappedText(r.dl, r.help, t.type.small, ImVec2(x, top + t.type.h2 * 1.4f + t.space.xs),
+                    limit, t.color.inkFaint, TextWeight::Regular, kDescLeading);
+        return;
+    }
     DrawStringClipped(r.dl, t.type.h2, ImVec2(x, TextTopForCentre(t.type.h2, cy, TextWeight::Medium)),
                       ink, visible.c_str(), limit, TextWeight::Medium);
+}
+
+// How long a press shows on what was pressed.
+constexpr float kPressPulse = 0.7f;
+
+void DrawPressPulse(ImDrawList* dl, ImVec2 min, ImVec2 max, float since, bool failed) {
+    if (!(since >= 0.f) || since >= kPressPulse) return;
+    const Theme& t = T();
+    const float k = 1.f - Ease::OutCubic(since / kPressPulse);
+    dl->AddRectFilled(min, max, Col::White(0.16f * k), t.radius.md);
+    dl->AddRect(min, max, Col::Alpha(failed ? t.color.warn : t.color.accent, 0.9f * k), t.radius.md, 0,
+                1.f + Px(0.6f));
+}
+
+// The button a row ends with, centred on `cy`. Enter on the row presses it too, so the row
+// must leave that key alone. Drawn after the label, so a locked row dims it with the control.
+void DrawRowAction(const Row& r, float cy) {
+    if (g_rowAction.Empty()) return;
+    const Theme& t = T();
+    const float side = FieldHeight();
+    const ImRect bb(ImVec2(r.bb.Max.x - t.space.md - side, cy - side * 0.5f),
+                    ImVec2(r.bb.Max.x - t.space.md, cy + side * 0.5f));
+
+    bool hovered = false, held = false;
+    const bool pressed = (SubControl(bb, SubId(r.id, 90), &hovered, &held) ||
+                          (g_rowFocused && focus::Pressed(r.id))) &&
+                         !g_rowActionBusy;
+    g_rowActionPressed = g_rowActionPressed || pressed;
+
+    // In the accent, since it's the one thing on the row that acts.
+    const float hoverT =
+        Ease::OutCubic(Anim::To(SubId(r.id, 91), hovered ? 1.f : 0.f, t.motion.fast));
+    const ImVec2 inset(held ? Px(1.f) : 0.f, held ? Px(1.f) : 0.f);
+    r.dl->AddRectFilled(bb.Min + inset, bb.Max - inset,
+                        Col::Alpha(t.color.accent, 0.14f + 0.12f * hoverT), t.radius.md);
+    r.dl->AddRect(bb.Min + inset, bb.Max - inset, Col::Alpha(t.color.accent, 0.35f + 0.35f * hoverT),
+                  t.radius.md, 0, 1.f);
+    if (g_rowActionBusy)
+        DrawSpinner(r.dl, bb.GetCenter(), side * 0.25f);
+    else
+        DrawIconRef(r.dl, g_rowAction, bb.GetCenter(), side * 0.5f,
+                    Col::Mix(t.color.accent, t.color.ink, hoverT), 1.1f);
+    DrawPressPulse(r.dl, bb.Min, bb.Max, g_rowActionSince, g_rowActionFailed);
+
+    if (hovered) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (g_rowActionTip) Tooltip(g_rowActionTip);
+    }
 }
 
 // Field chrome for NumberField, Dropdown and TextField. A low white wash, not
@@ -254,6 +356,9 @@ float ButtonWidth(const char* label, ButtonStyle, bool hasIcon) {
 bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, const char* value) {
     const Theme& t = T();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
+    g_rowFocused = false;
+    const bool busy = g_buttonBusy;
+    g_buttonBusy = false;
     if (w->SkipItems) return false;
 
     // The id comes from the raw label. See TrLabel in widgets.h.
@@ -294,7 +399,7 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, con
 
     const ImRect bb(w->DC.CursorPos, w->DC.CursorPos + actual);
     ImGui::ItemSize(actual);
-    focus::Item(id, bb.Min, bb.Max, focus::Kind::Body);
+    g_rowFocused = focus::Item(id, bb.Min, bb.Max, focus::Kind::Body);
     if (!ImGui::ItemAdd(bb, id)) return false;
 
     bool hovered = false, held = false;
@@ -379,10 +484,19 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, con
         x += iconW + iconGap;
     }
 
+    // The spinner sits where a value would. A label that reaches it is cut there and not moved.
+    float labelRoom = drawTextW;
+    if (busy && labelled) {
+        const float r = Px(7.f);
+        const float left = max.x - Px(16.f) - r * 2.f;
+        labelRoom = std::min(labelRoom, std::max(left - t.space.sm - x, 0.f));
+        DrawSpinner(dl, ImVec2(left + r, cy), r, labelCol);
+    }
+
     // Centred on the ink so it lines up with the icon. See TextTopForCentre.
     const float textTop = TextTopForCentre(labelSize, cy, TextWeight::Semibold);
-    DrawStringClipped(dl, labelSize, ImVec2(x, textTop), labelCol, text, drawTextW, TextWeight::Semibold);
-    if (valued) {
+    DrawStringClipped(dl, labelSize, ImVec2(x, textTop), labelCol, text, labelRoom, TextWeight::Semibold);
+    if (valued && !busy) {
         DrawStringClipped(dl, labelSize, ImVec2(max.x - Px(16.f) - valueW, textTop), Col::Alpha(labelCol, 0.7f), value,
                           valueW, TextWeight::Semibold);
     }
@@ -578,6 +692,85 @@ bool Toggle(const char* label, bool* value, const char* description, bool* expan
     return changed;
 }
 
+bool DisclosureRow(const char* label, bool* open, const char* description, const char* value) {
+    const Theme& t = T();
+
+    description = description && *description && !g_lockReason ? Tr(description) : nullptr;
+    value = value && *value ? Tr(value) : nullptr;
+
+    const float chevW = Px(20.f);
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float iconRoom = RowIconRoom(t.type.h2);
+    const std::string visible = TrLabel(label);
+
+    // The value takes what the label leaves and never less than two fifths of the row, so a long
+    // name and a long value both show where they start.
+    const float room =
+        std::max(avail - t.space.lg * 2.f - iconRoom - chevW - t.space.sm, Px(24.f));
+    const float labelW = MeasureText(t.type.h2, visible.c_str(), nullptr, TextWeight::Medium).x;
+    const float valueFull =
+        value ? MeasureText(t.type.small, value, nullptr, TextWeight::Medium).x : 0.f;
+    const float valueW = std::min(valueFull, std::max(room - labelW - t.space.md, room * 0.4f));
+    const float valueRoom = valueW > 0.f ? valueW + t.space.md : 0.f;
+    const float textLimit = std::max(room - valueRoom, Px(24.f));
+
+    const float height = RowHeightWrapped(description, textLimit);
+
+    Row r;
+    if (!BeginRow(label, height, chevW + valueRoom, r, /*clickableRow=*/true)) return false;
+
+    // Left shuts and Right opens from the focus ring, like a tree.
+    const bool before = *open;
+    if (r.pressed) *open = !*open;
+    if (g_rowFocused) {
+        if (const int step = focus::Step()) *open = step > 0;
+    }
+
+    const float openT =
+        Ease::OutCubic(Anim::ToSnapFirst(SubId(r.id, 2), *open ? 1.f : 0.f, t.motion.base));
+    const float cy = r.bb.GetCenter().y;
+    const float labelX = r.bb.Min.x + t.space.lg + iconRoom;
+    const bool twoLines = description || g_lockReason;
+    const float labelY =
+        twoLines ? r.bb.Min.y + t.space.md : TextTopForCentre(t.type.h2, cy, TextWeight::Medium);
+    const ImU32 ink = g_lockReason ? t.color.inkFaint
+                                   : Col::Mix(t.color.inkMute, t.color.ink,
+                                              std::max({openT, r.hoverT, 0.55f}));
+
+    DrawStringClipped(r.dl, t.type.h2, ImVec2(labelX, labelY), ink, visible.c_str(), textLimit,
+                      TextWeight::Medium);
+    const ImVec2 descPos(labelX, labelY + t.type.h2 * 1.4f + t.space.xs);
+    if (g_lockReason) {
+        DrawLockLine(r.dl, descPos, textLimit);
+    } else if (description) {
+        WrappedText(r.dl, description, t.type.small, descPos, textLimit, t.color.inkFaint,
+                    TextWeight::Regular, kDescLeading);
+    }
+    MarkLockDim(r.dl);
+    DrawRowIcon(r.dl, ImVec2(labelX - iconRoom, cy), t.type.h2, ink);
+
+    const float chevLeft = r.bb.Max.x - t.space.lg - chevW;
+    if (valueW > 0.f) {
+        DrawStringClipped(r.dl, t.type.small,
+                          ImVec2(chevLeft - t.space.sm - valueW,
+                                 TextTopForCentre(t.type.small, cy, TextWeight::Medium)),
+                          t.color.inkMute, value, valueW, TextWeight::Medium);
+    }
+
+    // The same caret as a toggle with options.
+    const ImVec2 cc(chevLeft + chevW * 0.5f, cy);
+    const float a = chevW * 0.26f;
+    const float dir = 1.f - 2.f * openT;
+    r.dl->PathClear();
+    r.dl->PathLineTo(ImVec2(cc.x - a, cc.y - a * 0.5f * dir));
+    r.dl->PathLineTo(ImVec2(cc.x, cc.y + a * 0.55f * dir));
+    r.dl->PathLineTo(ImVec2(cc.x + a, cc.y - a * 0.5f * dir));
+    r.dl->PathStroke(Col::Mix(t.color.inkFaint, t.color.ink, std::max(r.hoverT, openT * 0.5f)), 0,
+                     Px(1.6f));
+
+    return *open != before;
+}
+
 // The switch itself, shared by the settings row and the list-row switch.
 // Off and on differ in surface, not just hue, so the state reads without seeing
 // the accent colour.
@@ -619,6 +812,7 @@ bool g_sliderHeld = false;
 // have keyboard focus.
 ImGuiID g_editId = 0;
 char g_editBuf[32] = {};
+char g_editSeed[32] = {};   // what the field opened with, so leaving it untouched changes nothing
 bool g_editFocus = false;   // the field wants focus on the frame it opens
 
 bool NumberEditing(ImGuiID id) { return g_editId != 0 && g_editId == id; }
@@ -632,6 +826,7 @@ void OpenNumberEdit(ImGuiID id, float value, bool integral, const char* fmt) {
         std::snprintf(g_editBuf, sizeof(g_editBuf), "%d", static_cast<int>(value));
     else
         std::snprintf(g_editBuf, sizeof(g_editBuf), (fmt && *fmt) ? fmt : "%.2f", value);
+    std::memcpy(g_editSeed, g_editBuf, sizeof(g_editSeed));
 }
 
 // The open field, drawn in place of the readout. Returns true on the frame a
@@ -641,7 +836,9 @@ void OpenNumberEdit(ImGuiID id, float value, bool integral, const char* fmt) {
 // InputText gives IME, selection, clipboard and undo. Its frame is hidden and
 // our own field drawn under it, as in FieldCore.
 bool DrawNumberEdit(ImGuiID id, const ImRect& box, float* value, float lo, float hi,
-                    bool integral, float size, float align) {
+                    bool integral, float size, float align,
+                    const std::function<std::optional<float>(std::string_view)>* parse = nullptr) {
+    const bool parsed = parse && *parse;
     const Theme& t = T();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
 
@@ -690,10 +887,11 @@ bool DrawNumberEdit(ImGuiID id, const ImRect& box, float* value, float lo, float
 
     ImGui::PushOverrideID(id);
     ImGui::SetNextItemWidth(box.GetWidth());
+    // A value with its own reader can be typed as the row shows it, like 14:30.
     const bool submit = ImGui::InputText("##number", g_editBuf, sizeof(g_editBuf),
                                          ImGuiInputTextFlags_EnterReturnsTrue |
                                              ImGuiInputTextFlags_AutoSelectAll |
-                                             ImGuiInputTextFlags_CharsDecimal);
+                                             (parsed ? 0 : ImGuiInputTextFlags_CharsDecimal));
 
     // `!active` catches a field that lost focus without a visible deactivation,
     // like scrolling out of view. Otherwise it would stay stuck in edit mode.
@@ -708,12 +906,21 @@ bool DrawNumberEdit(ImGuiID id, const ImRect& box, float* value, float lo, float
 
     if (!done) return false;
     g_editId = 0;
+    // The seed is rounded for reading, so parsing it back could move the value by itself.
+    if (std::strcmp(g_editBuf, g_editSeed) == 0) return false;
 
-    char* end = nullptr;
-    const float parsed = std::strtof(g_editBuf, &end);
-    if (end == g_editBuf) return false;   // not a number, leave the value alone
+    float typed = 0.f;
+    if (parsed) {
+        const std::optional<float> read = (*parse)(g_editBuf);
+        if (!read) return false;
+        typed = *read;
+    } else {
+        char* end = nullptr;
+        typed = std::strtof(g_editBuf, &end);
+        if (end == g_editBuf) return false;   // not a number, leave the value alone
+    }
 
-    float next = std::clamp(parsed, lo, hi);
+    float next = std::clamp(typed, lo, hi);
     if (integral) next = std::round(next);
     if (next == *value) return false;
     *value = next;
@@ -727,6 +934,10 @@ bool SliderCore(const char* label, float* value, float lo, float hi, const char*
 
     // Cleared up front so a culled row doesn't report the previous slider's state.
     g_sliderHeld = false;
+    const char* const typedSeed = g_sliderSeed;
+    const auto* const typedParse = g_sliderParse;
+    g_sliderSeed = nullptr;
+    g_sliderParse = nullptr;
 
     minText = minText ? Tr(minText) : nullptr;
 
@@ -738,7 +949,6 @@ bool SliderCore(const char* label, float* value, float lo, float hi, const char*
     // default, so the track doesn't jump when the icon appears.
     const float resetIcon = Px(15.f);
     const float resetLane = def ? resetIcon + t.space.sm : 0.f;
-    const float height = RowHeight(false);
 
     // Room between track and readout for the knob, which hangs half past the
     // track end at the top of the range.
@@ -749,10 +959,13 @@ bool SliderCore(const char* label, float* value, float lo, float hi, const char*
     const float lanes = t.space.lg * 2.f + resetLane + knobLane + valueW;
     const float trackW = std::clamp((ImGui::GetContentRegionAvail().x - lanes) * 0.34f, Px(64.f), Px(160.f));
 
+    const float controlW = resetLane + trackW + knobLane + valueW;
+    const char* help = nullptr;
+    const float height = HelpedRowHeight(controlW, help);
+
     Row r;
-    if (!BeginRow(label, height, resetLane + trackW + knobLane + valueW, r,
-                  /*clickableRow=*/false))
-        return false;
+    if (!BeginRow(label, height, controlW, r, /*clickableRow=*/false)) return false;
+    r.help = help;
 
     const ImVec2 tp(r.controlLeft + resetLane, r.bb.GetCenter().y);
 
@@ -777,9 +990,16 @@ bool SliderCore(const char* label, float* value, float lo, float hi, const char*
     const bool editing = NumberEditing(r.id);
     bool vHover = false, vHeld = false;
     if (!editing) {
+        // Enter on the ringed row types the value too. The seed is the bare number, since the
+        // readout's own text can be a name or carry a unit, and neither parses back.
+        const bool keyed = g_rowFocused && focus::Pressed(r.id);
         if (SubControl(valueBox, SubId(r.id, 20), &vHover, &vHeld,
-                       ImGuiButtonFlags_MouseButtonLeft)) {
-            OpenNumberEdit(r.id, *value, integral, fmt);
+                       ImGuiButtonFlags_MouseButtonLeft) || keyed) {
+            OpenNumberEdit(r.id, *value, integral, "%g");
+            if (typedParse && *typedParse && typedSeed && *typedSeed) {
+                std::snprintf(g_editBuf, sizeof(g_editBuf), "%s", typedSeed);
+                std::memcpy(g_editSeed, g_editBuf, sizeof(g_editSeed));
+            }
         }
         if (vHover) ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
     }
@@ -851,7 +1071,7 @@ bool SliderCore(const char* label, float* value, float lo, float hi, const char*
     const float slack = integral ? 0.5f : std::max((hi - lo) * 5e-4f, 1e-6f);
 
     if (editing) {
-        changed |= DrawNumberEdit(r.id, valueBox, value, lo, hi, integral, t.type.small, 0.5f);
+        changed |= DrawNumberEdit(r.id, valueBox, value, lo, hi, integral, t.type.small, 0.5f, typedParse);
     } else {
         char buf[64];
         const bool atMin = minText && *minText && *value <= lo + slack;
@@ -926,7 +1146,10 @@ float SettingRowGap() { return T().space.md; }
 void RowLockBegin(const char* reason) {
     g_lockReason = reason && *reason ? reason : nullptr;
     g_lockDimFrom = -1;
+    g_lockCut = false;
 }
+
+bool RowLockCut() { return g_lockCut; }
 
 void RowLockEnd() {
     if (g_lockDimFrom >= 0) DimEnd(g_lockDimFrom, 0.45f);
@@ -957,6 +1180,46 @@ void DrawRowIcon(ImDrawList* dl, ImVec2 pos, float size, ImU32 col) {
         col = T().color.ink;
     }
     DrawIconWithin(dl, g_rowIcon, ImVec2(pos.x + side * 0.5f, pos.y), side, side, col);
+}
+
+void RowHelpBegin(const char* help) {
+    g_rowHelp = help && *help ? help : nullptr;
+    g_rowHelpShown = false;
+}
+
+bool RowHelpEnd() {
+    g_rowHelp = nullptr;
+    return g_rowHelpShown;
+}
+
+const char* RowHelpText() { return g_rowHelp && !g_lockReason ? Tr(g_rowHelp) : nullptr; }
+
+void RowHelpDrawn() { g_rowHelpShown = true; }
+
+void RowActionBegin(IconRef icon, const char* tooltip, float since, bool failed, bool busy) {
+    g_rowAction = icon;
+    g_rowActionTip = tooltip;
+    g_rowActionSince = since;
+    g_rowActionFailed = failed;
+    g_rowActionBusy = busy;
+    g_rowActionPressed = false;
+}
+
+void ButtonBusy() { g_buttonBusy = true; }
+
+void SliderTyped(const char* seed, const std::function<std::optional<float>(std::string_view)>* parse) {
+    g_sliderSeed = seed;
+    g_sliderParse = parse;
+}
+
+void PressPulse(float since, bool failed) {
+    DrawPressPulse(ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), since, failed);
+}
+
+bool RowActionEnd() {
+    g_rowAction = {};
+    g_rowActionTip = nullptr;
+    return g_rowActionPressed;
 }
 
 bool SliderHeld() { return g_sliderHeld; }
@@ -1540,7 +1803,8 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
     const bool bare = TrLabel(label).empty();
     float cellW = widest + t.space.lg * 1.4f;
     const float rowW = ImGui::GetContentRegionAvail().x;
-    const float filled = (rowW - t.space.md * 2.f) / static_cast<float>(count);
+    const float actionRoom = RowActionRoom();
+    const float filled = (rowW - t.space.md * 2.f - actionRoom) / static_cast<float>(count);
 
     // The description goes inside the row. Drawn after it, it would read as a
     // label for the row below. Translated up front since the height depends on
@@ -1549,7 +1813,8 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
     const float iconRoom = RowIconRoom(t.type.h2);
     // The group goes under the text when it leaves too little room beside it,
     // like four long options in a narrow card. There it fills the row.
-    const float beside = rowW - t.space.lg * 2.f - cellW * count - t.space.md - iconRoom;
+    const float beside =
+        rowW - t.space.lg * 2.f - cellW * count - t.space.md - iconRoom - actionRoom;
     const float labelW =
         MeasureText(t.type.h2, TrLabel(label).c_str(), nullptr, TextWeight::Medium).x;
     const bool under = !bare && beside < std::max(labelW, description ? Px(160.f) : 0.f);
@@ -1564,15 +1829,16 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
     if (under) height += t.space.sm + groupH;
 
     Row r;
-    if (!BeginRow(label, height, groupW, r, /*clickableRow=*/false)) return false;
+    if (!BeginRow(label, height, groupW + actionRoom, r, /*clickableRow=*/false)) return false;
 
-    // With the focus ring on it, Left and Right pick and Enter moves on, wrapping round.
+    // With the focus ring on it, Left and Right pick and Enter moves on, wrapping round. A row
+    // that ends with a button leaves Enter to it.
     bool changed = false;
     if (g_rowFocused) {
         const int before = *value;
         if (const int step = focus::Step())
             *value = std::clamp(*value + step, 0, count - 1);
-        if (r.keyed || focus::Pressed(r.id))
+        if (g_rowAction.Empty() && (r.keyed || focus::Pressed(r.id)))
             *value = (*value + 1) % count;
         changed = *value != before;
     }
@@ -1602,9 +1868,15 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
         RowLabel(r, label, 1.f);
     }
 
+    // Filling the row, the well keeps the same inset on both sides.
     const float groupY = under ? r.bb.Max.y - t.space.md - groupH * 0.5f : r.bb.GetCenter().y;
-    const ImRect group(ImVec2(r.controlLeft, groupY - groupH * 0.5f),
-                       ImVec2(r.bb.Max.x - t.space.md, groupY + groupH * 0.5f));
+    const float groupRight = r.bb.Max.x - t.space.md - actionRoom;
+    const float groupLeft =
+        (under || bare) ? std::min(r.bb.Min.x + t.space.md, groupRight) : r.controlLeft;
+    const ImRect group(ImVec2(groupLeft, groupY - groupH * 0.5f),
+                       ImVec2(groupRight, groupY + groupH * 0.5f));
+    // The cells share out the well itself, which ends a little short of the row's own padding.
+    cellW = group.GetWidth() / static_cast<float>(count);
 
     // A recessed well holding a raised glass pill, so selection shows by
     // elevation rather than accent.
@@ -1648,7 +1920,21 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
                    names[i], nullptr, active ? TextWeight::Semibold : TextWeight::Regular);
     }
 
+    DrawRowAction(r, groupY);
     return changed;
+}
+
+bool SegmentedFits(const char* const* names, int count) {
+    const Theme& t = T();
+    if (count <= 0 || !names) return false;
+    float widest = 0.f;
+    for (int i = 0; i < count; ++i) {
+        widest = std::max(widest,
+                          MeasureText(t.type.small, Tr(names[i]), nullptr, TextWeight::Semibold).x);
+    }
+    const float cell = (ImGui::GetContentRegionAvail().x - t.space.md * 2.f - RowActionRoom()) /
+                       static_cast<float>(count);
+    return widest + t.space.md <= cell;
 }
 
 float SegmentedFieldWidth(const char* const* names, int count) {
@@ -1715,9 +2001,11 @@ float DropdownIconWidth() {
     return t.type.body * 1.1f + t.space.sm;
 }
 
+// `keyOpens` false leaves Enter on the focus ring to the caller, like a row that ends with a
+// button.
 bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
                 const char* const* names, int count, const char* tooltip, IconRef icon = {},
-                ImU32 iconTint = 0) {
+                ImU32 iconTint = 0, bool keyOpens = true) {
     // The clamp below is UB with count == 0, and names[0] is read after it.
     if (count <= 0 || !names || !value) return false;
 
@@ -1729,7 +2017,9 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
     if (count > 0) names = translated.data();
 
     bool hovered = false, held = false;
-    const bool clicked = SubControl(field, SubId(id, 8), &hovered, &held) || focus::Pressed(id);
+    const bool clicked =
+        SubControl(field, SubId(id, 8), &hovered, &held) ||
+        (keyOpens ? focus::Pressed(id) : g_rowFocused && focus::OptionsPressed());
 
     // `hovered`, not IsItemHovered. The open popup submits its own items after
     // this, which changes the last item.
@@ -1943,24 +2233,34 @@ bool Dropdown(const char* label, int* value, const char* const* names, int count
     // label keeps half the row, and so does a locked one for its reason.
     // BeginRow adds lg and the field ends md short of the row, hence the difference.
     const float rowW = ImGui::GetContentRegionAvail().x;
+    const float actionRoom = RowActionRoom();
     const float labelW = RowIconRoom(t.type.h2) +
                          MeasureText(t.type.h2, TrLabel(label).c_str(), nullptr, TextWeight::Medium).x;
-    const float spare = g_lockReason ? 0.f : rowW - labelW - t.space.lg * 2.f - t.space.sm - Px(1.f);
+    const float room = rowW - labelW - t.space.lg * 2.f - t.space.sm - Px(1.f) - actionRoom;
+    const float spare = g_lockReason ? 0.f : room;
+    // In a narrow row the label keeps its room and the field takes what's left of it.
+    const float least = std::min(Px(180.f), std::max(room, Px(96.f)));
     const float fieldW = std::clamp(
-        DropdownFieldWidth(names[std::clamp(*value, 0, count - 1)]) - (t.space.lg - t.space.md), Px(180.f),
-        std::max({Px(180.f), rowW * 0.5f, spare}));
-    const float height = RowHeight(false);
+        DropdownFieldWidth(names[std::clamp(*value, 0, count - 1)]) - (t.space.lg - t.space.md), least,
+        std::max({least, rowW * 0.5f - actionRoom, spare}));
+    const char* help = nullptr;
+    const float height = HelpedRowHeight(fieldW + actionRoom, help);
 
     Row r;
-    if (!BeginRow(label, height, fieldW, r, /*clickableRow=*/false)) return false;
+    if (!BeginRow(label, height, fieldW + actionRoom, r, /*clickableRow=*/false)) return false;
+    r.help = help;
 
     RowLabel(r, label, 1.f);
 
+    const float cy = r.bb.GetCenter().y;
     const float fieldH = ControlHeight() * 0.92f;
-    const ImRect field(ImVec2(r.controlLeft, r.bb.GetCenter().y - fieldH * 0.5f),
-                       ImVec2(r.bb.Max.x - t.space.md, r.bb.GetCenter().y + fieldH * 0.5f));
+    const ImRect field(ImVec2(r.controlLeft, cy - fieldH * 0.5f),
+                       ImVec2(r.bb.Max.x - t.space.md - actionRoom, cy + fieldH * 0.5f));
 
-    return DropdownAt(r.id, r.dl, field, value, names, count, /*tooltip=*/nullptr);
+    const bool changed = DropdownAt(r.id, r.dl, field, value, names, count, /*tooltip=*/nullptr, {},
+                                    0, /*keyOpens=*/g_rowAction.Empty());
+    DrawRowAction(r, cy);
+    return changed;
 }
 
 bool DropdownField(const char* id, int* value, const char* const* names, int count, float width,
@@ -2038,6 +2338,7 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
     const float height = ControlHeight();
 
     ImGuiWindow* w = ImGui::GetCurrentWindow();
+    g_rowFocused = false;
     if (w->SkipItems) return false;
 
     // We draw the label above the field. InputText would draw it to the right of
@@ -2071,7 +2372,7 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
     ImDrawList* dl = w->DrawList;
 
     const ImGuiID id = w->GetID(label);
-    focus::Item(id, pos, pos + size, focus::Kind::Field);
+    g_rowFocused = focus::Item(id, pos, pos + size, focus::Kind::Field);
     const bool active = ImGui::GetActiveID() == id;
     const float focusT = Ease::OutCubic(Anim::To(SubId(id, 0), active ? 1.f : 0.f, t.motion.fast));
     // Check the hovered window too. A bare rect test says yes when a popup or
@@ -2168,6 +2469,16 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
     // BeginRow. ItemSize, not Dummy, so IsItemHovered still means the field.
     // Unlabelled fields are inline ones that lay themselves out.
     if (visibleEnd != label) {
+        // The help goes under the field, where a form puts it. A locked field shows its reason
+        // over the field instead.
+        if (g_rowHelp && !g_lockReason) {
+            const char* help = Tr(g_rowHelp);
+            WrappedText(dl, help, t.type.small, ImVec2(pos.x, w->DC.CursorPos.y), size.x,
+                        t.color.inkFaint, TextWeight::Regular, kDescLeading);
+            ImGui::ItemSize(
+                ImVec2(0.f, WrappedTextHeight(help, t.type.small, size.x, kDescLeading)));
+            g_rowHelpShown = true;
+        }
         ImGui::ItemSize(ImVec2(0.f, RowGapExtra()));
         NoteTrailingGap(T().space.md);
     }

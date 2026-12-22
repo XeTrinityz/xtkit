@@ -261,12 +261,16 @@ namespace xt::novus
             ImGuiID id = 0;
         };
 
+        // Whether the ring is on a chip or an entry this frame, so the reset key knows it's the list's to take.
+        bool ringOnList = false;
+
         Pressed Hit(const char* id, ImVec2 min, ImVec2 size)
         {
             ImGui::SetCursorScreenPos(min);
             Pressed result;
             result.id = ImGui::GetID(id);
             result.focused = focus::Item(result.id, min, ImVec2(min.x + size.x, min.y + size.y), focus::Kind::Body);
+            ringOnList = ringOnList || result.focused;
             result.keyed = focus::Pressed(result.id);
             result.clicked = ImGui::InvisibleButton(id, size);
             result.hovered = ImGui::IsItemHovered();
@@ -343,12 +347,17 @@ namespace xt::novus
 
             const int categories = static_cast<int>(browser.categories.size());
             const auto nameOf = [&](int which) { return which < 0 ? std::string("All") : CategoryOf(browser, which)->name; };
+            // A category with nothing in it leads to an empty list, so it's left out unless it's the one picked.
+            const auto listed = [&](int which) {
+                return which < 0 || browser.CountIn(which) > 0 || browser.Category() == which;
+            };
             std::vector<float> widths;
             float total = 0.0f;
             for (int which = -1; which < categories; ++which)
             {
-                widths.push_back(ChipWidth(nameOf(which), browser.CountIn(which)));
-                total += widths.back() + gap;
+                widths.push_back(listed(which) ? ChipWidth(nameOf(which), browser.CountIn(which)) : 0.0f);
+                if (listed(which))
+                    total += widths.back() + gap;
             }
             const auto moreName = [&](int which) { return std::format("{}  {}", nameOf(which), browser.CountIn(which)); };
             if (total - gap > room)
@@ -358,7 +367,8 @@ namespace xt::novus
                 room = strip - Px(MoreWidth) - gap;
                 float end = 0.0f;
                 for (int which = -1; which <= browser.Category(); ++which)
-                    end += widths[static_cast<size_t>(which + 1)] + gap;
+                    if (listed(which))
+                        end += widths[static_cast<size_t>(which + 1)] + gap;
                 if (end - gap > room && browser.Category() >= 0)
                     room = std::max(std::min(room, strip - gap - DropdownFieldWidth(moreName(browser.Category()).c_str())),
                         widths.front());
@@ -366,8 +376,11 @@ namespace xt::novus
 
             float x = origin.x;
             std::vector<int> rest;
-            for (int which = -1; which < categories; ++which)
+            // One category is the whole list, so All and its one chip would only say the same thing twice.
+            for (int which = -1; which < categories && categories > 1; ++which)
             {
+                if (!listed(which))
+                    continue;
                 const float chipW = widths[static_cast<size_t>(which + 1)];
                 if (!rest.empty() || x + chipW - origin.x > room)
                 {
@@ -562,7 +575,8 @@ namespace xt::novus
                 return static_cast<float>(count) * columnW + (chip && category ? chipW + t.space.md : 0.0f) +
                        (tagW > 0.0f ? tagW + t.space.md : 0.0f);
             };
-            bool chip = category != nullptr && !browser.Grouped();
+            // Only under All of several categories. With one picked, every row's chip would say the same.
+            bool chip = category != nullptr && !browser.Grouped() && browser.categories.size() > 1 && browser.Category() < 0;
             if (used(columns, chip) + nameFull > room)
                 chip = false;
             while (columns > 0 && used(columns, chip) + nameNeed > room)
@@ -742,10 +756,13 @@ namespace xt::novus
             if (shown.empty())
             {
                 ImGui::SetCursorScreenPos(origin);
-                if (browser.Entries().empty())
+                if (const std::string why = browser.Blocked(); !why.empty())
+                    EmptyState(icons::Lock, "Locked", why.c_str());
+                else if (browser.Entries().empty())
                     EmptyState(icons::Info, "Nothing here yet", "The list hasn't come in from the game yet.");
-                else
-                    EmptyState(icons::Search, "Nothing matches", "Try a shorter word, or pick All.");
+                // One press for the search, the category and the filter, the same as Clear on a pad.
+                else if (EmptyState(icons::Search, "Nothing matches", "Try a shorter word, or pick All.", "Show Everything"))
+                    browser.ClearFilters();
             }
 
             OverlayScrollbar();
@@ -823,8 +840,81 @@ namespace xt::novus
             ImGui::Dummy(ImVec2(width, y - gap));
         }
 
+        // A choice for the whole list, like where a given item goes, on one line over the buttons it changes: its name
+        // on the left and the choice on the right. Segments when every option fits beside the name, so one click
+        // changes it, and a list when not. Its help shows when the pointer rests on the line.
+        void DrawPick(xt::Choice& pick, float width)
+        {
+            const Theme& t = T();
+            pick.Sync();
+            if ((pick.hidden && pick.hidden()) || pick.Options().empty())
+                return;
+            const panels::IdScope scope(pick.Id());
+            const std::string reason = pick.Blocked();
+            std::vector<const char*> names;
+            // The list is as wide as its longest option, so it doesn't move when another is picked.
+            float listW = 0.0f;
+            for (const std::string& option : pick.Options())
+            {
+                names.push_back(option.c_str());
+                listW = std::max(listW, DropdownFieldWidth(option.c_str()));
+            }
+            const int count = static_cast<int>(names.size());
+            const float gap = t.space.sm;
+            const float nameW = MeasureText(t.type.small, pick.Label().c_str()).x;
+            const float segmentsW = SegmentedFieldWidth(names.data(), count);
+            const bool segments = count <= 4 && nameW + gap + segmentsW <= width;
+            // A long name keeps two fifths of the line and the list takes the rest.
+            const float controlW = segments ? segmentsW : std::min(listW, width - gap - std::min(nameW, width * 0.4f));
+            const float controlH = segments ? ControlHeight() * 0.84f : FieldHeight();
+            const float lineH = ControlHeight();
+
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const int first = reason.empty() ? 0 : DimBegin();
+            FaintOnRow(pick.Label().c_str(), width - gap - controlW);
+            ImGui::SetCursorScreenPos(ImVec2(at.x + width - controlW, at.y + std::round((lineH - controlH) * 0.5f)));
+            int index = pick.Index();
+            const bool changed = segments ? SegmentedField("##pick", &index, names.data(), count)
+                                          : DropdownField("##pick", &index, names.data(), count, controlW);
+            if (!reason.empty())
+                DimEnd(first, LockedAlpha);
+            if (changed && reason.empty())
+                pick.Pick(index);
+            ImGui::SetCursorScreenPos(at);
+            ImGui::Dummy(ImVec2(width, lineH));
+            const std::string& tip = reason.empty() ? pick.Help() : reason;
+            if (!tip.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                Tooltip(tip.c_str());
+        }
+
+        // No scrollbar in the detail pane, since it takes room the text needs. The wheel scrolls, and a fade at either
+        // edge of the current window says there's more.
+        void ScrollFades(float pad)
+        {
+            const Theme& t = T();
+            ImGuiWindow* w = ImGui::GetCurrentWindow();
+            const float fade = Px(28.0f);
+            const ImRect r = w->InnerRect;
+            ImDrawList* fl = w->DrawList;
+            // The ground behind the panel darkens on the way down, so each edge fades to its own shade.
+            const auto edge = [&](ImU32 ground, bool under) {
+                const ImU32 solid = Col::Alpha(ground, 0.95f);
+                const ImU32 clear = Col::Alpha(ground, 0.0f);
+                const float left = r.Min.x + pad;
+                const float right = r.Max.x - pad;
+                if (under)
+                    fl->AddRectFilledMultiColor(ImVec2(left, r.Max.y - fade), ImVec2(right, r.Max.y), clear, clear, solid, solid);
+                else
+                    fl->AddRectFilledMultiColor(ImVec2(left, r.Min.y), ImVec2(right, r.Min.y + fade), solid, solid, clear, clear);
+            };
+            if (w->Scroll.y > 0.5f)
+                edge(Col::Mix(t.color.surfaceAlt, t.color.card, 0.5f), false);
+            if (w->Scroll.y < w->ScrollMax.y - 0.5f)
+                edge(Col::Mix(t.color.surfaceAlt, t.color.veil, 0.4f), true);
+        }
+
         // The selected entry: big art, name, detail, category, the numbers, the about text, then what it can do.
-        void DrawDetail(Browser& browser, ImVec2 size, bool wide, RowDrawer row, ButtonDrawer button)
+        void DrawDetail(Browser& browser, ImVec2 size, bool wide, RowDrawer row, ButtonDrawer button, RowsDrawer more)
         {
             const Theme& t = T();
             const ImVec2 min = ImGui::GetCursorScreenPos();
@@ -833,7 +923,13 @@ namespace xt::novus
             if (!entry)
             {
                 ImGui::BeginChild("##detail", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-                EmptyState(IconRef(Icon::Package), "Pick something first", "Its picture, numbers and actions show here.");
+                const std::string why = browser.Blocked();
+                const std::string& help = browser.Help();
+                if (!why.empty())
+                    EmptyState(icons::Lock, "Locked", why.c_str());
+                else
+                    EmptyState(IconRef(Icon::Package), "Pick something first",
+                        help.empty() ? "Its picture, numbers and actions show here." : help.c_str());
                 ImGui::EndChild();
                 return;
             }
@@ -841,7 +937,14 @@ namespace xt::novus
             // height is last frame's, measured as they're drawn.
             ImGuiStorage* store = ImGui::GetStateStorage();
             const ImGuiID actionsKey = ImGui::GetID("##detailactionsheight");
-            const float actionsH = std::min(store->GetFloat(actionsKey, Px(140.0f)), size.y * 0.6f);
+            const float actionsNeed = store->GetFloat(actionsKey, Px(140.0f));
+            const float actionsH = std::min(actionsNeed, size.y * 0.66f);
+            // An entry with many rows of its own scrolls them under its actions. Each entry starts at the top, where
+            // its main action is.
+            const bool actionsScroll = actionsNeed > actionsH + 0.5f;
+            const ImGuiID shownKey = ImGui::GetID("##detailentry");
+            const bool another = store->GetInt(shownKey, 0) != IdOf(*entry);
+            store->SetInt(shownKey, IdOf(*entry));
             ImGui::BeginChild("##detail", ImVec2(size.x, size.y - actionsH), ImGuiChildFlags_None,
                 ImGuiWindowFlags_NoScrollbar);
 
@@ -853,7 +956,7 @@ namespace xt::novus
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const std::string locked = browser.Locked();
 
-            const browse::Category* category = CategoryOf(browser, entry->category);
+            const browse::Category* category = browser.categories.size() > 1 ? CategoryOf(browser, entry->category) : nullptr;
             const auto gapBelow = [](float height) {
                 ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + height);
             };
@@ -909,29 +1012,7 @@ namespace xt::novus
             Spacer(pad);
             PopColumnWidth();
             ImGui::Unindent(pad);
-            // No scrollbar, since it takes room the text needs. The wheel scrolls, and a fade at either edge says
-            // there's more.
-            {
-                ImGuiWindow* w = ImGui::GetCurrentWindow();
-                const float fade = Px(28.0f);
-                const ImRect r = w->InnerRect;
-                ImDrawList* fl = w->DrawList;
-                // The ground behind the panel darkens on the way down, so each edge fades to its own shade.
-                const auto edge = [&](ImU32 ground, bool under) {
-                    const ImU32 solid = Col::Alpha(ground, 0.95f);
-                    const ImU32 clear = Col::Alpha(ground, 0.0f);
-                    const float left = r.Min.x + pad;
-                    const float right = r.Max.x - pad;
-                    if (under)
-                        fl->AddRectFilledMultiColor(ImVec2(left, r.Max.y - fade), ImVec2(right, r.Max.y), clear, clear, solid, solid);
-                    else
-                        fl->AddRectFilledMultiColor(ImVec2(left, r.Min.y), ImVec2(right, r.Min.y + fade), solid, solid, clear, clear);
-                };
-                if (w->Scroll.y > 0.5f)
-                    edge(Col::Mix(t.color.surfaceAlt, t.color.card, 0.5f), false);
-                if (w->Scroll.y < w->ScrollMax.y - 0.5f)
-                    edge(Col::Mix(t.color.surfaceAlt, t.color.veil, 0.4f), true);
-            }
+            ScrollFades(pad);
             ImGui::EndChild();
 
             // Straight under the info, inside the panel.
@@ -940,26 +1021,48 @@ namespace xt::novus
             ImGui::GetWindowDrawList()->AddLine(ImVec2(split.x + pad, split.y), ImVec2(split.x + size.x - pad, split.y),
                 t.color.strokeSoft, 1.0f);
             ImGui::BeginChild("##detailactions", ImVec2(size.x, actionsH), ImGuiChildFlags_None,
-                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                ImGuiWindowFlags_NoScrollbar | (actionsScroll ? 0 : ImGuiWindowFlags_NoScrollWithMouse));
+            if (another)
+                ImGui::SetScrollY(0.0f);
             ImGui::Indent(pad);
             PushColumnWidth(inner);
             const float top = ImGui::GetCursorPosY();
             Spacer(t.space.md);
-            if (!locked.empty())
-                DrawLock(locked, inner);
+            // The browser's own lock comes before the entry's, and says why where the buttons would be.
+            const std::string blocked = browser.Blocked();
+            if (!blocked.empty() || !locked.empty())
+                DrawLock(blocked.empty() ? locked : blocked, inner);
             else
             {
                 if (browser.amount)
                     row(browser.amount);
+                // How many, then where or how, then the button that does it.
+                for (xt::Choice* pick : browser.picks)
+                    DrawPick(*pick, inner);
+                if (!browser.picks.empty())
+                    Spacer(t.space.xs);
                 if (browser.run)
                     button(browser.run, inner);
                 if (browser.runSecond)
                     button(browser.runSecond, inner);
             }
+            // The entry's own rows come after its actions, as they do behind More on a pad. They lock themselves, so
+            // they show for a locked entry too.
+            if (const std::vector<Feature*> rows = browser.More(); !rows.empty())
+            {
+                Spacer(t.space.md);
+                if (more)
+                    more(rows);
+                else
+                    for (Feature* each : rows)
+                        row(each);
+            }
             Spacer(t.space.md);
             store->SetFloat(actionsKey, ImGui::GetCursorPosY() - top);
             PopColumnWidth();
             ImGui::Unindent(pad);
+            if (actionsScroll)
+                ScrollFades(pad);
             ImGui::EndChild();
         }
 
@@ -1066,9 +1169,15 @@ namespace xt::novus
 
     void DrawBrowser(Browser& browser, ImVec2 size, RowDrawer row, ButtonDrawer button)
     {
+        DrawBrowser(browser, size, row, button, nullptr);
+    }
+
+    void DrawBrowser(Browser& browser, ImVec2 size, RowDrawer row, ButtonDrawer button, RowsDrawer more)
+    {
         const Theme& t = T();
         const panels::IdScope scope(browser.Id());
         const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ringOnList = false;
         DrawToolbar(browser, size.x);
         Spacer(t.space.md);
 
@@ -1080,7 +1189,10 @@ namespace xt::novus
         const bool wide = Textured(browser);
         const bool run = DrawEntries(browser, ImVec2(listW, height), wide);
         ImGui::SetCursorScreenPos(ImVec2(origin.x + listW + t.space.lg, top));
-        DrawDetail(browser, ImVec2(detailW, height), wide, row, button);
+        DrawDetail(browser, ImVec2(detailW, height), wide, row, button, more);
+        // Del with the ring on the list clears the search, the category and the filter, like the pad's reset there.
+        if (ringOnList && focus::ResetPressed())
+            browser.ClearFilters();
 
         // A double click or Enter runs the main action, asking first when it asks.
         xt::Button* primary = browser.run;
@@ -1095,8 +1207,10 @@ namespace xt::novus
             else
                 ModalOpen("##run");
         }
-        if (ConfirmModal("##run", primary->Label().c_str(), primary->confirm.c_str(), primary->Label().c_str(), true) ==
-            ModalResult::Confirm)
+        // The same question, in the same colour, as pressing the button itself.
+        const ModalResult answer = ConfirmModal("##run", primary->Label().c_str(), primary->confirm.c_str(),
+            primary->Label().c_str(), primary->danger);
+        if (answer == ModalResult::Confirm)
             primary->Press();
     }
 }

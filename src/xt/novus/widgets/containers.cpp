@@ -1923,21 +1923,35 @@ void KeyValue(const char* key, const char* value, ImU32 valueColor) {
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     if (w->SkipItems) return;
 
-    const float height = KeyValueHeight();
-    const ImVec2 size(ImGui::GetContentRegionAvail().x, height);
+    const float lineH = KeyValueHeight();
     const ImVec2 pos = w->DC.CursorPos;
     ImDrawList* dl = w->DrawList;
+    const float width = ImGui::GetContentRegionAvail().x;
 
     // Measured at the drawn weight. Measured Regular, a right-aligned value overruns its
     // room and loses its last glyph at a scrolling body's clip edge.
     const float valueW =
         value ? MeasureText(t.type.small, value, nullptr, TextWeight::Medium).x : 0.f;
-    const float cy = pos.y + height * 0.5f - t.type.small * 0.5f;
     const float iconRoom = RowIconRoom(t.type.small);
+    const float textRoom = width - valueW - t.space.md - iconRoom;
+
+    // The row's help goes on a second line under the key when it fits whole. The key then steps
+    // up one ink so the two lines don't read as one sentence.
+    const char* help = RowHelpText();
+    if (help && MeasureText(t.type.small, help).x > textRoom) help = nullptr;
+    if (help) RowHelpDrawn();
+    const float height = lineH + (help ? t.type.small + Px(2.f) : 0.f);
+    const ImVec2 size(width, height);
+    const float keyY = pos.y + lineH * 0.5f - t.type.small * 0.5f;
+    const float cy = pos.y + height * 0.5f - t.type.small * 0.5f;
 
     DrawRowIcon(dl, ImVec2(pos.x, pos.y + height * 0.5f), t.type.small, t.color.inkFaint);
-    DrawStringClipped(dl, t.type.small, ImVec2(pos.x + iconRoom, cy), t.color.inkFaint, key,
-                      size.x - valueW - t.space.md - iconRoom);
+    DrawStringClipped(dl, t.type.small, ImVec2(pos.x + iconRoom, keyY),
+                      help ? t.color.inkMute : t.color.inkFaint, key, textRoom);
+    if (help) {
+        DrawString(dl, t.type.small, ImVec2(pos.x + iconRoom, pos.y + lineH - Px(3.f)),
+                   t.color.inkFaint, help);
+    }
 
     if (value) {
         DrawString(dl, t.type.small, ImVec2(pos.x + size.x - valueW, cy),

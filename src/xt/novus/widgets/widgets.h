@@ -110,6 +110,13 @@ bool CopyButton(const char* id, const char* text, const char* tooltip = nullptr,
 bool Toggle(const char* label, bool* value, const char* description = nullptr,
             bool* expanded = nullptr);
 
+// A row that only opens what's under it, like a part's own options. The label with its
+// `description` under it, a `value` on the right such as what's fitted, and a caret. A press
+// flips `*open`, and from the focus ring Left shuts it and Right opens it. Returns true when
+// it changed. Draw what it opens after it, inside a Disclosure.
+bool DisclosureRow(const char* label, bool* open, const char* description = nullptr,
+                   const char* value = nullptr);
+
 // The switch on its own, for widgets doing their own layout. Colours follow `on` and the thumb
 // follows `slide`, which overshoots. Passing the same value for both just drops the overshoot.
 void DrawSwitch(ImDrawList* dl, ImVec2 min, ImVec2 max, float on, float slide);
@@ -128,7 +135,8 @@ bool SliderFloat(const char* label, float* value, float lo, float hi,
 // true and commit when it goes false, or the track moves under the pointer.
 [[nodiscard]] bool SliderHeld();
 
-// Whether the last row submitted has the keyboard focus ring. Read it right after the row.
+// Whether the last row, button or labelled text field submitted has the keyboard focus ring.
+// Read it right after it.
 [[nodiscard]] bool RowFocused();
 
 // Locks the settings rows drawn between the two calls. Each keeps its label at
@@ -136,6 +144,9 @@ bool SliderFloat(const char* label, float* value, float lo, float hi,
 // its control. The caller still drops the changes.
 void RowLockBegin(const char* reason);
 void RowLockEnd();
+// Whether a row since the last RowLockBegin had to cut its reason short, so the caller can
+// show it whole another way.
+[[nodiscard]] bool RowLockCut();
 
 // Leads the settings rows drawn between the two calls with a picture, like an item's own art,
 // in the ink of the row's label. With `keepRoom` a row with no picture leaves the same room, so
@@ -149,6 +160,42 @@ void RowIconEnd();
 // after the label.
 [[nodiscard]] float RowIconRoom(float size);
 void DrawRowIcon(ImDrawList* dl, ImVec2 pos, float size, ImU32 col);
+
+// Puts `help` under the label of the settings rows drawn between the two calls, for the rows
+// that take no description of their own: a slider, a dropdown, a labelled text field and a
+// KeyValue. A slider or a dropdown only shows it when it fits in two lines beside the control.
+// RowHelpEnd says whether the last row showed it, so the caller can put it in a tooltip when
+// it didn't.
+void RowHelpBegin(const char* help);
+bool RowHelpEnd();
+
+// For a widget that draws a row's label itself. The help to show with it, translated, or null
+// outside RowHelpBegin and in a locked row. Call RowHelpDrawn when it was shown.
+[[nodiscard]] const char* RowHelpText();
+void RowHelpDrawn();
+
+// Ends the Dropdown and Segmented rows drawn between the two calls with a square button
+// holding `icon`, for a row whose value is what the button acts on, like a choice that runs.
+// Enter on the row presses it too, in place of what the row does with Enter. RowActionEnd
+// says whether it was pressed. `since` and `failed` are PressPulse's, for the button. `busy`
+// spins in place of the icon while the row's job runs, and the button can't be pressed.
+void RowActionBegin(IconRef icon, const char* tooltip = nullptr, float since = -1.f, bool failed = false,
+                    bool busy = false);
+bool RowActionEnd();
+
+// The next Button spins where its value goes, for a job that's still running. The label keeps
+// its place, so nothing moves when the spinner comes and goes.
+void ButtonBusy();
+
+// For the next slider: its typed box opens with `seed`, the value as the row shows it, and what
+// was typed goes through `parse`. Nothing from `parse` leaves the value alone. Both only have to
+// live until the slider is drawn. A null or empty `seed` opens with the bare number.
+void SliderTyped(const char* seed, const std::function<std::optional<float>(std::string_view)>* parse);
+
+// Answers a press on the last item: a wash and an edge over it that fade out in under a second.
+// `since` is the seconds since it ran, and negative draws nothing. `failed` puts the edge in the
+// warning colour, for a result that couldn't act.
+void PressPulse(float since, bool failed = false);
 
 // `fmt` is a printf pattern for the readout with its unit, like "%d ms". The edit box still takes
 // a bare integer. Null means "%d".
@@ -178,6 +225,10 @@ bool ColorPicker(const char* id, float rgba[4], bool hasAlpha, const char* note 
 // Toggle's. Put a caveat about the row there rather than in a caption after it.
 bool Segmented(const char* label, int* value, const char* const* names, int count,
                const char* description = nullptr);
+
+// Whether a Segmented row drawn here can show every name whole, beside its label or under it.
+// When it can't, like four long names in a narrow pane, use Dropdown.
+[[nodiscard]] bool SegmentedFits(const char* const* names, int count);
 
 // The same choice with no row around it, `SegmentedFieldWidth` wide, like in a card's header band. Left, Right and Enter
 // work on it from the focus ring.
@@ -550,9 +601,14 @@ void Spinner(float radius = 0.f);
 
 // The same, positioned by its centre, for widgets doing their own layout.
 void DrawSpinner(ImDrawList* dl, ImVec2 centre, float radius);
+// In `colour` and not the accent, for a spinner on an accent ground.
+void DrawSpinner(ImDrawList* dl, ImVec2 centre, float radius, ImU32 colour);
 
 // What a panel shows when it has nothing to show, so an empty region reads as a state.
 void EmptyState(IconRef icon, const char* title, const char* body = nullptr);
+// The same with a button under the words, for the one thing that gets out of the state. True
+// when it's pressed.
+bool EmptyState(IconRef icon, const char* title, const char* body, const char* action);
 
 // Scrolling
 
@@ -719,5 +775,8 @@ void WrappedTextCentred(ImDrawList* dl, const char* text, float size, ImVec2 pos
 // Tooltip in the kit's own chrome. `wrapWidth` of 0 is the default narrow column. Pass a wider
 // one for a paragraph, like a CardAbout description.
 void Tooltip(const char* text, float wrapWidth = 0.f);
+
+// The same tooltip under a rect instead of at the pointer, for what the keyboard ring is on.
+void TooltipAt(const char* text, ImVec2 min, ImVec2 max, float wrapWidth = 0.f);
 
 }  // namespace xt::novus
