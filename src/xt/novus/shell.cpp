@@ -613,7 +613,17 @@ namespace xt::novus
             return;
         pageStates.resize(catalog::Pages().size());
         activePage = page;
-        pageStates[static_cast<size_t>(page)].tab = tab;
+        if (tab >= 0)
+            pageStates[static_cast<size_t>(page)].tab = tab;
+    }
+
+    bool Where(int& page, int& tab)
+    {
+        if (activePage < 0 || activePage >= static_cast<int>(pageStates.size()))
+            return false;
+        page = activePage;
+        tab = pageStates[static_cast<size_t>(activePage)].tab;
+        return true;
     }
 
     bool Frame(bool open)
@@ -628,10 +638,12 @@ namespace xt::novus
         pageStates.resize(pages.size());
         activePage = std::clamp(activePage, 0, std::max(0, static_cast<int>(pages.size()) - 1));
 
-        // Only keys pressed with the pointer on and the game in front are the menu's.
+        // Only presses with the game in front are the menu's, and keys only with the pointer on. A pad's always are.
         auto actions = input::TakeActions();
-        if (!input::CursorMode() || !input::Focused())
+        if (!input::Focused())
             actions.clear();
+        else if (!input::CursorMode())
+            std::erase_if(actions, [](const input::Press& press) { return !press.pad; });
         focus::Begin(actions);
         for (const auto& press : actions)
             if (press.action == input::Action::PrevTab || press.action == input::Action::NextTab)

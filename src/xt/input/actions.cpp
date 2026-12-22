@@ -16,6 +16,7 @@ namespace xt::input
         constexpr ULONGLONG MouseWindowMs = 300;
 
         bool repeating = false;
+        bool repeatPad = false;
         Action repeatAction = Action::Up;
         ULONGLONG repeatAt = 0;
         std::atomic<int> travelled = 0;
@@ -83,12 +84,13 @@ namespace xt::input
         return front && GetWindowThreadProcessId(front, &process) && process == GetCurrentProcessId();
     }
 
-    void Hold(Action direction, bool held)
+    void Hold(Action direction, bool held, bool pad)
     {
         std::scoped_lock guard(lock);
         if (held)
         {
             repeating = true;
+            repeatPad = pad;
             repeatAction = direction;
             repeatAt = GetTickCount64() + RepeatDelayMs;
         }
@@ -102,7 +104,7 @@ namespace xt::input
         const ULONGLONG now = GetTickCount64();
         if (!repeating || now < repeatAt)
             return;
-        actions.push_back(Press{repeatAction, true});
+        actions.push_back(Press{repeatAction, true, repeatPad});
         repeatAt = now + RepeatRateMs;
     }
 
@@ -111,10 +113,10 @@ namespace xt::input
         return lastDevice;
     }
 
-    void Push(Action action, bool repeat)
+    void Push(Action action, bool repeat, bool pad)
     {
         std::scoped_lock guard(lock);
-        actions.push_back(Press{action, repeat});
+        actions.push_back(Press{action, repeat, pad});
     }
 
     void PushWheel(float notches)

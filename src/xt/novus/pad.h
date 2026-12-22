@@ -10,4 +10,6 @@ namespace xt::novus::pad
     bool Frame(bool open);
     // Puts the sheet on a page's tab, by index, as if the player had stepped in from the top.
     void Show(int page, int tab);
+    // Where the menu is, for the other layout to pick up. False on the page list. A tab of -1 is a page's tab list.
+    bool Where(int& page, int& tab);
 }

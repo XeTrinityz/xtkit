@@ -201,16 +201,17 @@ namespace xt::input::pad
             }
 
             const bool open = input::MenuOpen();
-            // The keyboard and mouse layout has no use for a pad, so the game keeps it there.
-            driving = open && focused && !input::KeyboardLayout();
+            // The pad drives the menu in either layout. In the keyboard and mouse one it moves the same focus ring the
+            // arrow keys do, so a pad never gets stranded, like after picking that layout on the welcome.
+            driving = open && focused;
             for (const auto& [button, action] : Presses)
             {
                 const bool direction = (button & Directions) != 0;
                 if (driving && (pressed & button))
                 {
-                    input::Push(action);
+                    input::Push(action, false, true);
                     if (direction)
-                        input::Hold(action, true);
+                        input::Hold(action, true, true);
                 }
                 if (direction && (released & button))
                     input::Hold(action, false);

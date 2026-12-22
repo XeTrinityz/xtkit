@@ -39,6 +39,8 @@ namespace xt::input
         Action action;
         // A held key repeating. Some moves only happen on a fresh press.
         bool repeat = false;
+        // From a pad. The keyboard and mouse layout takes these even with its pointer off.
+        bool pad = false;
     };
 
     struct Pointer
@@ -50,10 +52,10 @@ namespace xt::input
         bool released = false;
     };
 
-    void Push(Action action, bool repeat = false);
+    void Push(Action action, bool repeat = false, bool pad = false);
     // A direction went down or came back up. While it's held, Tick repeats it after 400 ms and then every 90 ms, the
     // same for a key, a D-pad and a stick.
-    void Hold(Action direction, bool held);
+    void Hold(Action direction, bool held, bool pad = false);
     // Once per frame on the render thread.
     void Tick();
     void SetLastDevice(Device device);

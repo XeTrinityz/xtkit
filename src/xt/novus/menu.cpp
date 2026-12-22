@@ -95,6 +95,21 @@ namespace xt::novus::menu
         // use can fade out.
         input::TakePointer(input::Window());
         const bool desk = input::KeyboardLayout();
+        // A switch of layout, like Auto following the device, carries on where the other one was.
+        static bool wasDesk = desk;
+        if (desk != wasDesk)
+        {
+            int page = 0;
+            int tab = 0;
+            if (wasDesk ? xt::novus::Where(page, tab) : pad::Where(page, tab))
+            {
+                if (desk)
+                    xt::novus::Show(page, tab);
+                else if (tab >= 0)
+                    pad::Show(page, tab);
+            }
+            wasDesk = desk;
+        }
         xt::novus::Frame(open && desk);
         pad::Frame(open && !desk);
         Notify::Draw();

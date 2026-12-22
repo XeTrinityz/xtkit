@@ -8,4 +8,6 @@ namespace xt::novus
     bool Frame(bool open);
     // Puts the window on a page's tab, by index.
     void Show(int page, int tab);
+    // Where the menu is, for the other layout to pick up. A tab of -1 keeps the page's own.
+    bool Where(int& page, int& tab);
 }

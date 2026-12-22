@@ -1921,6 +1921,18 @@ namespace xt::novus::pad
         }
     }
 
+    bool Where(int& page, int& tab)
+    {
+        for (auto level = stack.rbegin(); level != stack.rend(); ++level)
+            if (level->kind == Kind::Tab || level->kind == Kind::Browse || level->kind == Kind::Page)
+            {
+                page = level->page;
+                tab = level->kind == Kind::Page ? -1 : level->tab;
+                return true;
+            }
+        return false;
+    }
+
     void Show(int page, int tab)
     {
         const auto& pages = catalog::Pages();
