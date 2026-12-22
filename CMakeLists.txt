@@ -61,6 +61,7 @@ add_library(xtkit STATIC
     src/xt/render/host.cpp
     src/xt/render/present.cpp
     src/xt/ui/icons.cpp
+    src/xt/ui/gameart.cpp
     src/xt/ui/thumbs.cpp
 )
 add_library(xtkit::xtkit ALIAS xtkit)
@@ -69,7 +70,7 @@ target_include_directories(xtkit PUBLIC src)
 target_compile_options(xtkit PRIVATE /W4 /permissive- /utf-8 /MP $<$<CONFIG:Release>:/Zi>)
 target_compile_definitions(xtkit PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_definitions(xtkit PRIVATE XTKIT_VERSION="${PROJECT_VERSION}")
-target_link_libraries(xtkit PUBLIC imgui::imgui minhook::minhook nlohmann_json::nlohmann_json tomlplusplus::tomlplusplus d3d11 d3d12 dxgi dinput8 dxguid)
+target_link_libraries(xtkit PUBLIC imgui::imgui minhook::minhook nlohmann_json::nlohmann_json tomlplusplus::tomlplusplus d3d11 d3d12 dxgi dinput8 dxguid d3dcompiler)
 
 # The fonts are compiled in as byte arrays, so a mod has no loose files to ship.
 function(xtkit_embed name file)

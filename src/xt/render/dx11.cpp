@@ -6,6 +6,7 @@
 #include <imgui_impl_dx11.h>
 
 #include "xt/core/log.h"
+#include "xt/ui/gameart.h"
 
 namespace xt::render
 {
@@ -21,6 +22,8 @@ namespace xt::render
                     return false;
                 device->GetImmediateContext(&context);
                 initialized = ImGui_ImplDX11_Init(device, context);
+                if (initialized)
+                    ui::gameart::Start(device);
                 return initialized;
             }
 
@@ -73,6 +76,7 @@ namespace xt::render
 
             void Shutdown() override
             {
+                ui::gameart::Stop();
                 if (initialized)
                     ImGui_ImplDX11_Shutdown();
                 initialized = false;
