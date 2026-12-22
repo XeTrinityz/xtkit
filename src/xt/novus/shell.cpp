@@ -45,8 +45,6 @@ namespace xt::novus
 
         int activePage = 0;
         std::vector<PageState> pageStates;
-        // How long ago each row last ran, so a new result shows once as a toast.
-        std::unordered_map<const Feature*, float> lastSince;
         // A value being dragged on a slider that waits for release.
         std::unordered_map<const xt::Slider*, float> drafts;
         // What's typed into each text row, kept between frames.
@@ -100,17 +98,6 @@ namespace xt::novus
                     format += '%';
             }
             return format;
-        }
-
-        // A result a job flashed on its row shows as a toast, once.
-        void Toasts(const Feature* row)
-        {
-            const float since = row->SincePressed();
-            float& last = lastSince.try_emplace(row, std::numeric_limits<float>::infinity()).first->second;
-            if (since < last)
-                if (const std::string text = row->FlashText(); !text.empty())
-                    Notify::Info(row->Label() + ": " + text);
-            last = since;
         }
 
         void HelpTip(const std::string& text)
@@ -251,7 +238,6 @@ namespace xt::novus
                     if (choice->run && Button("Run", ButtonStyle::Secondary) && live)
                         choice->Press();
                 });
-                Toasts(row);
                 return;
             }
 
@@ -313,7 +299,6 @@ namespace xt::novus
             if (asks && ConfirmModal(confirmId.c_str(), button->Label().c_str(), button->confirm.c_str(),
                             button->Label().c_str(), button->danger) == ModalResult::Confirm)
                 button->Press();
-            Toasts(button);
         }
 
         void DrawCard(const catalog::Section& section, int index, float width, float fixedHeight, std::string_view query)

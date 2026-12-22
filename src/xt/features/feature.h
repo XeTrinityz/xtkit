@@ -36,6 +36,8 @@ namespace xt
         const std::string& Help() const;
         // For rows the player names, like a saved spot. Render thread.
         void SetLabel(std::string text);
+        // The label from any thread, for a row the player can rename.
+        std::string LabelCopy() const;
 
         virtual std::string ValueText() const;
         virtual void Step(int direction);
@@ -57,10 +59,12 @@ namespace xt
         // run anything.
         float SincePressed() const;
 
-        // Any thread. Shows the text where the row would say Done, like what a button's job found when it finished.
-        void Flash(std::string text);
+        // Any thread. What a button's job found when it finished, as a toast with the row's name, or Done for empty text.
+        // `failed` is for a job that couldn't act, like "No marker set", and shows as a warning.
+        void Flash(std::string text, bool failed = false);
         // What the row says in place of Done, or empty for Done itself.
         std::string FlashText() const;
+        bool FlashFailed() const;
 
         // Render thread, every frame the row is listed, so a row can take up what another thread handed it.
         virtual void Sync()
@@ -104,10 +108,14 @@ namespace xt
     private:
         std::string id;
         std::string label;
+        // Held while SetLabel writes the label and while Flash copies it from another thread. The menu reads it on the
+        // render thread, where SetLabel runs, so it needs none.
+        mutable std::mutex labelLock;
         std::string help;
         std::atomic<uint64_t> pressedAt = 0;
         mutable std::mutex flashLock;
         std::string flashText;
+        bool flashFailed = false;
     };
 
     class Toggle final : public Feature

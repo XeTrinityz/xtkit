@@ -12,7 +12,6 @@
 
 #include "xt/core/log.h"
 #include "xt/features/browser.h"
-#include "xt/toast.h"
 
 namespace sandbox::items
 {
@@ -116,7 +115,6 @@ namespace sandbox::items
         spawn->secondary = {"Give a Crate",
             [](const browse::Entry& entry, int) {
                 log::Info("sandbox: crate of {}", entry.name);
-                toast::Success("A crate of " + entry.name + " is on its way");
                 return std::string("Crate on its way");
             },
             1, "A crate holds 50. Your bag might not take them all.", "Fifty of it, in a crate."};

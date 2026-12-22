@@ -1,5 +1,6 @@
 #include "xt/features/feature.h"
 #include "xt/features/ticker.h"
+#include "xt/toast.h"
 
 #include <algorithm>
 #include <cassert>
@@ -58,8 +59,15 @@ namespace xt
         return help;
     }
 
+    std::string Feature::LabelCopy() const
+    {
+        std::scoped_lock guard(labelLock);
+        return label;
+    }
+
     void Feature::SetLabel(std::string text)
     {
+        std::scoped_lock guard(labelLock);
         label = std::move(text);
     }
 
@@ -547,15 +555,22 @@ namespace xt
         {
             std::scoped_lock guard(flashLock);
             flashText.clear();
+            flashFailed = false;
         }
         pressedAt = Now();
     }
 
-    void Feature::Flash(std::string text)
+    void Feature::Flash(std::string text, bool failed)
     {
+        // Every result is a toast, in both layouts and with the menu closed. A row never shows it, since most don't fit.
+        if (failed)
+            toast::Warn(LabelCopy() + ": " + text);
+        else
+            toast::Success(LabelCopy() + ": " + (text.empty() ? std::string("Done") : text));
         {
             std::scoped_lock guard(flashLock);
             flashText = std::move(text);
+            flashFailed = failed;
         }
         pressedAt = Now();
     }
@@ -564,6 +579,12 @@ namespace xt
     {
         std::scoped_lock guard(flashLock);
         return flashText;
+    }
+
+    bool Feature::FlashFailed() const
+    {
+        std::scoped_lock guard(flashLock);
+        return flashFailed;
     }
 
     void Feature::ClearPressed()

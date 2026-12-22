@@ -1004,8 +1004,8 @@ namespace xt::novus::pad
                 dl->AddRectFilled(a, b, Col::Alpha(t.color.accent, controlAlpha), S(12));
                 GradientPaint(dl, first, a, ImVec2(b.x, a.y), Col::Alpha(t.color.accent, controlAlpha),
                     Col::Alpha(t.color.accentDeep, controlAlpha));
-                const float since = row->SincePressed();
-                const std::string label = since < 1.5f ? (row->FlashText().empty() ? "Done" : row->FlashText()) : row->Label();
+                // A result shows as a toast, so the button keeps its name.
+                const std::string& label = row->Label();
                 const ImVec2 extent = Measure(FontOf(Weight::SemiBold), S(LabelSize), label);
                 Text(dl, label, (a.x + b.x) * 0.5f - extent.x * 0.5f, cy, S(LabelSize), Col::Alpha(t.color.onAccent, alpha),
                     Weight::SemiBold);
@@ -1039,15 +1039,9 @@ namespace xt::novus::pad
             }
             else
             {
-                const float since = row->SincePressed();
-                std::string text = row->ValueText();
-                ImU32 colour = Col::Alpha(t.color.inkMute, controlAlpha);
-                if (since < 1.5f)
-                {
-                    const std::string flash = row->FlashText();
-                    text = flash.empty() ? "Done" : flash;
-                    colour = Col::Alpha(t.color.ok, alpha);
-                }
+                // A result shows as a toast, never here, since most don't fit a row.
+                const std::string text = row->ValueText();
+                const ImU32 colour = Col::Alpha(t.color.inkMute, controlAlpha);
                 float edge = right.x;
                 // A chevron only where A goes deeper. A button runs, so it gets a play mark.
                 const Icon glyph = Opens(row)                          ? Icon::ChevronRight
@@ -1543,11 +1537,8 @@ namespace xt::novus::pad
                     }
                     else
                     {
-                        const float since = browser->run->SincePressed();
-                        const std::string flash = browser->run->FlashText();
-                        const bool done = since < 1.5f;
-                        Text(dl, done ? (flash.empty() ? "Done" : flash) : ValuesOf(*browser, *entry), x, cy + S(22),
-                            S(HelpSize), done ? t.color.ok : t.color.inkFaint, Weight::Medium, Face::Body, room);
+                        Text(dl, ValuesOf(*browser, *entry), x, cy + S(22), S(HelpSize), t.color.inkFaint, Weight::Medium,
+                            Face::Body, room);
                     }
                 }
                 else
