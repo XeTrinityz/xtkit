@@ -20,6 +20,7 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - `Browser::picks` for choices that belong to a whole browser, like where a given item goes.
 - `Browser::more` for rows that belong to one entry, like a part's Health %.
 - `Browser::Listed()` says whether the menu is showing a browser's list.
+- `Browser::SelectedKey()` gives the selected entry's key from any thread while the list shows.
 - A row's `Feature::icon` is drawn before its label in both layouts. A card with a picture on any row keeps the column
   for all of them.
 - `Feature::wait` locks a row without turning its feature off, and `Feature::Stopped()` gives the reasons that do.

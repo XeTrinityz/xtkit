@@ -141,6 +141,9 @@ namespace xt
         // Any thread. Whether the menu drew the list in the last second, for a mod that only reads the game while its
         // list shows.
         bool Listed() const;
+        // Any thread. The key of the entry the menu has selected while the list shows, or 0, for a mod that points at
+        // it in the game.
+        uint64_t SelectedKey() const;
         void Sync() override;
         std::string ValueText() const override;
 
@@ -204,6 +207,7 @@ namespace xt
 
         // When the menu last asked for the shown list, in steady clock milliseconds.
         std::atomic<int64_t> listedAt = 0;
+        std::atomic<uint64_t> selectedKey = 0;
         std::vector<browse::Entry> entries;
         std::vector<int> shown;
         std::vector<int> counts;

@@ -242,7 +242,14 @@ namespace xt
     {
         listedAt = Now();
         Refilter();
+        const auto* entry = SelectedEntry();
+        selectedKey = entry ? entry->key : 0;
         return shown;
+    }
+
+    uint64_t Browser::SelectedKey() const
+    {
+        return Listed() ? selectedKey.load() : 0;
     }
 
     bool Browser::Listed() const
