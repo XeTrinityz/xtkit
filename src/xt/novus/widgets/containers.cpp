@@ -134,7 +134,7 @@ constexpr float kRailItemHRef = 56.f;
 
 // Most entries the rail shows at once. Past this it scrolls. A fixed cap keeps the rail
 // the same on every monitor and scale, and leaves air at the top and bottom.
-constexpr int kRailMaxVisible = 7;
+constexpr int kRailMaxVisible = 8;
 
 // How far an entry may hang out of the viewport before it is gone, as a fraction of the
 // square. At 0.55 the clip edge only cuts something near zero alpha, and fully visible
