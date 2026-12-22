@@ -1154,6 +1154,9 @@ namespace xt::novus::pad
             ImVec2 max;
         };
 
+        // How tall the list's content wanted the sheet last frame. Zero takes the whole height.
+        float neededHeight = 0;
+
         Sheet Place(ImVec2 screen, float shown)
         {
             static const auto side = dynamic_cast<const xt::Choice*>(catalog::Find("settings.menu.side"));
@@ -1328,6 +1331,16 @@ namespace xt::novus::pad
                 ImDrawFlags_RoundCornersTop);
         }
 
+        // How tall the question's box is in a sheet this wide.
+        float ConfirmHeight(float sheetWidth)
+        {
+            const float pad = S(24);
+            const float width = sheetWidth - S(Gutter) * 2;
+            const ImVec2 textExtent = FontOf(Weight::Regular)->CalcTextSizeA(Em(S(HelpSize + 1)), FLT_MAX, width - pad * 2,
+                confirm.row->confirm.c_str());
+            return pad * 2 + S(30) + S(12) + textExtent.y + S(24) + S(52);
+        }
+
         void DrawConfirm(ImDrawList* dl, const Sheet& sheet, float listBottom)
         {
             const Theme& t = T();
@@ -1335,8 +1348,7 @@ namespace xt::novus::pad
             const float width = sheet.max.x - sheet.min.x - S(Gutter) * 2;
             ImFont* body = FontOf(Weight::Regular);
             const float textSize = S(HelpSize + 1);
-            const ImVec2 textExtent = body->CalcTextSizeA(Em(textSize), FLT_MAX, width - pad * 2, confirm.row->confirm.c_str());
-            const float height = pad * 2 + S(30) + S(12) + textExtent.y + S(24) + S(52);
+            const float height = ConfirmHeight(sheet.max.x - sheet.min.x);
             const ImVec2 min(sheet.min.x + S(Gutter), (sheet.min.y + listBottom) * 0.5f - height * 0.5f);
             const ImVec2 max(min.x + width, min.y + height);
             Veil(dl, sheet, listBottom);
@@ -1350,12 +1362,19 @@ namespace xt::novus::pad
             dl->AddText(body, Em(textSize), ImVec2(min.x + pad, y), t.color.inkMute, confirm.row->confirm.c_str(), nullptr,
                 width - pad * 2);
             const float buttonY = max.y - pad - S(52);
-            const float buttonW = (width - pad * 2 - S(12)) * 0.5f;
+            // Half each, unless the action's name needs more. Then Cancel gives up what it doesn't need, and a name that
+            // still doesn't fit is drawn smaller.
+            const float room = width - pad * 2 - S(12);
+            ImFont* labelFont = FontOf(Weight::SemiBold);
+            const float cancelNeeds = Measure(labelFont, S(LabelSize - 2), "Cancel").x + S(48);
+            const float sureNeeds = Measure(labelFont, S(LabelSize - 2), confirm.row->Label()).x + S(48);
+            const float sureW = std::clamp(sureNeeds, room * 0.5f, std::max(room * 0.5f, room - cancelNeeds));
+            const float widths[2] = {room - sureW, sureW};
             for (int i = 0; i < 2; ++i)
             {
                 const bool sure = i == 1;
-                const ImVec2 a(min.x + pad + (buttonW + S(12)) * static_cast<float>(i), buttonY);
-                const ImVec2 b(a.x + buttonW, buttonY + S(52));
+                const ImVec2 a(min.x + pad + (sure ? widths[0] + S(12) : 0.0f), buttonY);
+                const ImVec2 b(a.x + widths[i], buttonY + S(52));
                 const bool focusedButton = confirm.sure == sure;
                 if (sure)
                 {
@@ -1372,10 +1391,25 @@ namespace xt::novus::pad
                     FocusRing(dl, a, b, S(12), S(2));
                 // The button says what it does, like the other layout's.
                 const std::string label = sure ? confirm.row->Label() : "Cancel";
-                const ImVec2 extent = Measure(FontOf(Weight::SemiBold), S(LabelSize - 2), label);
-                Text(dl, label, (a.x + b.x) * 0.5f - extent.x * 0.5f, (a.y + b.y) * 0.5f, S(LabelSize - 2),
-                    sure ? Col::White() : t.color.ink, Weight::SemiBold);
+                const float inside = widths[i] - S(32);
+                float size = S(LabelSize - 2);
+                ImVec2 extent = Measure(labelFont, size, label);
+                if (extent.x > inside)
+                {
+                    size = std::max(size * 0.8f, size * inside / extent.x);
+                    extent = Measure(labelFont, size, label);
+                }
+                Text(dl, label, std::max(a.x + S(16), (a.x + b.x) * 0.5f - extent.x * 0.5f), (a.y + b.y) * 0.5f, size,
+                    sure ? Col::White() : t.color.ink, Weight::SemiBold, Face::Body, inside);
             }
+        }
+
+        // How tall the on-screen keyboard's box is.
+        float KeyboardHeight()
+        {
+            const auto& rows = Keys();
+            const float gridH = S(48) * static_cast<float>(rows.size()) + S(8) * static_cast<float>(rows.size() - 1);
+            return S(20) * 2 + S(30) + S(10) + S(56) + S(16) + gridH;
         }
 
         void DrawKeyboard(ImDrawList* dl, const Sheet& sheet, float listBottom)
@@ -1387,9 +1421,8 @@ namespace xt::novus::pad
             const float keyGap = S(8);
             const float key = std::floor((width - pad * 2 - keyGap * 9) / 10);
             const float keyH = S(48);
-            const float gridH = keyH * static_cast<float>(rows.size()) + keyGap * static_cast<float>(rows.size() - 1);
             const float fieldH = S(56);
-            const float height = pad * 2 + S(30) + S(10) + fieldH + S(16) + gridH;
+            const float height = KeyboardHeight();
             const ImVec2 min(sheet.min.x + S(Gutter), std::max(sheet.min.y + S(HeaderHeight), listBottom - S(16) - height));
             const ImVec2 max(min.x + width, min.y + height);
             Veil(dl, sheet, listBottom);
@@ -1692,7 +1725,11 @@ namespace xt::novus::pad
         void Draw(ImDrawList* dl, ImVec2 screen, float shown)
         {
             const Theme& t = T();
-            const Sheet sheet = Place(screen, shown);
+            Sheet sheet = Place(screen, shown);
+            // Only as tall as the content, up to the whole height, so a short list leaves no empty sheet under it.
+            const float full = sheet.max.y - sheet.min.y;
+            const float fitted = neededHeight > 0 ? std::min(neededHeight, full) : full;
+            sheet.max.y = sheet.min.y + std::round(Anim::ToSnapFirst(ImGui::GetID("##padheight"), fitted, Motion(t.motion.fast)));
             const float radius = S(12);
             const int firstVertex = dl->VtxBuffer.Size;
 
@@ -1753,6 +1790,8 @@ namespace xt::novus::pad
             DrawPrompts(dl, promptList, ImVec2(sheet.min.x + gutter, sheet.max.y - S(14)), promptWidth, true);
 
             if (top.kind == Kind::Browse)
+                neededHeight = 0;
+            if (top.kind == Kind::Browse)
                 DrawBrowse(dl, top, ImVec2(sheet.min.x + gutter, listTop + S(12)), ImVec2(sheet.max.x - gutter, listBottom - S(12)));
             else
             {
@@ -1794,22 +1833,32 @@ namespace xt::novus::pad
                     cards.back().second = cursor + S(CardPad);
                     cursor += S(CardPad);
                 }
-                const float contentHeight = cursor;
+                // An empty list still shows why, an icon and a line under it, so it needs their room.
+                const float contentHeight = entries.empty() ? S(120) : cursor;
                 const float viewTop = listTop + S(12);
                 const float viewHeight = listBottom - viewTop - S(12);
+                // The scroll goes by the height the sheet is heading for, not the height it has mid-resize, so a list
+                // that will fit doesn't scroll up while the sheet grows to it.
+                const float settledView = viewHeight + (full - (sheet.max.y - sheet.min.y));
+                // A question or the keyboard draws over the list, so the sheet grows only as far as its box needs.
+                neededHeight = (listTop - sheet.min.y) + S(24) + contentHeight + footer;
+                if (typing.row)
+                    neededHeight = std::max(neededHeight, S(HeaderHeight) + KeyboardHeight() + S(16) + footer);
+                if (confirm.row)
+                    neededHeight = std::max(neededHeight, ConfirmHeight(sheet.max.x - sheet.min.x) + S(48) + footer);
 
                 static float wanted = 0;
                 const ImGuiID scrollId = LevelId(top, 1);
                 if (at >= 0)
                 {
                     const Placed& p = placed[static_cast<size_t>(at)];
-                    const float margin = std::min(itemHeight, viewHeight * 0.25f);
-                    wanted = std::clamp(wanted, p.top + p.height + margin - viewHeight, p.top - margin);
+                    const float margin = std::min(itemHeight, settledView * 0.25f);
+                    wanted = std::clamp(wanted, p.top + p.height + margin - settledView, p.top - margin);
                 }
                 // Up from the first row shows the welcome's card again.
                 if (welcome && at == EntryOfFocus(entries, 0))
                     wanted = 0;
-                wanted = std::clamp(wanted, 0.0f, std::max(0.0f, contentHeight - viewHeight));
+                wanted = std::clamp(wanted, 0.0f, std::max(0.0f, contentHeight - settledView));
                 const float scroll = Anim::To(scrollId, wanted, Motion(t.motion.base));
 
                 if (scroll > 1)
