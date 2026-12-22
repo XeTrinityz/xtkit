@@ -98,6 +98,8 @@ namespace xt::novus::prompts
                 case Hint::Reset: return {key("Del")};
                 case Hint::Options: return {key("Space")};
                 case Hint::Tabs: return {key("PgUp"), key("PgDn")};
+                case Hint::PrevTab: return {key("PgUp")};
+                case Hint::NextTab: return {key("PgDn")};
                 case Hint::Cursor: {
                     static std::string name;
                     name = input::CursorKeyName();
@@ -121,6 +123,8 @@ namespace xt::novus::prompts
             case Hint::Reset: return {face("Y", 3)};
             case Hint::Options: return {face("X", 2)};
             case Hint::Tabs: return {bumper(xbox ? "LB" : "L1"), bumper(xbox ? "RB" : "R1")};
+            case Hint::PrevTab: return {bumper(xbox ? "LB" : "L1")};
+            case Hint::NextTab: return {bumper(xbox ? "RB" : "R1")};
             case Hint::Cursor: return {};
             case Hint::Open: {
                 Part left;

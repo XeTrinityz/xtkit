@@ -21,6 +21,9 @@ namespace xt::novus::prompts
         Reset,
         Options,
         Tabs,
+        // One side of Tabs on its own, for a bumper that does something else, like shift on the on-screen keyboard.
+        PrevTab,
+        NextTab,
         // Keyboard only, the key that gives the menu a pointer.
         Cursor,
         // Keyboard only, keep or cancel what's typed.
