@@ -4,23 +4,46 @@
 
 namespace xt::toast
 {
+    using novus::Notify;
+    using novus::ToastKind;
+
     void Info(std::string text)
     {
-        novus::Notify::Info(std::move(text));
+        Notify::Post(ToastKind::Info, {}, std::move(text));
     }
 
     void Success(std::string text)
     {
-        novus::Notify::Success(std::move(text));
+        Notify::Post(ToastKind::Success, {}, std::move(text));
     }
 
     void Warn(std::string text)
     {
-        novus::Notify::Warn(std::move(text));
+        Notify::Post(ToastKind::Warning, {}, std::move(text));
     }
 
     void Error(std::string text)
     {
-        novus::Notify::Error(std::move(text));
+        Notify::Post(ToastKind::Error, {}, std::move(text));
+    }
+
+    void Info(std::string title, std::string text)
+    {
+        Notify::Post(ToastKind::Info, std::move(title), std::move(text));
+    }
+
+    void Success(std::string title, std::string text)
+    {
+        Notify::Post(ToastKind::Success, std::move(title), std::move(text));
+    }
+
+    void Warn(std::string title, std::string text)
+    {
+        Notify::Post(ToastKind::Warning, std::move(title), std::move(text));
+    }
+
+    void Error(std::string title, std::string text)
+    {
+        Notify::Post(ToastKind::Error, std::move(title), std::move(text));
     }
 }

@@ -49,7 +49,6 @@ namespace xt::novus::pad
         // Sizes in reference pixels at 1080p. Bigger than the keyboard and mouse layout's, since a pad is read from
         // further away.
         constexpr float SheetWidth = 560;
-        constexpr float Margin = 32;
         constexpr float Gutter = 24;
         constexpr float HeaderHeight = 72;
         constexpr float CrumbHeight = 44;
@@ -59,8 +58,6 @@ namespace xt::novus::pad
         constexpr float RowHeight = 64;
         constexpr float ListRowHeight = 72;
         constexpr float PromptHeight = 28;
-        constexpr float LabelSize = 20;
-        constexpr float HelpSize = 16;
         constexpr float ValueSize = 17;
         constexpr float TitleSize = 24;
         constexpr float CardTitleSize = 20;
@@ -1906,8 +1903,7 @@ namespace xt::novus::pad
 
         Sheet Place(ImVec2 screen, float shown)
         {
-            static const auto side = dynamic_cast<const xt::Choice*>(catalog::Find("settings.menu.side"));
-            const bool rightSide = side && side->Index() == 1;
+            const bool rightSide = OnRight();
             const float margin = S(Margin);
             const float width = std::min(S(SheetWidth), screen.x - margin * 2);
             const float slide = (1.0f - shown) * S(24) * (rightSide ? 1.0f : -1.0f);
@@ -3179,6 +3175,17 @@ namespace xt::novus::pad
         if (typing.row)
             StopTyping(false);
         RebuildTo(page, tab, true);
+    }
+
+    float Scale()
+    {
+        return padScale;
+    }
+
+    bool OnRight()
+    {
+        static const auto side = dynamic_cast<const xt::Choice*>(catalog::Find("settings.menu.side"));
+        return side && side->Index() == 1;
     }
 
     bool Frame(bool open)

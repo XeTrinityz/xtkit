@@ -62,7 +62,7 @@ namespace xt
         // run anything.
         float SincePressed() const;
 
-        // Any thread. What a button's job found when it finished, as a toast with the row's name, or Done for empty text.
+        // Any thread. What a button's job found when it finished, as a toast under the row's name. Empty text says Done.
         // `failed` is for a job that couldn't act, like "No marker set", and shows as a warning.
         void Flash(std::string text, bool failed = false);
         // What the row says in place of Done, or empty for Done itself.

@@ -130,8 +130,8 @@ void DrawShellSurface(ImDrawList* dl, ImVec2 min, ImVec2 max, float rounding) {
 }
 
 // No window shadow on purpose. Over moving game art a wide soft shadow reads as a smudge. The
-// shell separates by its edge and fill. Cards and toasts keep DropShadow since they sit on a
-// known ground.
+// shell separates by its edge and fill, and so do toasts. Cards keep DropShadow since they sit on
+// a known ground, and a toast takes one when it has to go over the menu.
 
 // Returns the x of the leftmost window button, so the drag region can stop
 // before it instead of guessing at a fixed inset.

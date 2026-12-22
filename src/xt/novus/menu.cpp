@@ -112,6 +112,6 @@ namespace xt::novus::menu
         }
         xt::novus::Frame(open && desk);
         pad::Frame(open && !desk);
-        Notify::Draw();
+        Notify::Draw(desk);
     }
 }

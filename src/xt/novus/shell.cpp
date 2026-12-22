@@ -1094,9 +1094,9 @@ namespace xt::novus
                 input::Close();
             return true;
         }
-        const ImVec2 windowMin = ImGui::GetWindowPos();
-        const ImVec2 windowSize = ImGui::GetWindowSize();
-        Notify::Anchor(windowMin, ImVec2(windowMin.x + windowSize.x, windowMin.y + windowSize.y));
+        // The whole window, not only the part under its title bar that's current here.
+        const ImRect window = ImGui::GetCurrentWindow()->RootWindow->Rect();
+        Notify::Anchor(window.Min, window.Max);
 
         std::vector<const char*> names;
         std::vector<IconRef> icons;

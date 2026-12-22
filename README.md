@@ -92,7 +92,8 @@ doesn't know is logged at start.
 
 `xt::novus::menu::Show("Items", "Spawn")` puts the menu on a page's tab, like for a hotkey that opens a list.
 
-`xt::toast::Success("Saved")` and its Info, Warn and Error siblings show a short note in the corner from any thread.
+`xt::toast::Success("Saved")` and its Info, Warn and Error siblings show a short note from any thread, beside the menu or
+in a corner while it's closed. `xt::toast::Success("Refill", "Topped up 12.")` puts a title over it.
 
 `xt::scan::Need` finds a pattern that must match once and logs what stops working when it doesn't.
 `xt::hooks::CreateAt` hooks a function found that way, and `xt::patch::Patch` swaps a few bytes of the game's code while

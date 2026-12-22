@@ -575,9 +575,9 @@ namespace xt
     {
         // Every result is a toast, in both layouts and with the menu closed. A row never shows it, since most don't fit.
         if (failed)
-            toast::Warn(LabelCopy() + ": " + text);
+            toast::Warn(LabelCopy(), text.empty() ? std::string("Failed") : text);
         else
-            toast::Success(LabelCopy() + ": " + (text.empty() ? std::string("Done") : text));
+            toast::Success(LabelCopy(), text.empty() ? std::string("Done") : text);
         {
             std::scoped_lock guard(flashLock);
             flashText = std::move(text);

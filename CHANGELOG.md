@@ -15,6 +15,13 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
   on or off, and far ones as dots or not. `markers::AddRows` puts it all in a mod's menu, `markers::SetStyle` sets it
   from code, and `Marker::show` with `markers::ShowRow` gives one kind its own. A mod that uses none of them looks the
   same as before.
+- Toasts have a new look. Each is a card like the menu's, with a status tile, the row's name and the result under it, in
+  the sizes of the layout in use. They line up with the top of the menu, newest first. With no room beside it only the
+  newest shows, over the title bar.
+- A row has one toast at a time. Its next result takes that card, and the same result again counts up. Longer text stays
+  up longer. The mouse on a toast holds it and a click sends it away. Animations off covers them too.
+- `xt::toast::Success("Refill", "Topped up 12.")` and its siblings take a title. The ones with only a text still work.
+- A `Flash` that failed with no text says Failed.
 
 ## 0.2.0
 
