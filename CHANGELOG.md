@@ -2,16 +2,37 @@
 
 Each release lists what a mod has to change to move to it under "Mod changes". Everything else is under "Changes".
 
-## Unreleased
+## 0.2.0
 
 ### Mod changes
 
 - `Setup::early` runs inside `Start`, on the thread that loads the mod, and no longer on the start thread. Under
   `XT_MOD` that is the loader lock, so it mustn't load a library or wait on another thread.
+- A browser action's `run` returns `browse::Outcome` in place of a string. One that returns a `std::string` still
+  builds. One that returns a plain string literal has to wrap it, like `browse::Outcome("Added")`.
 
 ### Changes
 
 - The kit's mark is T ? M, for "That <Game> Mod", in place of the hex nut.
+- `xtkit_hotload` in CMake builds a dev loader that swaps a new build of the mod into the running game.
+- Pads work in both layouts, and switching layout keeps the page and tab.
+- The left stick stays with the game while the menu is open.
+- Settings has a menu opacity, and a row that stops both sticks from opening the menu. Animations off covers the
+  keyboard and mouse layout too.
+- Results show as toasts beside the menu in both layouts, and a `Flash` can say the job failed.
+- The controller menu is only as tall as it needs to be, and help that doesn't fit its row shows above the prompts.
+- The keyboard and mouse layout shows a row's options, its full help and why it's locked.
+- Long names fit in dropdowns and in both browsers.
+- 70 or so more glyphs.
+- `Slider::read` and `write` for a value the game owns, and `Slider::text` to name a value.
+- `Button::read` shows what the button acts on, and `Button::Remember` keeps a line of its own.
+- `Section::Show` puts live values in a card's header, and `Section::Mode` a choice.
+- Browser entries can have a group, a state like Owned, a tone and the game's own texture. The texture shows under
+  D3D11 only.
+- `Browser::states` adds a second filter, `Browser::bulk` acts on every entry shown, `Browser::extras` adds buttons for
+  the whole list, and an action can offer Max as its count.
+- `xt::input::held` reads held keys and triggers.
+- A free camera asks for raw mouse movement when the game isn't reading it, and puts things back after.
 - `xt::scan::Need`, `NeedGlobal`, `Pointers`, `Needed` and `Missed`, `xt::hooks::CreateAt` and `EnableMade`, and
   `xt::patch`.
 - `xt::markers` draws world markers from a projector the mod gives.
