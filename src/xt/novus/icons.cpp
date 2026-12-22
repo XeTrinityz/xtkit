@@ -501,9 +501,19 @@ void Body(Icon icon, const Pen& p) {
             break;
 
         case Icon::Globe:
-            // A wide meridian and two latitudes, so the strokes keep their gaps at rail size.
+            // The meridian is a lens, two arcs that meet in points at the poles. A rounded ellipse there reads as a
+            // theta. Each arc has a radius of 12.3 and bows 3.4 out from the axis.
             p.Circle(12.f, 12.f, 8.5f);
-            p.Loop(36, [](float t) { return ImVec2(12.f + 4.6f * std::cos(t), 12.f + 8.5f * std::sin(t)); });
+            p.Loop(48, [](float t) {
+                constexpr float radius = 12.3f, offset = 8.9f;
+                const float half = std::asin(8.5f / radius);
+                if (t < kPi) {
+                    const float a = kPi - half + 2.f * half * (t / kPi);
+                    return ImVec2(12.f + offset + radius * std::cos(a), 12.f + radius * std::sin(a));
+                }
+                const float a = -half + 2.f * half * ((t - kPi) / kPi);
+                return ImVec2(12.f - offset + radius * std::cos(a), 12.f + radius * std::sin(a));
+            });
             p.Line(3.5f, 12.f, 20.5f, 12.f);
             break;
 
@@ -648,6 +658,179 @@ void Body(Icon icon, const Pen& p) {
             p.Dot(15.f, 12.f, 1.8f);
             break;
 
+        case Icon::Bike:
+            p.Circle(6.f, 16.5f, 3.5f);
+            p.Circle(18.f, 16.5f, 3.5f);
+            p.Path({{3.5f, 11.f}, {8.5f, 11.f}, {10.f, 9.5f}, {14.f, 9.5f}, {16.f, 11.f}});
+            p.Path({{9.f, 16.5f}, {12.5f, 16.5f}, {15.5f, 11.f}});
+            p.Path({{13.f, 6.5f}, {15.5f, 6.5f}, {18.f, 16.5f}});
+            break;
+
+        case Icon::Boat:
+            p.Path({{3.f, 14.5f}, {21.f, 14.5f}, {18.f, 19.5f}, {6.f, 19.5f}}, true);
+            p.Line(12.f, 3.5f, 12.f, 14.5f);
+            p.Path({{12.f, 4.f}, {18.5f, 12.f}, {12.f, 12.f}});
+            break;
+
+        case Icon::Tent:
+            p.Path({{4.f, 20.f}, {12.f, 6.f}, {20.f, 20.f}});
+            p.Line(2.5f, 20.f, 21.5f, 20.f);
+            p.Path({{10.f, 3.f}, {12.f, 6.f}, {14.f, 3.f}});
+            p.Path({{9.f, 20.f}, {12.f, 14.f}, {15.f, 20.f}});
+            break;
+
+        case Icon::Cabin:
+            p.Path({{2.5f, 11.f}, {12.f, 4.5f}, {21.5f, 11.f}}, true);
+            p.Path({{4.5f, 11.f}, {4.5f, 20.f}, {19.5f, 20.f}, {19.5f, 11.f}});
+            p.Path({{10.f, 20.f}, {10.f, 14.5f}, {14.f, 14.5f}, {14.f, 20.f}});
+            p.Line(4.5f, 14.5f, 7.5f, 14.5f);
+            p.Line(4.5f, 17.5f, 7.5f, 17.5f);
+            p.Line(16.5f, 14.5f, 19.5f, 14.5f);
+            p.Line(16.5f, 17.5f, 19.5f, 17.5f);
+            break;
+
+        case Icon::Bunker:
+            p.Arc(12.f, 19.5f, 8.5f, 0.5f, 1.f);
+            p.Line(2.f, 19.5f, 22.f, 19.5f);
+            p.Path({{8.5f, 19.5f}, {8.5f, 13.5f}, {15.5f, 13.5f}, {15.5f, 19.5f}});
+            p.Rect(10.5f, 15.5f, 3.f, 4.f, 0.3f, true);
+            break;
+
+        case Icon::Signpost:
+            p.Path({{5.f, 5.f}, {17.f, 5.f}, {19.5f, 7.5f}, {17.f, 10.f}, {5.f, 10.f}}, true);
+            p.Path({{19.f, 12.f}, {7.f, 12.f}, {4.5f, 14.5f}, {7.f, 17.f}, {19.f, 17.f}}, true);
+            p.Line(12.f, 3.f, 12.f, 5.f);
+            p.Line(12.f, 10.f, 12.f, 12.f);
+            p.Line(12.f, 17.f, 12.f, 21.f);
+            break;
+
+        case Icon::Tree:
+            p.Path({{12.f, 3.f}, {17.5f, 10.f}, {15.f, 10.f}, {19.5f, 16.5f}, {4.5f, 16.5f}, {9.f, 10.f},
+                    {6.5f, 10.f}}, true);
+            p.Line(12.f, 16.5f, 12.f, 21.f);
+            break;
+
+        case Icon::Hive:
+            p.Path({{8.54f, 11.9f}, {11.66f, 13.7f}, {11.66f, 17.3f}, {8.54f, 19.1f}, {5.42f, 17.3f},
+                    {5.42f, 13.7f}}, true);
+            p.Path({{15.46f, 11.9f}, {18.58f, 13.7f}, {18.58f, 17.3f}, {15.46f, 19.1f}, {12.34f, 17.3f},
+                    {12.34f, 13.7f}}, true);
+            p.Path({{12.f, 5.9f}, {15.12f, 7.7f}, {15.12f, 11.3f}, {12.f, 13.1f}, {8.88f, 11.3f}, {8.88f, 7.7f}}, true);
+            break;
+
+        case Icon::Bug:
+            // The head is a dome sitting on the shell.
+            p.Capsule(12.f, 11.5f, 12.f, 15.5f, 4.5f);
+            p.dl->PathClear();
+            p.dl->PathLineTo(p.At(8.5f, 9.f));
+            p.dl->PathArcTo(p.At(12.f, 9.f), 3.5f * p.unit, kPi * 1.f, kPi * 2.f, 16);
+            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
+            p.Line(7.5f, 13.5f, 16.5f, 13.5f);
+            p.Line(3.5f, 9.f, 7.5f, 11.f);
+            p.Line(3.f, 14.5f, 7.5f, 14.5f);
+            p.Line(3.5f, 20.f, 8.f, 18.f);
+            p.Line(20.5f, 9.f, 16.5f, 11.f);
+            p.Line(21.f, 14.5f, 16.5f, 14.5f);
+            p.Line(20.5f, 20.f, 16.f, 18.f);
+            p.Line(10.f, 5.5f, 8.5f, 3.5f);
+            p.Line(14.f, 5.5f, 15.5f, 3.5f);
+            break;
+
+        case Icon::Paw:
+            p.Dot(5.5f, 11.f, 2.f);
+            p.Dot(9.5f, 6.5f, 2.f);
+            p.Dot(14.5f, 6.5f, 2.f);
+            p.Dot(18.5f, 11.f, 2.f);
+            p.Dot(12.f, 16.f, 4.f);
+            break;
+
+        case Icon::Swords:
+            // Filled blades, since two outlines crossing turn to mush at rail size.
+            p.Poly({{3.5f, 3.5f}, {5.94f, 4.17f}, {14.99f, 13.22f}, {13.22f, 14.99f}, {4.17f, 5.94f}});
+            p.Line(16.79f, 12.27f, 12.27f, 16.79f);
+            p.Line(14.53f, 14.53f, 17.08f, 17.08f);
+            p.Poly({{20.5f, 3.5f}, {19.83f, 5.94f}, {10.78f, 14.99f}, {9.01f, 13.22f}, {18.06f, 4.17f}});
+            p.Line(11.73f, 16.79f, 7.21f, 12.27f);
+            p.Line(9.47f, 14.53f, 6.92f, 17.08f);
+            break;
+
+        case Icon::Bullet:
+            p.Path({{8.5f, 11.f}, {8.5f, 8.f}, {12.f, 3.5f}, {15.5f, 8.f}, {15.5f, 11.f}});
+            p.Rect(8.5f, 11.f, 7.f, 9.5f, 0.8f);
+            p.Line(7.5f, 17.f, 16.5f, 17.f);
+            break;
+
+        case Icon::Medkit:
+            p.Rect(3.5f, 7.f, 17.f, 13.f, 2.f);
+            p.Path({{9.f, 7.f}, {9.f, 4.5f}, {15.f, 4.5f}, {15.f, 7.f}});
+            p.Line(12.f, 10.5f, 12.f, 16.5f);
+            p.Line(9.f, 13.5f, 15.f, 13.5f);
+            break;
+
+        case Icon::Flask:
+            p.Path({{9.5f, 3.5f}, {9.5f, 9.f}, {4.5f, 18.5f}, {5.5f, 20.5f}, {18.5f, 20.5f}, {19.5f, 18.5f},
+                    {14.5f, 9.f}, {14.5f, 3.5f}});
+            p.Line(8.f, 3.5f, 16.f, 3.5f);
+            p.Line(7.f, 14.5f, 17.f, 14.5f);
+            break;
+
+        case Icon::Backpack:
+            p.Rect(5.f, 6.5f, 14.f, 14.f, 4.f);
+            p.Path({{9.5f, 6.5f}, {9.5f, 4.f}, {14.5f, 4.f}, {14.5f, 6.5f}});
+            p.Path({{8.5f, 20.5f}, {8.5f, 15.f}, {15.5f, 15.f}, {15.5f, 20.5f}});
+            p.Line(5.f, 12.f, 19.f, 12.f);
+            break;
+
+        case Icon::Hammer:
+            // The head is a block with a claw off its back.
+            p.Path({{12.03f, 4.2f}, {16.97f, 9.15f}, {14.15f, 11.97f}, {9.2f, 7.03f}}, true);
+            p.Path({{16.41f, 9.71f}, {18.18f, 11.48f}, {18.18f, 14.31f}});
+            p.Line(13.1f, 10.9f, 4.5f, 19.5f);
+            break;
+
+        case Icon::Paint:
+            p.Capsule(19.5f, 4.5f, 15.f, 9.f, 1.5f);
+            p.Path({{15.43f, 12.25f}, {13.45f, 14.23f}, {9.77f, 10.55f}, {11.75f, 8.57f}}, true);
+            p.Poly({{10.97f, 16.14f}, {7.44f, 16.99f}, {7.01f, 16.56f}, {7.86f, 13.03f}, {9.77f, 10.83f},
+                    {13.17f, 14.23f}});
+            break;
+
+        case Icon::Book:
+            p.Path({{12.f, 6.5f}, {9.f, 5.f}, {3.5f, 5.f}, {3.5f, 18.f}, {9.f, 18.f}, {12.f, 19.5f}});
+            p.Path({{12.f, 6.5f}, {15.f, 5.f}, {20.5f, 5.f}, {20.5f, 18.f}, {15.f, 18.f}, {12.f, 19.5f}});
+            p.Line(12.f, 6.5f, 12.f, 19.5f);
+            break;
+
+        case Icon::Chat:
+            // One outline round three corners and out to the tail.
+            p.dl->PathClear();
+            p.dl->PathArcTo(p.At(6.5f, 6.5f), 2.5f * p.unit, kPi * 1.f, kPi * 1.5f, 16);
+            p.dl->PathArcTo(p.At(17.5f, 6.5f), 2.5f * p.unit, kPi * 1.5f, kPi * 2.f, 16);
+            p.dl->PathArcTo(p.At(17.5f, 14.f), 2.5f * p.unit, kPi * 0.f, kPi * 0.5f, 16);
+            p.dl->PathLineTo(p.At(10.f, 16.5f));
+            p.dl->PathLineTo(p.At(5.5f, 20.f));
+            p.dl->PathLineTo(p.At(5.5f, 16.2f));
+            p.dl->PathArcTo(p.At(6.5f, 14.f), 2.5f * p.unit, kPi * 0.6f, kPi * 1.f, 16);
+            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
+            p.Dot(8.5f, 10.5f, 1.1f);
+            p.Dot(12.f, 10.5f, 1.1f);
+            p.Dot(15.5f, 10.5f, 1.1f);
+            break;
+
+        case Icon::Trophy:
+            p.dl->PathClear();
+            p.dl->PathLineTo(p.At(7.f, 4.f));
+            p.dl->PathLineTo(p.At(17.f, 4.f));
+            p.dl->PathLineTo(p.At(17.f, 9.f));
+            p.dl->PathArcTo(p.At(12.f, 9.f), 5.f * p.unit, kPi * 0.f, kPi * 1.f, 16);
+            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
+            p.Path({{7.f, 5.5f}, {4.f, 5.5f}, {4.f, 8.f}, {7.5f, 11.f}});
+            p.Path({{17.f, 5.5f}, {20.f, 5.5f}, {20.f, 8.f}, {16.5f, 11.f}});
+            p.Line(12.f, 14.f, 12.f, 18.f);
+            p.Line(8.f, 20.f, 16.f, 20.f);
+            p.Line(9.f, 18.f, 15.f, 18.f);
+            break;
+
         case Icon::Keyboard:
             p.Rect(2.5f, 6.f, 19.f, 12.f, 2.f);
             for (const float x : {6.f, 9.5f, 13.f, 16.5f}) p.Dot(x, 9.5f, 0.9f);
@@ -759,6 +942,26 @@ constexpr IconName kNames[] = {
     {"gauge", Icon::Gauge, "Game"},
     {"battery", Icon::Battery, "Game"},
     {"skull", Icon::Skull, "Game"},
+    {"bike", Icon::Bike, "Game"},
+    {"boat", Icon::Boat, "Game"},
+    {"tent", Icon::Tent, "Game"},
+    {"cabin", Icon::Cabin, "Game"},
+    {"bunker", Icon::Bunker, "Game"},
+    {"signpost", Icon::Signpost, "Game"},
+    {"tree", Icon::Tree, "Game"},
+    {"hive", Icon::Hive, "Game"},
+    {"bug", Icon::Bug, "Game"},
+    {"paw", Icon::Paw, "Game"},
+    {"swords", Icon::Swords, "Game"},
+    {"bullet", Icon::Bullet, "Game"},
+    {"medkit", Icon::Medkit, "Game"},
+    {"flask", Icon::Flask, "Game"},
+    {"backpack", Icon::Backpack, "Game"},
+    {"hammer", Icon::Hammer, "Game"},
+    {"paint", Icon::Paint, "Game"},
+    {"book", Icon::Book, "Game"},
+    {"chat", Icon::Chat, "Game"},
+    {"trophy", Icon::Trophy, "Game"},
     {"keyboard", Icon::Keyboard, "Devices"},
     {"monitor", Icon::Monitor, "Devices"},
     {"gamepad", Icon::Gamepad, "Devices"},
@@ -773,7 +976,8 @@ constexpr std::pair<std::string_view, Icon> kAliases[] = {
     {"delete", Icon::Trash},    {"target", Icon::Crosshair}, {"location", Icon::MapPin}, {"vehicle", Icon::Car},
     {"money", Icon::Coin},      {"time", Icon::Clock},       {"weather", Icon::Cloud},   {"sign-out", Icon::SignOut},
     {"alert", Icon::Warning},   {"triangle-alert", Icon::Warning}, {"rotate-ccw", Icon::Refresh},
-    {"controller", Icon::Gamepad},
+    {"controller", Icon::Gamepad}, {"motorcycle", Icon::Bike}, {"hut", Icon::Cabin},
+    {"nest", Icon::Hive},       {"ammo", Icon::Bullet},      {"brush", Icon::Paint},     {"message", Icon::Chat},
 };
 
 }  // namespace
