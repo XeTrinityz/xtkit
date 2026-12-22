@@ -30,6 +30,11 @@ namespace xt::novus::focus
     [[nodiscard]] bool Pressed(ImGuiID id);
     // How many steps Left and Right moved the focused Value stop this frame, taken once.
     [[nodiscard]] int Step();
+    // The reset key or the options key came this frame with the ring on a stop.
+    [[nodiscard]] bool ResetPressed();
+    [[nodiscard]] bool OptionsPressed();
+    // The ring is up, so keys are driving the menu.
+    [[nodiscard]] bool Shown();
     // Backspace, for the popup or dialog on top. Taken once.
     [[nodiscard]] bool TakeBack();
     // After the last stop. Handles a Back nobody took and draws the ring.

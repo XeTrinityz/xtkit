@@ -158,7 +158,8 @@ namespace xt::input
             }
         }
 
-        // The keys the keyboard and mouse menu moves its focus ring with. Every other key stays the game's, Esc too.
+        // The keys the keyboard and mouse menu moves its focus ring with, resets a row with and opens its options with.
+        // Every other key stays the game's, Esc too.
         bool IsDeskKey(UINT key)
         {
             switch (key)
@@ -171,6 +172,8 @@ namespace xt::input
             case VK_BACK:
             case VK_PRIOR:
             case VK_NEXT:
+            case VK_DELETE:
+            case VK_SPACE:
                 return true;
             default:
                 return false;

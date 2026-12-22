@@ -40,6 +40,8 @@ namespace xt::novus::focus
         ImGuiID pressed = 0;
         int step = 0;
         bool back = false;
+        bool reset = false;
+        bool options = false;
         int top = 0;
         // What had the focus under each open popup, given back when it shuts.
         std::vector<ImGuiID> saved;
@@ -144,6 +146,8 @@ namespace xt::novus::focus
         pressed = 0;
         step = 0;
         back = false;
+        reset = false;
+        options = false;
 
         bool clicked = false;
         for (const bool click : g.IO.MouseClicked)
@@ -178,6 +182,12 @@ namespace xt::novus::focus
             if (action == Action::Back)
             {
                 back = true;
+                continue;
+            }
+            if (action == Action::Reset || action == Action::Options)
+            {
+                if (shown && Find(focused))
+                    (action == Action::Reset ? reset : options) = true;
                 continue;
             }
             const bool vertical = action == Action::Up || action == Action::Down;
@@ -216,6 +226,21 @@ namespace xt::novus::focus
     bool Pressed(ImGuiID id)
     {
         return id && id == pressed;
+    }
+
+    bool ResetPressed()
+    {
+        return reset;
+    }
+
+    bool OptionsPressed()
+    {
+        return options;
+    }
+
+    bool Shown()
+    {
+        return shown;
     }
 
     int Step()
