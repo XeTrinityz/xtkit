@@ -200,9 +200,9 @@ namespace xt::input
             pointerShown = value;
             if (!value)
                 PushButton(false);
-            oscursor::Hold(value);
-            // Giving the cursor back moves it. That isn't the player's hand on the mouse.
-            if (POINT at{}; !value && oscursor::Position(at) && ScreenToClient(window, &at))
+            oscursor::Hold(value, window);
+            // Taking the cursor and giving it back can move it. That isn't the player's hand on the mouse.
+            if (POINT at{}; oscursor::Position(at) && ScreenToClient(window, &at))
                 lastMouse = MAKELPARAM(at.x, at.y);
             if (value)
             {

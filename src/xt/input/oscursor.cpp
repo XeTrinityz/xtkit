@@ -121,7 +121,7 @@ namespace xt::input::oscursor
         hooks::EnableAll();
     }
 
-    void Hold(bool held)
+    void Hold(bool held, HWND window)
     {
         if (held == holding)
             return;
@@ -135,8 +135,17 @@ namespace xt::input::oscursor
                 screen.bottom = screen.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
                 gameClipped = GetClipCursor(&gameClip) && !EqualRect(&gameClip, &screen);
             }
+            const bool hidden = !Showing();
             holding = true;
             RealClip(nullptr);
+            // Nobody saw where the game left a hidden cursor, and that can be anywhere.
+            RECT client{};
+            if (hidden && GetClientRect(window, &client))
+            {
+                POINT middle{client.right / 2, client.bottom / 2};
+                if (ClientToScreen(window, &middle))
+                    RealSetPos(middle.x, middle.y);
+            }
             Set(arrow);
             return;
         }

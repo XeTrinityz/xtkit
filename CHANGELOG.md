@@ -9,6 +9,12 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - `markers::Marker::glyph` draws a marker as a round pin with a glyph, and `spent` greys it out. Markers without one look
   the same as before.
 - The keyboard layout shows eight pages in the left bar before it scrolls, up from seven.
+- The menu opens with the cursor in the middle of the window when the game had it hidden. It used to show up wherever the
+  game left it.
+- Markers have a style. They can be an icon and a name, only an icon or only a dot, with a size, an opacity, the distance
+  on or off, and far ones as dots or not. `markers::AddRows` puts it all in a mod's menu, `markers::SetStyle` sets it
+  from code, and `Marker::show` with `markers::ShowRow` gives one kind its own. A mod that uses none of them looks the
+  same as before.
 
 ## 0.2.0
 

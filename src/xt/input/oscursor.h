@@ -10,9 +10,9 @@ namespace xt::input::oscursor
     // From input::Init. Without the hooks the menu still frees the cursor every frame.
     void Init();
 
-    // On the game thread. Taking it frees the cursor. Giving it back puts the cursor and the game's lock where the game
-    // had them.
-    void Hold(bool held);
+    // On the game thread. Taking it frees the cursor, and moves it to the middle of the window if the game had it hidden.
+    // Giving it back puts the cursor and the game's lock where the game had them.
+    void Hold(bool held, HWND window);
 
     // Where the cursor really is, on the screen.
     bool Position(POINT& point);
