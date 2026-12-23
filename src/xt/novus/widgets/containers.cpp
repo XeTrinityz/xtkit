@@ -127,9 +127,10 @@ float g_cardClipPeak = 0.f;
 // read at CardEnd.
 bool g_barDrawnInBody = false;
 
-// The rail column. Each entry is a glyph with the page's name under it.
-constexpr float kRailWidthRef = 80.f;
-constexpr float kRailItemWRef = 64.f;
+// The rail column. Each entry is a glyph with the page's name under it. Wide enough for a
+// nine letter name like Commander at the smallest scale, where text is widest for its size.
+constexpr float kRailWidthRef = 88.f;
+constexpr float kRailItemWRef = 80.f;
 constexpr float kRailItemHRef = 56.f;
 
 // Most entries the rail shows at once. Past this it scrolls. A fixed cap keeps the rail
@@ -1530,16 +1531,15 @@ bool NavRail(const char* id, int* active, const IconRef* icons, const char* cons
         bool clipped = false;
         if (names && names[i]) {
             const std::string name = TrLabel(names[i]);
-            const float room = itemW - t.space.xs * 2.f;
             const float nameW = MeasureText(t.type.micro, name.c_str(), nullptr,
                                             TextWeight::Semibold).x;
-            clipped = nameW > room;
-            const float shown = std::min(nameW, room);
+            clipped = nameW > itemW;
+            const float shown = std::min(nameW, itemW);
             DrawStringClipped(dl, t.type.micro,
                               ImVec2(bb.GetCenter().x - shown * 0.5f,
                                      bb.Min.y + t.space.sm + glyph + t.space.xs),
                               Col::Alpha(Col::Mix(t.color.inkMute, t.color.ink, activeT), vis),
-                              name.c_str(), room, TextWeight::Semibold);
+                              name.c_str(), itemW, TextWeight::Semibold);
         }
 
         // Unread pip, bordered in the shell colour so it reads as sitting on
