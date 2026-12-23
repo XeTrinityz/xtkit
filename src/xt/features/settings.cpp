@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <mutex>
+#include <set>
 
 #include <toml++/toml.hpp>
 
@@ -105,9 +106,14 @@ namespace xt::settings
                 for (size_t dot = id.find('.'); dot != std::string::npos; dot = id.find('.', start))
                 {
                     table = table->emplace<toml::table>(id.substr(start, dot - start)).first->second.as_table();
+                    if (!table)
+                        break;
                     start = dot + 1;
                 }
                 const std::string key = id.substr(start);
+                // One of the Clashes.
+                if (!table || table->contains(key))
+                    continue;
                 std::visit([&](const auto& stored) { table->insert_or_assign(key, stored); }, *value);
             }
 
@@ -119,8 +125,28 @@ namespace xt::settings
         }
     }
 
+    std::vector<std::string> Clashes()
+    {
+        std::set<std::string, std::less<>> ids;
+        for (const auto& feature : catalog::All())
+            if (feature->saved && feature->Save())
+                ids.insert(feature->Id());
+        std::vector<std::string> found;
+        for (const auto& id : ids)
+            for (size_t dot = id.find('.'); dot != std::string::npos; dot = id.find('.', dot + 1))
+                if (ids.contains(id.substr(0, dot)))
+                {
+                    found.push_back(id);
+                    break;
+                }
+        return found;
+    }
+
     void Load()
     {
+        for (const auto& id : Clashes())
+            log::Error("settings: {} goes on from another row's id, so one of them isn't saved", id);
+
         std::error_code error;
         if (!std::filesystem::exists(tomlfile::Path("settings"), error))
         {
