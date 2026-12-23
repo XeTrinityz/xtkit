@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <climits>
 #include <cmath>
+#include <utility>
 
 #include <imgui_internal.h>
 
@@ -23,6 +25,8 @@ namespace xt::novus::focus
             ImGuiID id = 0;
             ImRect bb;
             ImRect clip;
+            // What the panel it's in has room for, wherever that one is scrolled to itself.
+            ImRect view;
             ImGuiWindow* window = nullptr;
             Kind kind = Kind::Body;
             // How many popups deep it was drawn. Only the deepest takes the keys.
@@ -66,7 +70,7 @@ namespace xt::novus::focus
             return nullptr;
         }
 
-        ImGuiID First(bool preferred)
+        ImGuiID First()
         {
             const Stop* any = nullptr;
             const Stop* body = nullptr;
@@ -74,7 +78,7 @@ namespace xt::novus::focus
             {
                 if (stop.scope != top)
                     continue;
-                if (preferred && stop.preferred)
+                if (stop.preferred)
                     return stop.id;
                 if (!body && stop.kind >= Kind::Body)
                     body = &stop;
@@ -84,27 +88,76 @@ namespace xt::novus::focus
             return body ? body->id : any ? any->id : 0;
         }
 
-        ImGuiID Move(const Stop& from, Action action)
+        // What's picked in the list this window holds, or null when it holds none.
+        const Stop* PickedIn(const ImGuiWindow* window)
         {
-            const bool vertical = action == Action::Up || action == Action::Down;
-            const float sign = action == Action::Down || action == Action::Right ? 1.0f : -1.0f;
+            for (const Stop& stop : last)
+                if (stop.scope == top && stop.window == window && stop.preferred)
+                    return &stop;
+            return nullptr;
+        }
+
+        // Whether two stops are in panels next to each other, like a list and its pane, with neither inside the other.
+        bool Beside(const Stop& a, const Stop& b)
+        {
+            return !ImGui::IsWindowChildOf(a.window, b.window, false) && !ImGui::IsWindowChildOf(b.window, a.window, false);
+        }
+
+        // One that's scrolled out of its panel can only be reached from inside it, or the keys would jump there from the
+        // tabs or the pane.
+        bool Reachable(const Stop& from, const Stop& stop)
+        {
+            return stop.scope == top && stop.id != from.id &&
+                   (stop.view.Overlaps(stop.bb) || ImGui::IsWindowChildOf(from.window, stop.window, false));
+        }
+
+        // What's level with this stop goes first, then the nearest on that side in a panel beside its own, since a short
+        // list has nothing level with the buttons at the bottom of its pane. The rail comes after the page.
+        ImGuiID Across(const Stop& from, float sign)
+        {
+            const ImVec2 centre = from.bb.GetCenter();
+            const bool listed = PickedIn(from.window) != nullptr;
+            const Stop* best = nullptr;
+            auto bestScore = std::pair(INT_MAX, FLT_MAX);
+            for (const Stop& stop : last)
+            {
+                if (!Reachable(from, stop))
+                    continue;
+                const bool beside = Beside(from, stop);
+                const ImVec2 at = stop.bb.GetCenter();
+                const float gap = sign > 0.0f ? stop.bb.Min.x - from.bb.Max.x : from.bb.Min.x - stop.bb.Max.x;
+                const bool level = (at.x - centre.x) * sign > 0.0f && stop.bb.Min.y < from.bb.Max.y && stop.bb.Max.y > from.bb.Min.y;
+                if (!level && (!beside || gap < 0.0f))
+                    continue;
+                // Left and Right step a value and never leave it, so from a list it's the last place to go.
+                const int rank = listed && beside && stop.kind == Kind::Value ? 3 : stop.kind == Kind::Rail ? 2 : level ? 0 : 1;
+                const auto score = std::pair(rank, std::max(gap, 0.0f) + std::fabs(at.y - centre.y) * (level ? 0.25f : 1.0f));
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = &stop;
+                }
+            }
+            if (!best)
+                return from.id;
+            const Stop* picked = best->window != from.window ? PickedIn(best->window) : nullptr;
+            return picked ? picked->id : best->id;
+        }
+
+        ImGuiID Along(const Stop& from, float sign)
+        {
             const ImVec2 centre = from.bb.GetCenter();
             const Stop* best = nullptr;
             float bestScore = FLT_MAX;
             for (const Stop& stop : last)
             {
-                if (stop.scope != top || stop.id == from.id)
+                if (!Reachable(from, stop))
                     continue;
                 const ImVec2 at = stop.bb.GetCenter();
-                const float ahead = (vertical ? at.y - centre.y : at.x - centre.x) * sign;
-                const float overlap = vertical ? std::min(stop.bb.Max.x, from.bb.Max.x) - std::max(stop.bb.Min.x, from.bb.Min.x)
-                                               : std::min(stop.bb.Max.y, from.bb.Max.y) - std::max(stop.bb.Min.y, from.bb.Min.y);
-                if (ahead <= 0.0f || overlap <= 0.0f)
+                if ((at.y - centre.y) * sign <= 0.0f || stop.bb.Min.x >= from.bb.Max.x || stop.bb.Max.x <= from.bb.Min.x)
                     continue;
-                const float gap = vertical ? (sign > 0.0f ? stop.bb.Min.y - from.bb.Max.y : from.bb.Min.y - stop.bb.Max.y)
-                                           : (sign > 0.0f ? stop.bb.Min.x - from.bb.Max.x : from.bb.Min.x - stop.bb.Max.x);
-                const float aside = vertical ? std::fabs(at.x - centre.x) : std::fabs(at.y - centre.y);
-                const float score = std::max(gap, 0.0f) + aside * 0.25f;
+                const float gap = sign > 0.0f ? stop.bb.Min.y - from.bb.Max.y : from.bb.Min.y - stop.bb.Max.y;
+                const float score = std::max(gap, 0.0f) + std::fabs(at.x - centre.x) * 0.25f;
                 if (score < bestScore)
                 {
                     bestScore = score;
@@ -113,8 +166,6 @@ namespace xt::novus::focus
             }
             if (best)
                 return best->id;
-            if (!vertical)
-                return from.id;
             // Nothing straight ahead, so the next stop drawn. That crosses to the other column of cards.
             const auto at = static_cast<size_t>(&from - last.data());
             if (sign > 0.0f)
@@ -131,14 +182,23 @@ namespace xt::novus::focus
             }
             return from.id;
         }
+
+        ImGuiID Move(const Stop& from, Action action)
+        {
+            const float sign = action == Action::Down || action == Action::Right ? 1.0f : -1.0f;
+            return action == Action::Left || action == Action::Right ? Across(from, sign) : Along(from, sign);
+        }
     }
 
     void Begin(const std::vector<input::Press>& actions)
     {
         const ImGuiContext& g = *ImGui::GetCurrentContext();
-        // A gap means the menu was shut, and it opens with the ring hidden.
+        // A gap means the menu was shut, and it opens with the ring hidden. The windows it had may be gone too.
         if (begun != g.FrameCount - 1)
+        {
             shown = false;
+            now.clear();
+        }
         begun = g.FrameCount;
         last.swap(now);
         now.clear();
@@ -163,7 +223,7 @@ namespace xt::novus::focus
             saved.resize(static_cast<size_t>(deepest), focused);
             top = deepest;
             if (!Find(focused))
-                focused = First(true);
+                focused = First();
         }
         else if (deepest < top)
         {
@@ -174,7 +234,7 @@ namespace xt::novus::focus
         }
         // The row it was on went away, like on another tab.
         if (shown && !Find(focused))
-            focused = First(false);
+            focused = First();
 
         for (const input::Press& press : actions)
         {
@@ -199,7 +259,7 @@ namespace xt::novus::focus
             if (action == Action::Select && from)
                 pressed = focused;
             else if (!from)
-                focused = First(false);
+                focused = First();
             else if (shown && across && from->kind == Kind::Value)
                 step += action == Action::Right ? 1 : -1;
             else if (shown)
@@ -215,7 +275,7 @@ namespace xt::novus::focus
         const ImGuiContext& g = *ImGui::GetCurrentContext();
         ImGuiWindow* window = g.CurrentWindow;
         const ImRect bb(min, max);
-        now.push_back(Stop{id, bb, window->ClipRect, window, kind, g.BeginPopupStack.Size, preferred});
+        now.push_back(Stop{id, bb, window->ClipRect, window->InnerRect, window, kind, g.BeginPopupStack.Size, preferred});
         // A click moves the focus quietly, so the keys carry on from there.
         const ImVec2 click = g.IO.MouseClickedPos[0];
         if (g.IO.MouseClicked[0] && g.HoveredWindow == window && bb.Contains(click) && window->ClipRect.Contains(click))

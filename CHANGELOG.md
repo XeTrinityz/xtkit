@@ -27,12 +27,29 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - A dev build with `xtkit_hotload` can be driven by a script. `dev/remote.py` lists, sets and presses rows over a pipe only
   this user on this PC can open, with the game in the background. `dev/checks.py` runs a mod's list of checks with it.
 - `dev/shoot.py` draws a mod's own pages to transparent pictures, with no game and no window.
+- The item browser has a new layout for keyboard and mouse. The sort, the grid and list buttons and the whole-list buttons
+  sit beside the search. The row that only said how many were shown is gone, and the pane is as tall as the page.
+- The pane shows all an entry has. More is gone. The entry's own rows sit over its actions, two to a line, and a line at
+  the bottom says what each one does. A long entry scrolls while the actions stay in place.
+- A list has its column names over the numbers. A press on one sorts by it and another turns the order around. The sort
+  box is only there when the names can't do it, like in the grid.
+- A browser with states and only one category shows the states as chips.
+- A line in `Entry::about` like `Perks: Bold Level 2` shows as a name and its value. The controller layout shows the text
+  under the entry too, and names a lone number.
+- The browser's Count row is called Amount, so it isn't mixed up with how many there are. Its id is the same.
+- An empty or locked browser says why once, in the same words in both layouts.
+- The browser in the controller layout keeps three rows or more on short screens like a handheld's. The part under the
+  list goes down to one line there.
+- The sort in the controller layout has an arrow for the way round, and short words in a list's column aren't cut.
+- The arrow keys reach the buttons beside a short list, and come back to the entry they left.
 - `dev/pack.py` and `dev/build-mod.ps1` build a release for any mod. A zip with any dev part in it is refused.
 - `xtkit_unreal` adds the code Unreal mods used to copy, for UE 4 with float vectors and UE 5 with doubles.
 - A menu opened while the game is in the background leaves the cursor alone.
-- `markers::Marker::glyph` draws a marker as a round pin with a glyph, and `spent` greys it out. Markers without one look
-  the same as before.
+- `markers::Marker::glyph` draws a marker as a round pin with a glyph, and `spent` greys it out. The glass behind it runs
+  down to a point that ends on the spot, at every size. Markers without a glyph look the same as before.
 - The keyboard layout shows eight pages in the left bar before it scrolls, up from seven.
+- The left bar is a little wider, so page names like Research, Progress and Commander show whole at every Menu Scale. A
+  longer one still ends in dots and has its tooltip.
 - The menu opens with the cursor in the middle of the window when the game had it hidden. It used to show up wherever the
   game left it.
 - Markers have a style. They can be an icon and a name, only an icon or only a dot, with a size, an opacity, the distance

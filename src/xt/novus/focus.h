@@ -15,7 +15,7 @@ namespace xt::novus::focus
         Rail,
         Tabs,
         Field,
-        // Anything on the page itself. The ring starts on the first one.
+        // Anything on the page itself. The ring starts on the first one, or on the `preferred` one when there is one.
         Body,
         // A row whose value Left and Right step, so those keys don't move off it.
         Value,
@@ -23,8 +23,8 @@ namespace xt::novus::focus
 
     // Once a frame before anything registers, with the keys meant for the menu.
     void Begin(const std::vector<input::Press>& actions);
-    // Registers a stop for this frame, before the widget culls itself. True when it has the ring. `preferred` is where
-    // the focus goes when the popup it's in opens.
+    // Registers a stop for this frame, before the widget culls itself. True when it has the ring. `preferred` is the one
+    // that's picked in a list. The ring starts there, and comes back there from beside the list.
     bool Item(ImGuiID id, ImVec2 min, ImVec2 max, Kind kind, bool preferred = false);
     // Enter was pressed on this stop this frame.
     [[nodiscard]] bool Pressed(ImGuiID id);

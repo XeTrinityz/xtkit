@@ -23,7 +23,8 @@ namespace xt::browse
         std::string name;
         // One line under the name, like "Sidearm".
         std::string detail;
-        // The longer text in the detail pane.
+        // The longer text in the detail pane. A line like "Gear: Smartgun" shows as a name and its value, so a few facts
+        // take a line each.
         std::string about;
         // More words the search matches, like other names for it.
         std::string tags;
@@ -45,6 +46,15 @@ namespace xt::browse
         // graphics APIs show the glyph. Null for none, or while the game still loads it.
         void* texture = nullptr;
     };
+
+    // A line of an entry's about text. The name is empty for plain words.
+    struct AboutLine
+    {
+        std::string name;
+        std::string text;
+    };
+
+    std::vector<AboutLine> LinesOf(const std::string& about);
 
     // The count an action gets when the player picked Max.
     inline constexpr int Max = -1;
@@ -115,6 +125,7 @@ namespace xt
 
         // Set these before the catalog is finished.
         std::vector<browse::Category> categories;
+        // At most four, one for each of an entry's values.
         std::vector<browse::Column> columns;
         browse::Action primary;
         browse::Action secondary;
@@ -130,10 +141,13 @@ namespace xt
         // Reads one entry's art into the image. Runs on a kit thread, only for entries on screen. False when there is
         // none.
         std::function<bool(uint64_t key, ui::icons::Image& image)> art;
-        // Why an entry can't be acted on right now, or empty. Render thread, for the selected entry only.
+        // Why an entry can't be acted on right now, or empty. Asked every frame for each entry on screen, so it must be
+        // cheap. Render thread.
         std::function<std::string(const browse::Entry& entry)> lock;
         // Rows for one entry alone, like a part's Health % or a stack's Repair. Render thread, for the selected entry
-        // only, asked again each frame. The mod keeps the rows alive. The menu shows them with the entry's actions.
+        // only, asked again each frame. The mod keeps the rows alive. The menu shows them with the entry's actions. A
+        // Choice goes over the main action, or over the second when that one's label has its name in it, like Mood and
+        // Set Mood.
         std::function<std::vector<Feature*>(const browse::Entry& entry)> more;
 
         // Any thread. The whole list, taken up on the next frame.
@@ -161,6 +175,8 @@ namespace xt
         int CountIn(int category) const;
         // The state the list is filtered to, or -1 for all of them.
         int State() const;
+        // How many entries are in a state, whatever their category.
+        int CountInState(int state) const;
         // Whether any entry has a group, so the list shows headings. A heading goes before each shown entry whose group
         // differs from the one before it.
         bool Grouped() const;
@@ -174,6 +190,8 @@ namespace xt
         std::string Query() const;
         // Sort 0 is by name, the rest by column.
         int SortBy() const;
+        // The name of what it's sorted by, without the way round.
+        const std::string& SortName() const;
         bool Descending() const;
         bool Grid() const;
 

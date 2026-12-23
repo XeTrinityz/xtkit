@@ -38,6 +38,8 @@ enum class Icon {
     ChevronLeft,
     ArrowLeft,
     ArrowRight,
+    ArrowUp,
+    ArrowDown,
     Check,
     Filter,
     Sort,

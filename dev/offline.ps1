@@ -1,7 +1,7 @@
 # Builds the offline renderer and runs every scene in it. Each draws the real menu and toasts to pictures and checks
 # how they act, with no window and no focus, so it can run while a game does. -Only picks scenes, like toast-rules or
 # toast*. -Backdrop day or night puts a made-up game behind the menu. -Preset builds in another folder. New scenes go in
-# offline/menu.cpp, offline/input.cpp and offline/toasts.cpp.
+# offline/menu.cpp, offline/browsers.cpp, offline/input.cpp and offline/toasts.cpp.
 param([string]$Only = '*', [ValidateSet('', 'day', 'night')][string]$Backdrop = '', [string]$Preset = 'release')
 
 $root = Split-Path $PSScriptRoot

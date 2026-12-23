@@ -1,12 +1,14 @@
 #include "scene.h"
 
-#include <cctype>
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "art.h"
 #include "pages.h"
 #include "stage.h"
 #include "xt/features/catalog.h"
+#include "xt/mod.h"
 #include "xt/novus/notify.h"
 #include "xt/novus/pad.h"
 #include "xt/novus/shell.h"
@@ -25,13 +27,6 @@ namespace offline
         {
             sandbox::art::Load();
             sandbox::pages::Add(240);
-        }
-
-        std::string FileName(std::string text)
-        {
-            for (char& c : text)
-                c = c == ' ' ? '-' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            return text;
         }
 
         // Every tab there is, so a page or a row added to the sandbox needs no scene of its own.
@@ -81,6 +76,54 @@ namespace offline
             Shot("4-desk");
         }
 
+        constexpr const char* LongName = "Achievements and Records";
+
+        void NamedPages()
+        {
+            for (const char* name : {"Research", "Progress", "Resources", "Companion", "Mushrooms", "Commander", LongName})
+                xt::catalog::AddTab(xt::catalog::AddPage(name, "user"), "All");
+        }
+
+        // A name in the left bar only has a tooltip when it's cut, so the pointer goes over each one.
+        void RailNames()
+        {
+            const auto& pages = xt::catalog::Pages();
+            for (int percent = 80; percent <= 150; percent += 5)
+            {
+                Scale(static_cast<float>(percent));
+                mouse = Nowhere;
+                // Off the first page, so getting to it takes a click.
+                Menu(true, true, static_cast<int>(pages.size()) - 1);
+                if (percent == 100 || percent == 150)
+                    Shot("desk-" + std::to_string(percent));
+                const ImGuiWindow* window = ImGui::FindWindowByName(xt::mod::Name().c_str());
+                Check(window != nullptr, "the menu is up at " + std::to_string(percent) + "%");
+                if (!window)
+                    return;
+                const float x = window->Pos.x + xt::novus::NavRailWidth() * 0.5f;
+                std::vector<bool> seen(pages.size());
+                std::vector<bool> tipped(pages.size());
+                for (float y = window->Pos.y + xt::novus::Px(60); y < window->Pos.y + window->Size.y; y += xt::novus::Px(20))
+                {
+                    ClickAt(ImVec2(x, y));
+                    int page = 0;
+                    int tab = 0;
+                    if (!xt::novus::Where(page, tab))
+                        continue;
+                    seen[static_cast<size_t>(page)] = true;
+                    if (ImGui::GetForegroundDrawList()->VtxBuffer.Size > 0)
+                        tipped[static_cast<size_t>(page)] = true;
+                }
+                std::string cut;
+                for (size_t i = 0; i < pages.size(); ++i)
+                    if (tipped[i])
+                        cut += pages[i].name + ". ";
+                Check(std::ranges::all_of(seen, [](bool each) { return each; }), "the pointer got to every page");
+                Check(cut == std::string(LongName) + ". ",
+                    "only the long name is cut at " + std::to_string(percent) + "%, cut: " + cut);
+            }
+        }
+
         // Widgets with no page around them. Each one's box is kept from the frame before, to point at.
         void Widgets()
         {
@@ -124,6 +167,7 @@ namespace offline
         constexpr Scene scenes[] = {
             {"pages", &SandboxPages, &Pages},
             {"layouts", &SandboxPages, &Layouts},
+            {"rail-names", &NamedPages, &RailNames},
             {"widgets", &SandboxPages, &Widgets},
         };
     }

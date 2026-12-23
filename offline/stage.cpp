@@ -1,8 +1,13 @@
 #include "stage.h"
 
+#include <windows.h>
+
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <thread>
 
 #include "picture.h"
@@ -18,6 +23,7 @@
 #include "xt/novus/theme.h"
 #include "xt/novus/widgets/widgets.h"
 #include "xt/ui/icons.h"
+#include "xt/ui/markers.h"
 #include "xt/ui/thumbs.h"
 
 namespace offline::stage
@@ -123,6 +129,7 @@ namespace offline::stage
             toasts = ImRect(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
             for (int i = before; i < front->VtxBuffer.Size; ++i)
                 toasts.Add(front->VtxBuffer[i].pos);
+            markers::Draw(ImGui::GetBackgroundDrawList(), io.DisplaySize);
             ImGui::Render();
             TakeTextures();
         }
@@ -149,6 +156,13 @@ namespace offline::stage
     {
         while (frames-- > 0)
             Step();
+    }
+
+    std::string FileName(std::string text)
+    {
+        for (char& c : text)
+            c = c == ' ' ? '-' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
     }
 
     void Shot(const std::string& name)
@@ -256,6 +270,34 @@ namespace offline::stage
     {
         input::Push(action, false, true);
         Steps(30);
+    }
+
+    void InFront()
+    {
+        // It has no picture and nobody can see it. The kit only asks whose it is.
+        static const HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+        Answer(Exported(L"user32.dll", "GetForegroundWindow"), +[]() -> HWND { return window; });
+    }
+
+    void* Exported(const wchar_t* module, const char* name)
+    {
+        return reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(module), name));
+    }
+
+    void Answer(void* function, uintptr_t with)
+    {
+        // A jump at its start. The kit's own hooks go on top of it.
+        BYTE jump[12] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
+        std::memcpy(jump + 2, &with, sizeof(with));
+        DWORD was = 0;
+        if (!function || !VirtualProtect(function, sizeof(jump), PAGE_EXECUTE_READWRITE, &was))
+        {
+            Check(false, "a stand-in for Windows didn't go in");
+            std::exit(1);
+        }
+        std::memcpy(function, jump, sizeof(jump));
+        VirtualProtect(function, sizeof(jump), was, &was);
+        FlushInstructionCache(GetCurrentProcess(), function, sizeof(jump));
     }
 
     void Panel(ImVec2 size, std::function<void()> draw)

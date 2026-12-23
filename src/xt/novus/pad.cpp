@@ -261,10 +261,11 @@ namespace xt::novus::pad
             });
         }
 
-        // A lone category only gives the list its glyph and hue. There's nothing to step through or to name.
+        // A lone category only gives the list its glyph and hue, and an empty list has nothing in any. There's nothing to
+        // step through or to name.
         bool Categorised(const xt::Browser* browser)
         {
-            return browser && browser->categories.size() > 1;
+            return browser && browser->categories.size() > 1 && !browser->Entries().empty();
         }
 
         // The categories LB and RB stop at, with -1 for all of them first. One with nothing in it leads to an empty
@@ -429,18 +430,19 @@ namespace xt::novus::pad
             case Kind::Sub:
             {
                 const auto browser = dynamic_cast<const xt::Browser*>(level.of);
-                bool whole = false;
-                // The entry's own rows go with its actions, in the same card, before anything for the whole list.
-                bool own = false;
-                const auto ownRows = [&] {
-                    if (own || !browser || !browser->SelectedEntry())
-                        return;
-                    own = true;
+                std::vector<xt::Feature*> rows = level.of->options;
+                // The entry's own rows go with its actions, before anything for the whole list. A choice is what an action
+                // goes by, like who gets a job, so it comes before the second one.
+                if (browser && browser->SelectedEntry())
                     for (xt::Feature* row : MoreOf(browser))
-                        if (!Hidden(row))
-                            entries.push_back({nullptr, level.page, level.tab, row, Focusable(row), entries.empty()});
-                };
-                for (xt::Feature* option : level.of->options)
+                    {
+                        const bool choice = dynamic_cast<const xt::Choice*>(row) != nullptr;
+                        rows.insert(std::ranges::find_if(rows, [&](const xt::Feature* option) {
+                            return Extra(browser, option) || (choice && option == browser->runSecond);
+                        }), row);
+                    }
+                bool whole = false;
+                for (xt::Feature* option : rows)
                 {
                     if (Hidden(option))
                         continue;
@@ -452,7 +454,6 @@ namespace xt::novus::pad
                     // The buttons for the whole list get a card and a heading of their own, apart from the entry's.
                     if (extra && !whole)
                     {
-                        ownRows();
                         Entry heading{nullptr, level.page, level.tab, nullptr, false, true};
                         heading.heading = "Whole list";
                         entries.push_back(heading);
@@ -460,7 +461,6 @@ namespace xt::novus::pad
                     }
                     entries.push_back({nullptr, level.page, level.tab, option, Focusable(option), entries.empty()});
                 }
-                ownRows();
                 break;
             }
             }
@@ -1348,17 +1348,24 @@ namespace xt::novus::pad
             return font->CalcTextSizeA(Em(size, face), FLT_MAX, 0.0f, text.c_str());
         }
 
-        // Cut to fit the width with an ellipsis.
+        // As much as fits the width with an ellipsis after it.
+        std::string Cut(ImFont* font, float size, std::string text, float width, Face face)
+        {
+            while (!text.empty() && Measure(font, size, text + "...", face).x > width)
+            {
+                // A whole letter at a time, since the game's own text can have ones of several bytes.
+                while (text.size() > 1 && (static_cast<unsigned char>(text.back()) & 0xC0) == 0x80)
+                    text.pop_back();
+                text.pop_back();
+            }
+            while (!text.empty() && text.back() == ' ')
+                text.pop_back();
+            return text + "...";
+        }
+
         std::string Fit(ImFont* font, float size, const std::string& text, float width, Face face)
         {
-            if (width <= 0 || Measure(font, size, text, face).x <= width)
-                return text;
-            std::string cut = text;
-            while (!cut.empty() && Measure(font, size, cut + "...", face).x > width)
-                cut.pop_back();
-            while (!cut.empty() && cut.back() == ' ')
-                cut.pop_back();
-            return cut + "...";
+            return width <= 0 || Measure(font, size, text, face).x <= width ? text : Cut(font, size, text, width, face);
         }
 
         // Wrapped names, since a big browser needs every row's height each frame.
@@ -1457,6 +1464,71 @@ namespace xt::novus::pad
             {
                 Text(dl, line, x, y, size, colour, weight, face);
                 y += pitch;
+            }
+        }
+
+        // What an entry is about, broken into the lines it takes. The names of its facts share a column.
+        struct Story
+        {
+            struct Line
+            {
+                std::string name;
+                std::string text;
+                bool fact = false;
+            };
+            std::vector<Line> lines;
+            float column = 0;
+        };
+
+        constexpr float StoryPitch = 22;
+
+        Story StoryOf(const std::string& about, float width)
+        {
+            Story story;
+            ImFont* font = FontOf(Weight::Regular);
+            const auto parts = browse::LinesOf(about);
+            for (const auto& part : parts)
+                if (!part.name.empty())
+                    story.column = std::max(story.column, Measure(font, S(HelpSize), part.name).x + S(16));
+            for (const auto& part : parts)
+            {
+                const bool fact = !part.name.empty();
+                const float room = fact ? width - story.column : width;
+                const char* at = part.text.c_str();
+                const char* const end = at + part.text.size();
+                do
+                {
+                    const char* const stop = font->CalcWordWrapPosition(Em(S(HelpSize)), at, end, room);
+                    story.lines.push_back({at == part.text.c_str() ? part.name : std::string(), {at, stop}, fact});
+                    at = stop;
+                    while (at < end && *at == ' ')
+                        ++at;
+                } while (at < end);
+            }
+            return story;
+        }
+
+        float StoryHeight(size_t lines)
+        {
+            return S(StoryPitch) * static_cast<float>(lines);
+        }
+
+        // Up to `most` lines, the last one cut short when there are more.
+        void DrawStory(ImDrawList* dl, const Story& story, ImVec2 min, float width, size_t most)
+        {
+            const Theme& t = T();
+            const size_t count = std::min(story.lines.size(), most);
+            for (size_t i = 0; i < count; ++i)
+            {
+                const Story::Line& line = story.lines[i];
+                const float y = min.y + StoryHeight(i) + S(StoryPitch) * 0.5f;
+                const float x = min.x + (line.fact ? story.column : 0.0f);
+                const float room = min.x + width - x;
+                if (!line.name.empty())
+                    Text(dl, line.name, min.x, y, S(HelpSize), t.color.inkFaint);
+                const bool cut = i + 1 == count && count < story.lines.size();
+                Text(dl, cut ? Cut(FontOf(Weight::Regular), S(HelpSize), line.text, room, Face::Body) : line.text, x, y, S(HelpSize),
+                    line.fact ? t.color.ink : t.color.inkMute);
             }
         }
 
@@ -1997,7 +2069,7 @@ namespace xt::novus::pad
                 {
                     list.push_back({Hint::Move, "Move"});
                     if (!browser->Grid() && CountsHere(*browser))
-                        list.push_back({Hint::Change, "Count"});
+                        list.push_back({Hint::Change, browser->amount->Label()});
                 }
                 if (browser->SelectedEntry() && browser->run->Blocked().empty() && !Busy(browser->run))
                     list.push_back({Hint::Select, browser->run->Label()});
@@ -2050,7 +2122,7 @@ namespace xt::novus::pad
         }
 
         // Lays the prompts out on one line at the bottom, never two, so the list keeps its height. A line that doesn't fit
-        // closes its gaps, then shrinks a little, then leaves out Move, since the D-pad is plain, then drops prompts from
+        // closes its gaps, then leaves out Move, since the D-pad is plain, then shrinks a little, then drops prompts from
         // the middle. Back always stays. Returns the height used.
         float DrawPrompts(ImDrawList* dl, const std::vector<Prompt>& list, ImVec2 bottomLeft, float width, bool draw)
         {
@@ -2068,19 +2140,19 @@ namespace xt::novus::pad
                 return used <= width;
             };
             float gapShare = 0.9f;
-            const auto settle = [&] {
-                for (scale = 1.0f; scale >= 0.85f; scale -= 0.05f)
-                    for (gapShare = 0.9f; gapShare >= 0.5f; gapShare -= 0.2f)
+            const auto settle = [&](float least) {
+                for (scale = 1.0f; scale > least - 0.01f; scale -= 0.05f)
+                    for (gapShare = 0.9f; gapShare > 0.49f; gapShare -= 0.2f)
                         if (fits(gapShare))
                             return true;
-                scale = 0.85f;
+                scale = least;
                 gapShare = 0.5f;
                 return false;
             };
-            if (!settle())
+            if (!settle(1.0f))
             {
                 std::erase_if(line, [](const Prompt& prompt) { return prompt.label == "Move"; });
-                while (!settle() && line.size() > 1)
+                while (!settle(0.85f) && line.size() > 1)
                     line.erase(line.end() - 2);
             }
 
@@ -2312,17 +2384,32 @@ namespace xt::novus::pad
             return browser.columns.empty() ? -1 : std::max(browser.SortBy() - 1, 0);
         }
 
-        // The room that number needs, from the column's lowest and highest.
+        // The room that number needs, from the column's lowest and highest. One with only a few values can show words, so
+        // each of those is measured.
         float ValueWidth(const xt::Browser& browser, float most)
         {
             const auto& entries = browser.Entries();
             const int column = RowColumn(browser);
             if (column < 0 || entries.empty())
                 return 0;
-            const auto valueOf = [column](const browse::Entry& entry) { return entry.values[static_cast<size_t>(column)]; };
-            const auto [low, high] = std::ranges::minmax(entries | std::views::transform(valueOf));
+            constexpr size_t Few = 8;
+            const auto values = entries | std::views::transform([column](const browse::Entry& entry) {
+                return entry.values[static_cast<size_t>(column)];
+            });
+            std::vector<float> measured;
+            for (const float value : values)
+            {
+                if (std::ranges::find(measured, value) == measured.end())
+                    measured.push_back(value);
+                if (measured.size() > Few)
+                {
+                    const auto [low, high] = std::ranges::minmax(values);
+                    measured = {low, high};
+                    break;
+                }
+            }
             float width = 0;
-            for (const float value : {low, high})
+            for (const float value : measured)
                 width = std::max(width, Measure(FontOf(Weight::Medium), S(HelpSize), browser.Format(column, value)).x);
             // In steps with some slack, so a distance ticking over doesn't move the names.
             return std::min(std::ceil((width + S(8)) / S(16)) * S(16), most);
@@ -2360,12 +2447,18 @@ namespace xt::novus::pad
                 };
                 // Four cells leave the view only its glyph, which already says grid or list.
                 const bool four = browser->show != nullptr;
-                const std::string search = query.empty() ? std::format("Search {}", browser->CountIn(-1)) : query;
+                const std::string search = !query.empty()    ? query
+                                           : entries.empty() ? std::string("Search")
+                                                             : std::format("Search {}", entries.size());
                 const float viewW = four ? h : widest(browser->view);
                 const float showW = four ? widest(browser->show) : 0.0f;
-                // Sort is as wide as its text, and search takes the rest but always shows its own.
+                // Sort is as wide as its text, or as the name alone where that doesn't fit, since the arrow has the rest.
+                // Search takes what's left but always shows its own.
                 const float fixed = gaps + viewW + showW;
-                const float sortW = std::min(needs(browser->sort->Selected()), width - fixed - std::min(needs(search), S(150)));
+                const float sortRoom = width - fixed - std::min(needs(search), S(150));
+                const std::string& sorted =
+                    needs(browser->sort->Selected()) <= sortRoom ? browser->sort->Selected() : browser->SortName();
+                const float sortW = std::min(needs(sorted), sortRoom);
                 float x = left;
                 for (size_t i = 0; i < bar.size(); ++i)
                 {
@@ -2381,15 +2474,17 @@ namespace xt::novus::pad
                     const Icon glyph = isSearch ? Icon::Search
                                      : isShow   ? Icon::Filter
                                      : isView   ? (browser->Grid() ? Icon::Grid : Icon::List)
-                                                : Icon::Sort;
+                                     : browser->Descending() ? Icon::ArrowDown
+                                                             : Icon::ArrowUp;
                     // A picked state lights its glyph, so a filtered list is plain from the toolbar.
                     const bool lit = isShow && browser->State() >= 0;
                     const bool bare = isView && four;
                     DrawIconCentred(dl, glyph, ImVec2(bare ? (a.x + b.x) * 0.5f : a.x + S(20), cy), S(18),
                         lit ? t.color.accent : bare ? t.color.ink : t.color.inkMute, 1.2f);
                     if (!bare)
-                        Text(dl, isSearch ? search : static_cast<const xt::Choice*>(cell)->Selected(), a.x + S(36), cy, S(HelpSize),
-                            isSearch && query.empty() ? t.color.inkFaint : t.color.ink, Weight::Medium, Face::Body, w - S(44));
+                        Text(dl, isSearch ? search : isShow ? browser->show->Selected() : isView ? browser->view->Selected() : sorted,
+                            a.x + S(36), cy, S(HelpSize), isSearch && query.empty() ? t.color.inkFaint : t.color.ink, Weight::Medium,
+                            Face::Body, w - S(44));
                     x += w + gap;
                 }
                 y += h + S(12);
@@ -2432,6 +2527,7 @@ namespace xt::novus::pad
                 const float slide = Anim::ToSnapFirst(LevelId(top, 4),
                     std::clamp(middle - width * 0.5f, 0.0f, std::max(0.0f, total - width)), Motion(t.motion.fast));
                 const float cy = y + h * 0.5f;
+                const int first = dl->VtxBuffer.Size;
                 dl->PushClipRect(ImVec2(left, y), ImVec2(max.x, y + h), true);
                 for (const Pill& pill : pills)
                 {
@@ -2443,20 +2539,54 @@ namespace xt::novus::pad
                         pill.on ? t.color.accent : t.color.inkFaint, Weight::Medium);
                 }
                 dl->PopClipRect();
+                // An edge with more past it lets the pills out softly, in place of through the middle of a word.
+                if (slide > 0.5f)
+                    FadeOut(dl, first, ImVec2(left + S(32), y), ImVec2(left, y));
+                if (slide < total - width - 0.5f)
+                    FadeOut(dl, first, ImVec2(max.x - S(32), y), ImVec2(max.x, y));
                 y += h + S(10);
             }
 
             // The selected entry, at the bottom. Its height goes by the browser and not the entry, so the list above stays
-            // put while the focus moves.
+            // put while the focus moves. An empty list has none, and says why in the middle.
             const bool stats = browser->columns.size() > 1;
             const bool third = browser->lock || std::ranges::any_of(entries, [](const auto& e) { return !e.detail.empty(); });
-            const float headerH = S(third ? 136.0f : 112.0f);
+            float headerH = S(third ? 136.0f : 112.0f);
             // The choices for the whole list sit under the entry, each under its name, where the eye is before the
             // action runs. More changes them.
             const auto picks = PicksOf(*browser);
-            const float picksH = picks.empty() ? 0.0f : S(60);
-            const float stripH = headerH + (stats ? S(60) : 0.0f) + picksH;
-            const float listBottom = max.y - stripH - S(8);
+            float picksH = picks.empty() ? 0.0f : S(60);
+            float statsH = stats ? S(60) : 0.0f;
+            const float rowH = S(across > 1 ? 151.0f : RowHeight + 8.0f);
+            const auto rowsOfAll = static_cast<float>((entries.size() + static_cast<size_t>(across) - 1) / static_cast<size_t>(across));
+            // Where that leaves the list under three rows, like on a handheld, it all goes on one line, with the choices
+            // on a second. The row in focus says most of it too.
+            const bool low =
+                max.y - y - S(8) - headerH - statsH - picksH < std::min(rowsOfAll, across > 1 ? 1.2f : 3.0f) * rowH;
+            if (low)
+            {
+                headerH = S(72);
+                statsH = 0;
+                picksH = picks.empty() ? 0.0f : S(40);
+            }
+            // What the entry is about, as many lines as the longest in the list takes. A list too short to fill the sheet
+            // leaves it the rest. A longer one gives it two while it keeps four rows for itself, or two rows of pictures.
+            const float storyW = width - S(32);
+            const float storyPad = S(stats ? 24.0f : 8.0f);
+            size_t storyLines = 0;
+            if (const auto longest = std::ranges::max_element(entries, {}, [](const auto& e) { return e.about.size(); });
+                longest != entries.end() && !longest->about.empty())
+            {
+                const float room = max.y - y - S(8) - headerH - statsH - picksH - storyPad;
+                const float past = browser->Grouped() ? 0.0f : room - rowsOfAll * rowH;
+                const float least = std::min(room - rowH * (across > 1 ? 2.0f : 4.0f), StoryHeight(2));
+                storyLines = std::min(StoryOf(longest->about, storyW).lines.size(),
+                    static_cast<size_t>(std::max({past, least, 0.0f}) / S(StoryPitch)));
+            }
+            const float storyH = storyLines ? storyPad + StoryHeight(storyLines) : 0.0f;
+            const float stripH = headerH + statsH + storyH + picksH;
+            const float listBottom = entries.empty() ? max.y : max.y - stripH - S(8);
+            if (!entries.empty())
             {
                 const ImVec2 a(left, max.y - stripH), b(max.x, max.y - picksH);
                 GlassRect(dl, a, ImVec2(max.x, max.y), S(16));
@@ -2469,19 +2599,53 @@ namespace xt::novus::pad
                     for (size_t i = 0; i < picks.size(); ++i)
                     {
                         const float at = a.x + S(16) + cell * static_cast<float>(i);
-                        Text(dl, picks[i]->Label(), at, mid - S(11), S(14), t.color.inkFaint, Weight::Medium, Face::Body,
-                            cell - S(10));
-                        Text(dl, SelectedOf(picks[i]), at, mid + S(10), S(ValueSize),
-                            picks[i]->Blocked().empty() ? t.color.ink : t.color.inkFaint, Weight::SemiBold, Face::Body, cell - S(10));
+                        // On one line a long name leaves the choice itself some room.
+                        const float used = Text(dl, picks[i]->Label(), at, low ? mid : mid - S(11), S(14), t.color.inkFaint,
+                            Weight::Medium, Face::Body, (cell - S(10)) * (low ? 0.6f : 1.0f));
+                        const float after = low ? used + S(10) : 0.0f;
+                        Text(dl, SelectedOf(picks[i]), at + after, low ? mid : mid + S(10), S(ValueSize),
+                            picks[i]->Blocked().empty() ? t.color.ink : t.color.inkFaint, Weight::SemiBold, Face::Body,
+                            cell - S(10) - after);
                     }
                 }
                 if (const browse::Entry* entry = browser->SelectedEntry())
                 {
-                    const float art = S(80);
+                    const float art = S(low ? 48.0f : 80.0f);
                     const float cy = a.y + headerH * 0.5f;
-                    EntryArt(dl, *browser, *entry, ImVec2(a.x + S(16), cy - art * 0.5f), ImVec2(a.x + S(16) + art, cy + art * 0.5f));
-                    const float x = a.x + S(16) + art + S(16);
-                    const float right = b.x - S(16);
+                    const float artX = a.x + S(low ? 12.0f : 16.0f);
+                    EntryArt(dl, *browser, *entry, ImVec2(artX, cy - art * 0.5f), ImVec2(artX + art, cy + art * 0.5f));
+                    const float x = artX + art + S(low ? 12.0f : 16.0f);
+                    float right = b.x - S(16);
+                    // The mod's lock on the whole browser, or the entry's own.
+                    const std::string locked = browser->run->Blocked();
+                    // In the low strip the numbers go across from the name, as many as leave it room. Not beside a lock,
+                    // which has to be read whole.
+                    if (low && stats && locked.empty())
+                    {
+                        const auto wideOf = [&](size_t i) {
+                            return std::max(Measure(FontOf(Weight::Medium), S(14), browser->columns[i].name).x,
+                                       Measure(FontOf(Weight::SemiBold), S(ValueSize),
+                                           browser->Format(static_cast<int>(i), entry->values[i])).x) +
+                                   S(20);
+                        };
+                        const float room = right - x - S(150);
+                        float needs = 0;
+                        for (size_t i = 0; i < browser->columns.size(); ++i)
+                            needs += wideOf(i);
+                        // The one the row in focus shows is the first to go.
+                        const auto shows = static_cast<size_t>(RowColumn(*browser));
+                        for (size_t i = browser->columns.size(); i-- > 0;)
+                        {
+                            const float wide = wideOf(i);
+                            if ((needs > room && i == shows) || right - wide - x < S(150))
+                                continue;
+                            const float at = right - wide + S(20);
+                            Text(dl, browser->columns[i].name, at, cy - S(11), S(14), t.color.inkFaint, Weight::Medium);
+                            Text(dl, browser->Format(static_cast<int>(i), entry->values[i]), at, cy + S(10), S(ValueSize), t.color.ink,
+                                Weight::SemiBold);
+                            right -= wide;
+                        }
+                    }
                     const catalog::Section look = Categorised(browser) ? LookOf(*browser, entry->category) : catalog::Section{};
                     const int doing = browser->Count();
                     const std::string times = doing == browse::Max ? "Max" : doing > 1 ? std::format("x{}", doing) : std::string();
@@ -2493,20 +2657,22 @@ namespace xt::novus::pad
 
                     // Room for three lines over the chip: the name, why it's locked, then the detail in what's left. A long
                     // reason takes the chip's place, since it has to be read whole.
-                    const auto& name = Wrap(Weight::SemiBold, S(LabelSize), entry->name, right - x - timesW, 2, Face::Display);
-                    int spare = (third ? 3 : 2) - static_cast<int>(name.size());
-                    // The mod's lock on the whole browser, or the entry's own.
-                    const std::string locked = browser->run->Blocked();
+                    const auto& name =
+                        Wrap(Weight::SemiBold, S(LabelSize), entry->name, right - x - timesW, low ? 1 : 2, Face::Display);
+                    int spare = (low ? 2 : third ? 3 : 2) - static_cast<int>(name.size());
                     std::vector<std::string> why;
                     if (!locked.empty())
                         why = Wrap(Weight::Medium, S(HelpSize), locked, right - x - S(22), 2);
                     spare -= static_cast<int>(why.size());
+                    // The low strip has one line under the name, for the lock, then the chip, then the detail.
+                    const bool foot =
+                        (low ? spare > 0 : spare >= 0) && (!look.heading.empty() || browser->columns.size() == 1);
                     // The detail only when the chip doesn't already say it.
-                    const bool detail = spare > 0 && !entry->detail.empty() && look.heading.rfind(entry->detail, 0) != 0;
-                    const bool foot = spare >= 0 && (!look.heading.empty() || browser->columns.size() == 1);
-                    const float nameLine = S(25), line = S(21), chipH = S(26);
+                    const bool detail =
+                        spare > 0 && !(low && foot) && !entry->detail.empty() && look.heading.rfind(entry->detail, 0) != 0;
+                    const float nameLine = S(25), line = S(21), chipH = S(26), chipGap = S(low ? 4.0f : 8.0f);
                     const float block = nameLine * static_cast<float>(name.size()) +
-                                        line * static_cast<float>(why.size() + (detail ? 1 : 0)) + (foot ? S(8) + chipH : 0.0f);
+                                        line * static_cast<float>(why.size() + (detail ? 1 : 0)) + (foot ? chipGap + chipH : 0.0f);
                     float lineY = cy - block * 0.5f;
                     if (busy > 0)
                         DrawSpinner(dl, ImVec2(right - S(10), lineY + nameLine * 0.5f), S(9));
@@ -2532,17 +2698,29 @@ namespace xt::novus::pad
                         lineY += line;
                     }
 
-                    // The category in its hue, with a lone number across from it.
-                    const float footY = lineY + S(8) + chipH * 0.5f;
+                    // The category in its hue, with a lone number and its name across from it.
+                    const float footY = lineY + chipGap + chipH * 0.5f;
                     float valueLeft = right;
                     if (foot && browser->columns.size() == 1)
                     {
+                        const std::string& what = browser->columns[0].name;
                         const std::string value = browser->Format(0, entry->values[0]);
+                        const float whatW = Measure(FontOf(Weight::Regular), S(HelpSize), what).x + S(8);
                         if (look.heading.empty())
-                            Text(dl, value, x, footY, S(LabelSize - 2), t.color.ink, Weight::SemiBold, Face::Body, right - x);
+                        {
+                            Text(dl, what, x, footY, S(HelpSize), t.color.inkFaint);
+                            Text(dl, value, x + whatW, footY, S(LabelSize - 2), t.color.ink, Weight::SemiBold, Face::Body,
+                                right - x - whatW);
+                        }
                         else
+                        {
                             valueLeft -= TextRight(dl, value, right, footY, S(LabelSize - 2), t.color.ink, Weight::SemiBold,
                                 Face::Body, (right - x) * 0.6f);
+                            // The category's own name comes first when there isn't room for both.
+                            const float chipW = Measure(FontOf(Weight::SemiBold), S(CaptionSize - 1), look.heading).x + S(42);
+                            if (x + chipW + S(16) + whatW <= valueLeft)
+                                valueLeft -= TextRight(dl, what, valueLeft - S(8), footY, S(HelpSize), t.color.inkFaint) + S(8);
+                        }
                     }
                     if (foot && !look.heading.empty())
                     {
@@ -2557,13 +2735,13 @@ namespace xt::novus::pad
                     }
 
                     // Several numbers get a row of their own, each under its name.
-                    if (stats)
+                    if (stats && !low)
                     {
                         const float ruleY = a.y + headerH - S(4);
                         dl->AddLine(ImVec2(a.x + S(16), ruleY), ImVec2(right, ruleY), t.color.strokeSoft, S(1));
                         const size_t cells = std::min(browser->columns.size(), entry->values.size());
                         const float cell = (right - a.x - S(16)) / static_cast<float>(cells);
-                        const float mid = (ruleY + b.y) * 0.5f;
+                        const float mid = (ruleY + a.y + headerH + statsH) * 0.5f;
                         for (size_t i = 0; i < cells; ++i)
                         {
                             const float at = a.x + S(16) + cell * static_cast<float>(i);
@@ -2573,29 +2751,36 @@ namespace xt::novus::pad
                                 Weight::SemiBold, Face::Body, cell - S(10));
                         }
                     }
+                    if (storyLines && !entry->about.empty())
+                    {
+                        const float storyY = a.y + headerH + statsH;
+                        if (stats)
+                            dl->AddLine(ImVec2(a.x + S(16), storyY - S(4)), ImVec2(right, storyY - S(4)), t.color.strokeSoft, S(1));
+                        DrawStory(dl, StoryOf(entry->about, storyW), ImVec2(a.x + S(16), storyY + S(stats ? 8.0f : -8.0f)), storyW,
+                            storyLines);
+                    }
                 }
                 else
                 {
-                    // The button that clears is drawn as the pad in hand shows it, between the two halves of the line.
-                    // With no entry to show, the strip says what the list is for.
+                    // With no entry to show, the strip says what the list is for. When a search left nothing, it's what
+                    // brings everything back, with the button as the pad in hand shows it.
                     const bool clears = count == 0 && Filtered(*browser);
-                    const std::string why = clears                     ? "Nothing matches."
-                                            : !browser->Help().empty() ? browser->Help()
-                                            : count == 0               ? "Nothing here yet."
-                                                                       : "Move onto an entry.";
+                    const std::string why = clears                    ? std::string()
+                                            : browser->Help().empty() ? std::string("Move onto an entry.")
+                                                                      : browser->Help();
                     const std::string then = "Show Everything";
                     ImFont* font = FontOf(Weight::Medium);
                     const float hint = S(24);
                     const float whyW = Measure(font, S(HelpSize), why).x;
-                    const float tail = clears ? S(10) + prompts::HintWidth(prompts::Device(), Hint::Reset, hint) + S(8) +
+                    const float tail = clears ? prompts::HintWidth(prompts::Device(), Hint::Reset, hint) + S(8) +
                                                     Measure(font, S(HelpSize), then).x
                                               : 0.0f;
                     const float cy = (a.y + b.y) * 0.5f;
                     float x = (a.x + b.x) * 0.5f - (whyW + tail) * 0.5f;
-                    x += Text(dl, why, std::max(x, a.x + S(16)), cy, S(HelpSize), t.color.inkMute, Weight::Medium, Face::Body,
-                             b.x - a.x - S(32)) +
-                         S(10);
-                    if (clears)
+                    if (!clears)
+                        Text(dl, why, std::max(x, a.x + S(16)), cy, S(HelpSize), t.color.inkMute, Weight::Medium, Face::Body,
+                            b.x - a.x - S(32));
+                    else
                     {
                         x += prompts::DrawHint(dl, prompts::Device(), Hint::Reset, ImVec2(x, cy), hint) + S(8);
                         Text(dl, then, x, cy, S(HelpSize), t.color.inkMute, Weight::Medium);
@@ -2737,21 +2922,28 @@ namespace xt::novus::pad
             dl->PopClipRect();
             if (count == 0)
             {
-                // A browser the mod locked says why, since that's why it's empty.
-                const std::string blocked = browser->Blocked();
-                const std::string why = !blocked.empty()               ? blocked
-                                        : browser->CountIn(-1) == 0    ? std::string("Nothing here yet.")
-                                                                       : std::string("Nothing matches.");
+                // A browser the mod locked says why, since that's why it's empty. The same words as in the other layout.
+                const std::string blocked = entries.empty() ? browser->Blocked() : std::string();
+                const bool none = entries.empty();
+                const Icon icon = !blocked.empty() ? Icon::Lock : none ? Icon::Info : Icon::Search;
+                const std::string title = !blocked.empty() ? "Locked" : none ? "Nothing here yet" : "Nothing matches";
+                const std::string why = !blocked.empty() ? blocked
+                                        : none           ? std::string("The list hasn't come in from the game yet.")
+                                                         : std::string("Try a shorter word, or pick All.");
+                const auto& lines = Wrap(Weight::Regular, S(HelpSize), why, width - S(32), 2);
+                const float glyph = S(52), titleH = S(34), lineH = S(22);
                 const float mid = (min.x + max.x) * 0.5f;
-                DrawIconCentred(dl, blocked.empty() ? Icon::Search : Icon::Lock, ImVec2(mid, viewTop + S(60)), S(32),
-                    blocked.empty() ? t.color.inkFaint : t.color.warn);
-                float lineY = viewTop + S(96);
-                for (const std::string& line : Wrap(Weight::Medium, S(LabelSize - 2), why, width - S(32), 2))
+                float at = (viewTop + listBottom - glyph - S(16) - titleH - lineH * static_cast<float>(lines.size())) * 0.5f;
+                DrawIconCentred(dl, icon, ImVec2(mid, at + glyph * 0.5f), glyph, Col::White(0.10f));
+                at += glyph + S(16);
+                const float titleW = Measure(FontOf(Weight::SemiBold), S(LabelSize), title).x;
+                Text(dl, title, mid - titleW * 0.5f, at + titleH * 0.5f, S(LabelSize), t.color.ink, Weight::SemiBold);
+                at += titleH;
+                for (const std::string& line : lines)
                 {
-                    const ImVec2 extent = Measure(FontOf(Weight::Medium), S(LabelSize - 2), line);
-                    Text(dl, line, mid - extent.x * 0.5f, lineY, S(LabelSize - 2), blocked.empty() ? t.color.inkMute : t.color.warn,
-                        Weight::Medium);
-                    lineY += S(24);
+                    const float lineW = Measure(FontOf(Weight::Regular), S(HelpSize), line).x;
+                    Text(dl, line, mid - lineW * 0.5f, at + lineH * 0.5f, S(HelpSize), t.color.inkFaint);
+                    at += lineH;
                 }
             }
             ScrollMark(dl, max.x + S(Gutter) * 0.5f, viewTop, listBottom, scroll, contentHeight);
@@ -2799,14 +2991,13 @@ namespace xt::novus::pad
         // asked, so it can be measured first. Returns its height.
         float AboutCard(ImDrawList* dl, const std::string& text, ImVec2 min, float width, bool draw)
         {
-            const float pad = S(16);
-            ImFont* body = FontOf(Weight::Regular);
-            const float height = pad * 2 + body->CalcTextSizeA(Em(S(HelpSize)), FLT_MAX, width - pad * 2, text.c_str()).y;
+            const float pad = S(14);
+            const Story story = StoryOf(text, width - pad * 2);
+            const float height = pad * 2 + StoryHeight(story.lines.size());
             if (draw)
             {
                 GlassRect(dl, min, ImVec2(min.x + width, min.y + height), S(16));
-                dl->AddText(body, Em(S(HelpSize)), ImVec2(std::round(min.x + pad), std::round(min.y + pad)), T().color.inkMute,
-                    text.c_str(), nullptr, width - pad * 2);
+                DrawStory(dl, story, ImVec2(min.x + pad, min.y + pad), width - pad * 2, story.lines.size());
             }
             return height;
         }

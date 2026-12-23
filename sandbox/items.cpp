@@ -22,17 +22,16 @@ namespace sandbox::items
             const char* category;
             const char* symbol;
             const char* tone;
-            const char* detail;
             std::array<const char*, 5> nouns;
         };
 
         constexpr Kind Kinds[] = {
-            {"Weapons", "crosshair", "rose", "Weapon", {"Pistol", "Rifle", "Shotgun", "Crossbow", "Revolver"}},
-            {"Vehicles", "car", "blue", "Vehicle", {"Buggy", "Truck", "Bike", "Van", "Hatchback"}},
-            {"Outfits", "user", "purple", "Outfit", {"Jacket", "Boots", "Helmet", "Gloves", "Coat"}},
-            {"Food", "heart", "emerald", "Food", {"Ration", "Apple", "Stew", "Soda", "Jerky"}},
-            {"Tools", "wrench", "amber", "Tool", {"Wrench", "Torch", "Crowbar", "Drill", "Scanner"}},
-            {"Materials", "package", "teal", "Material", {"Scrap", "Copper", "Glass", "Rubber", "Cloth"}},
+            {"Weapons", "crosshair", "rose", {"Pistol", "Rifle", "Shotgun", "Crossbow", "Revolver"}},
+            {"Vehicles", "car", "blue", {"Buggy", "Truck", "Bike", "Van", "Hatchback"}},
+            {"Outfits", "user", "purple", {"Jacket", "Boots", "Helmet", "Gloves", "Coat"}},
+            {"Food", "heart", "emerald", {"Ration", "Apple", "Stew", "Soda", "Jerky"}},
+            {"Tools", "wrench", "amber", {"Wrench", "Torch", "Crowbar", "Drill", "Scanner"}},
+            {"Materials", "package", "teal", {"Scrap", "Copper", "Glass", "Rubber", "Cloth"}},
         };
         constexpr const char* Adjectives[] = {"Rusty", "Shiny", "Old", "Heavy", "Light", "Worn", "Spare", "Rare"};
 
@@ -137,10 +136,10 @@ namespace sandbox::items
             entry.name = std::format("{} {}", Adjectives[within % 8], each.nouns[static_cast<size_t>(within / 8)]);
             if (round > 0)
                 entry.name += std::format(" {}", round + 1);
-            entry.detail = each.detail;
             entry.category = kind;
             entry.tags = each.category;
             const uint32_t hash = Hash(static_cast<uint32_t>(entry.key));
+            entry.detail = hash % 9 == 0 ? "Quest Item" : hash % 5 == 0 ? "Stolen" : "";
             entry.values = {static_cast<float>(hash % 250) / 10.0f, static_cast<float>(hash / 251 % 1000), 0, 0};
             entry.about = std::format("A {} {} from the sandbox's made-up list. It weighs {:g} kg and sells for {:g}.",
                 Adjectives[within % 8], each.nouns[static_cast<size_t>(within / 8)], entry.values[0], entry.values[1]);

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -31,27 +32,34 @@ namespace xt::novus
         constexpr float CellArt = 72.0f;
         constexpr float RowHeight = 44.0f;
         constexpr float RowArt = 32.0f;
-        constexpr float DetailWidth = 300.0f;
-        constexpr float DetailStage = 156.0f;
+        constexpr float DetailLeast = 264.0f;
+        // The picture's stage, from as tall as it gets to where it goes and the picture sits beside the name.
+        constexpr float DetailStage = 144.0f;
+        constexpr float DetailStageLeast = 72.0f;
+        constexpr float DetailTile = 88.0f;
+        constexpr float DetailArt = 48.0f;
+        constexpr float DetailArtMost = 72.0f;
+        constexpr float StripHeight = 44.0f;
         constexpr float ColumnWidth = 84.0f;
-        constexpr float SortWidth = 176.0f;
-        constexpr float MoreWidth = 136.0f;
+        constexpr float HeadHeight = 24.0f;
+        // What a list row keeps for the name and for the detail before it shows a number.
+        constexpr float NameRoom = 172.0f;
+        constexpr float TagRoom = 96.0f;
         constexpr size_t CellLines = 4;
-        constexpr size_t TitleLines = 4;
+        constexpr size_t TitleLines = 3;
         // A name's line height over its type size.
         constexpr float NameLeading = 1.32f;
+        constexpr float AboutLeading = 1.45f;
         // The lane OverlayScrollbar answers to.
         constexpr float ScrollLane = 14.0f;
         // A locked entry's art and a locked control dim to this.
         constexpr float LockedAlpha = 0.45f;
         constexpr float ExtrasMenuMin = 168.0f;
-        constexpr float TagWidth = 160.0f;
         // A game picture is wide, so a browser with any gets art slots this much wider than tall.
         constexpr float RowArtWide = 1.75f;
         constexpr float CellArtWide = 1.4f;
-        // The sort gives up this much of its width to a Show filter beside it.
-        constexpr float SortWidthTight = 120.0f;
         constexpr const char* ExtrasPopup = "##extraslist";
+        constexpr const char* EntryId = "##entry";
 
         const browse::Category* CategoryOf(const Browser& browser, int index)
         {
@@ -265,12 +273,13 @@ namespace xt::novus
         // Whether the ring is on a chip or an entry this frame, so the reset key knows it's the list's to take.
         bool ringOnList = false;
 
-        Pressed Hit(const char* id, ImVec2 min, ImVec2 size)
+        // `home` is where the focus ring starts, and where it comes back to from the pane.
+        Pressed Hit(const char* id, ImVec2 min, ImVec2 size, bool home = false)
         {
             ImGui::SetCursorScreenPos(min);
             Pressed result;
             result.id = ImGui::GetID(id);
-            result.focused = focus::Item(result.id, min, ImVec2(min.x + size.x, min.y + size.y), focus::Kind::Body);
+            result.focused = focus::Item(result.id, min, ImVec2(min.x + size.x, min.y + size.y), focus::Kind::Body, home);
             ringOnList = ringOnList || result.focused;
             result.keyed = focus::Pressed(result.id);
             result.clicked = ImGui::InvisibleButton(id, size);
@@ -308,94 +317,86 @@ namespace xt::novus
             return hit.clicked || hit.keyed;
         }
 
-        // Chips for All and each category, the ones that don't fit in a More list, then the count, sort and view on
-        // the right.
-        // Without category chips or a filter the toolbar is only the count, the sort and the view, which fit over the
-        // detail pane. The list then starts level with them.
-        bool ToolbarOverDetail(const Browser& browser)
+        // Whether the chips pick a state, for a browser with states and no categories to tell apart.
+        bool StateChips(const Browser& browser)
         {
-            return browser.categories.size() <= 1 && !browser.show;
+            return browser.show && browser.categories.size() <= 1;
         }
 
-        void DrawToolbar(Browser& browser, float width)
+        // Chips for All and each category, or each state, with the ones that don't fit in a More list. A browser with both
+        // has its states in a list at the right end. One with neither has no chips, and its list starts at the top.
+        void DrawChips(Browser& browser, float width)
         {
             const Theme& t = T();
             const float height = FieldHeight();
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const float gap = t.space.sm;
+            const bool states = StateChips(browser);
 
-            const float iconW = height;
-            const std::string count = std::format("{} shown", browser.Shown().size());
-            const float countW = MeasureText(t.type.small, count.c_str()).x;
-            // The Show filter is a list like the sort, with a funnel to say what it is. As wide as its longest choice, so
-            // it doesn't move when another is picked.
-            std::vector<const char*> showNames;
+            // As wide as its longest choice, so it doesn't move when another is picked. The funnel lights up while the list
+            // is filtered.
             float showW = 0.0f;
-            if (browser.show)
+            if (browser.show && !states)
+            {
+                std::vector<const char*> names;
                 for (const std::string& option : browser.show->Options())
                 {
-                    showNames.push_back(option.c_str());
+                    names.push_back(option.c_str());
                     showW = std::max(showW, DropdownFieldWidth(option.c_str(), true));
                 }
-            const float showTakes = showW > 0.0f ? showW + gap : 0.0f;
-            // What the sort can't have: the filter, the count, both view buttons, All and the More list.
-            const float taken = showTakes + countW + t.space.md + gap + iconW * 2.0f + t.space.xs + t.space.lg +
-                                ChipWidth("All", browser.CountIn(-1)) + gap + Px(MoreWidth);
-            float sortW = Px(showW > 0.0f ? SortWidthTight : SortWidth);
-            float sortNeed = sortW;
-            if (browser.sort && !browser.sort->Options().empty())
-            {
-                const std::vector<std::string>& options = browser.sort->Options();
-                const int at = std::clamp(browser.sort->Index(), 0, static_cast<int>(options.size()) - 1);
-                sortNeed = DropdownFieldWidth(options[static_cast<size_t>(at)].c_str());
-                sortW = std::clamp(sortNeed, sortW, std::max(sortW, width - taken));
+                int index = browser.show->Index();
+                ImGui::SetCursorScreenPos(ImVec2(origin.x + width - showW, origin.y));
+                if (DropdownField("##show", &index, names.data(), static_cast<int>(names.size()), showW, "Show",
+                        IconRef(Icon::Filter), index > 0 ? t.color.accent : 0))
+                    browser.show->Pick(index);
             }
-            bool counted = true;
-            if (ToolbarOverDetail(browser))
-            {
-                // The sort takes what's left of the pane's width. The count goes when the sort's name needs its room.
-                sortW = width - iconW * 2.0f - t.space.xs - gap;
-                counted = !browser.sort || sortNeed <= sortW - countW - t.space.md;
-                if (counted)
-                    sortW -= countW + t.space.md;
-            }
-            const float rightW = showTakes + countW + t.space.md + sortW + gap + iconW * 2.0f + t.space.xs;
-            float room = width - rightW - t.space.lg;
+            float room = width - (showW > 0.0f ? showW + t.space.lg : 0.0f);
             const float stripEnd = origin.x + room;
 
-            const int categories = static_cast<int>(browser.categories.size());
-            const auto nameOf = [&](int which) { return which < 0 ? std::string("All") : CategoryOf(browser, which)->name; };
-            // A category with nothing in it leads to an empty list, so it's left out unless it's the one picked.
-            const auto listed = [&](int which) {
-                return which < 0 || browser.CountIn(which) > 0 || browser.Category() == which;
+            const int choices = static_cast<int>(states ? browser.states.size() : browser.categories.size());
+            const int picked = states ? browser.State() : browser.Category();
+            const auto nameOf = [&](int which) {
+                return which < 0 ? std::string("All")
+                       : states  ? browser.states[static_cast<size_t>(which)]
+                                 : CategoryOf(browser, which)->name;
             };
+            const auto countOf = [&](int which) {
+                return which >= 0 && states ? browser.CountInState(which) : browser.CountIn(which);
+            };
+            const auto pick = [&](int which) {
+                if (states)
+                    browser.show->Pick(which + 1);
+                else
+                    browser.SetCategory(which);
+            };
+            // One with nothing in it leads to an empty list, so it's left out unless it's the one picked.
+            const auto listed = [&](int which) { return which < 0 || countOf(which) > 0 || picked == which; };
             std::vector<float> widths;
             float total = 0.0f;
-            for (int which = -1; which < categories; ++which)
+            for (int which = -1; which < choices; ++which)
             {
-                widths.push_back(listed(which) ? ChipWidth(nameOf(which), browser.CountIn(which)) : 0.0f);
+                widths.push_back(listed(which) ? ChipWidth(nameOf(which), countOf(which)) : 0.0f);
                 if (listed(which))
                     total += widths.back() + gap;
             }
-            const auto moreName = [&](int which) { return std::format("{}  {}", nameOf(which), browser.CountIn(which)); };
+            const auto moreName = [&](int which) { return std::format("{}  {}", nameOf(which), countOf(which)); };
+            const auto moreText = [](size_t count) { return std::format("{} more", count); };
             if (total - gap > room)
             {
-                // The More list shows the picked category when its chip doesn't fit, so it needs room for that name.
+                // The list of the rest shows the picked one when its chip doesn't fit, so it needs room for that name.
                 const float strip = room;
-                room = strip - Px(MoreWidth) - gap;
+                room = strip - DropdownFieldWidth(moreText(88).c_str()) - gap;
                 float end = 0.0f;
-                for (int which = -1; which <= browser.Category(); ++which)
+                for (int which = -1; which <= picked; ++which)
                     if (listed(which))
                         end += widths[static_cast<size_t>(which + 1)] + gap;
-                if (end - gap > room && browser.Category() >= 0)
-                    room = std::max(std::min(room, strip - gap - DropdownFieldWidth(moreName(browser.Category()).c_str())),
-                        widths.front());
+                if (end - gap > room && picked >= 0)
+                    room = std::max(std::min(room, strip - gap - DropdownFieldWidth(moreName(picked).c_str())), widths.front());
             }
 
             float x = origin.x;
             std::vector<int> rest;
-            // One category is the whole list, so All and its one chip would only say the same thing twice.
-            for (int which = -1; which < categories && categories > 1; ++which)
+            for (int which = -1; which < choices; ++which)
             {
                 if (!listed(which))
                     continue;
@@ -405,63 +406,111 @@ namespace xt::novus
                     rest.push_back(which);
                     continue;
                 }
-                if (Chip(which, nameOf(which), browser.CountIn(which), browser.Category() == which, ImVec2(x, origin.y),
-                        height))
-                    browser.SetCategory(which);
+                if (Chip(which, nameOf(which), countOf(which), picked == which, ImVec2(x, origin.y), height))
+                    pick(which);
                 x += chipW + gap;
             }
             if (!rest.empty())
             {
-                std::vector<std::string> names = {"More"};
-                int picked = 0;
+                std::vector<std::string> texts;
+                std::vector<const char*> names;
+                int at = -1;
                 for (size_t i = 0; i < rest.size(); ++i)
                 {
-                    names.push_back(moreName(rest[i]));
-                    if (rest[i] == browser.Category())
-                        picked = static_cast<int>(i) + 1;
+                    texts.push_back(moreName(rest[i]));
+                    if (rest[i] == picked)
+                        at = static_cast<int>(i);
                 }
-                // As wide as the picked name needs, up to what's left of the strip.
-                const float moreW = std::clamp(DropdownFieldWidth(names[static_cast<size_t>(picked)].c_str()), Px(MoreWidth),
-                    std::max(Px(MoreWidth), stripEnd - x));
+                for (const std::string& text : texts)
+                    names.push_back(text.c_str());
+                const std::string says = at < 0 ? moreText(rest.size()) : texts[static_cast<size_t>(at)];
                 ImGui::SetCursorScreenPos(ImVec2(x, origin.y));
-                if (DropdownField("##more", &picked, names, moreW, "More categories") && picked > 0)
-                    browser.SetCategory(rest[static_cast<size_t>(picked - 1)]);
+                if (DropdownField("##more", &at, names.data(), static_cast<int>(names.size()),
+                        std::min(DropdownFieldWidth(says.c_str()), std::max(stripEnd - x, FieldHeight() * 2.0f)), nullptr, {}, 0,
+                        says.c_str()))
+                    pick(rest[static_cast<size_t>(at)]);
             }
 
-            float right = origin.x + width - iconW * 2.0f - t.space.xs;
-            if (browser.view)
-            {
-                const bool grid = browser.Grid();
-                ImGui::SetCursorScreenPos(ImVec2(right, origin.y));
-                if (IconButton("##grid", IconRef(Icon::Grid), "Grid", iconW, grid ? t.color.accent : 0))
-                    browser.view->Pick(0);
-                ImGui::SetCursorScreenPos(ImVec2(right + iconW + t.space.xs, origin.y));
-                if (IconButton("##list", IconRef(Icon::List), "List", iconW, grid ? 0 : t.color.accent))
-                    browser.view->Pick(1);
-            }
-            right -= gap + sortW;
-            if (browser.sort)
-            {
-                int index = browser.sort->Index();
-                ImGui::SetCursorScreenPos(ImVec2(right, origin.y));
-                if (DropdownField("##sort", &index, browser.sort->Options(), sortW, "Sort"))
-                    browser.sort->Pick(index);
-            }
-            if (showW > 0.0f)
-            {
-                right -= gap + showW;
-                int index = browser.show->Index();
-                // The funnel lights up while the list is filtered.
-                ImGui::SetCursorScreenPos(ImVec2(right, origin.y));
-                if (DropdownField("##show", &index, showNames.data(), static_cast<int>(showNames.size()), showW, "Show",
-                        IconRef(Icon::Filter), index > 0 ? t.color.accent : 0))
-                    browser.show->Pick(index);
-            }
-            right -= t.space.md + countW;
-            if (counted)
-                DrawString(ImGui::GetWindowDrawList(), t.type.small,
-                    ImVec2(right, TextTopForCentre(t.type.small, origin.y + height * 0.5f)), t.color.inkFaint, count.c_str());
+            ImGui::SetCursorScreenPos(origin);
+            ImGui::Dummy(ImVec2(width, height));
+        }
 
+        // The number columns every row has room for. The name and the detail get theirs first, then the columns in the mod's
+        // order, with the one the list is sorted by before the rest. A narrow list keeps one number and squeezes the detail.
+        std::vector<int> ColumnsIn(const Browser& browser, float width)
+        {
+            const bool details =
+                std::ranges::any_of(browser.Entries(), [](const browse::Entry& entry) { return !entry.detail.empty(); });
+            const float room = width - Px(NameRoom);
+            const int all = static_cast<int>(std::min(browser.columns.size(), browse::Entry{}.values.size()));
+            const int least = room >= Px(ColumnWidth) ? 1 : 0;
+            const int fit = std::min(std::max(static_cast<int>((room - (details ? Px(TagRoom) : 0.0f)) / Px(ColumnWidth)), least), all);
+            std::vector<int> columns(static_cast<size_t>(fit));
+            std::iota(columns.begin(), columns.end(), 0);
+            const int sorted = browser.SortBy() - 1;
+            if (fit > 0 && sorted >= fit)
+                columns.back() = sorted;
+            return columns;
+        }
+
+        // Where a list row's name starts.
+        float NameLeft(bool wide)
+        {
+            return T().space.sm + std::round(Px(RowArt) * (wide ? RowArtWide : 1.0f)) + T().space.md;
+        }
+
+        // The list's width beside a pane this wide.
+        float ListWidth(float pageW, float paneW)
+        {
+            return std::max(Px(CellWidth), pageW - std::max(paneW, Px(DetailLeast)) - T().space.lg);
+        }
+
+        // The columns the list shows on a page this wide.
+        std::vector<int> ColumnsOn(const Browser& browser, float pageW, float paneW)
+        {
+            if (browser.Grid() || browser.Entries().empty() || browser.columns.empty())
+                return {};
+            return ColumnsIn(browser, ListWidth(pageW, paneW) - Px(ScrollLane) - NameLeft(Textured(browser)) - T().space.md);
+        }
+
+        // The names over the numbers. A press sorts by one, and another turns the order around.
+        void DrawHead(Browser& browser, const std::vector<int>& columns, float width)
+        {
+            const Theme& t = T();
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            const float height = Px(HeadHeight);
+            const float midY = origin.y + height * 0.5f;
+            const float arrow = t.type.micro * 1.1f;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const auto title = [&](int by, const std::string& text, float left, float right) {
+                const panels::IdScope scope(by);
+                const bool number = by > 0;
+                // The text keeps clear of the focus ring. A number's name only needs that at its right end.
+                const float from = number ? left : left - t.space.sm;
+                const Pressed hit = Hit("##head", ImVec2(from, origin.y), ImVec2(right + t.space.sm - from, height));
+                const bool on = browser.SortBy() == by;
+                const float lit = Anim::To(hit.id, on || hit.hovered ? 1.0f : 0.0f, t.motion.fast);
+                const float used = std::min(MeasureText(t.type.micro, text.c_str(), nullptr, TextWeight::Semibold).x,
+                    right - left - arrow - t.space.xs);
+                // The arrow goes on the open side, so a name stays right over its numbers.
+                const float x = number ? right - used : left;
+                DrawStringClipped(dl, t.type.micro, ImVec2(x, TextTopForCentre(t.type.micro, midY, TextWeight::Semibold)),
+                    Col::Mix(t.color.inkFaint, t.color.ink, lit), text.c_str(), used + 1.0f, TextWeight::Semibold);
+                if (on)
+                    DrawIconCentred(dl, browser.Descending() ? Icon::ArrowDown : Icon::ArrowUp,
+                        ImVec2(number ? x - t.space.xs - arrow * 0.5f : x + used + t.space.xs + arrow * 0.5f, midY), arrow,
+                        t.color.accent, 1.4f);
+                if (hit.clicked || hit.keyed)
+                    browser.sort->Pick(by * 2 + (on && !browser.Descending() ? 1 : 0));
+            };
+            float right = origin.x + width - t.space.md;
+            for (size_t i = columns.size(); i-- > 0;)
+            {
+                title(columns[i] + 1, browser.columns[static_cast<size_t>(columns[i])].name, right - Px(ColumnWidth) + t.space.sm, right);
+                right -= Px(ColumnWidth);
+            }
+            // Over the pictures, where the rows start.
+            title(0, "Name", origin.x + t.space.sm, origin.x + t.space.sm + Px(NameRoom) * 0.5f);
             ImGui::SetCursorScreenPos(origin);
             ImGui::Dummy(ImVec2(width, height));
         }
@@ -506,12 +555,12 @@ namespace xt::novus
         }
 
         // One grid cell: art on top, the name under it.
-        bool DrawCell(Browser& browser, int index, ImVec2 min, ImVec2 size, ImDrawList* dl, bool wide, bool& run)
+        bool DrawCell(Browser& browser, int index, ImVec2 min, ImVec2 size, bool home, ImDrawList* dl, bool wide, bool& run)
         {
             const Theme& t = T();
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
             const panels::IdScope scope(IdOf(entry));
-            const Pressed hit = Hit("##cell", min, size);
+            const Pressed hit = Hit(EntryId, min, size, home);
             const ImVec2 max(min.x + size.x, min.y + size.y);
             dl->ChannelsSetCurrent(0);
             const float lift = DrawState(dl, hit.id, min, max, hit.hovered, browser.Selected() == index, t.radius.md);
@@ -552,13 +601,14 @@ namespace xt::novus
             return hit.clicked || hit.twice || hit.keyed || (hit.focused && browser.Selected() != index);
         }
 
-        // One list row: art, name, category chip, then a column per number on the right.
-        bool DrawListRow(Browser& browser, int index, ImVec2 min, ImVec2 size, ImDrawList* dl, bool wide, bool& run)
+        // One list row: art, name, detail, category chip, then a column per number on the right.
+        bool DrawListRow(Browser& browser, int index, ImVec2 min, ImVec2 size, bool home, ImDrawList* dl, bool wide,
+            const std::vector<int>& columns, bool& run)
         {
             const Theme& t = T();
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
             const panels::IdScope scope(IdOf(entry));
-            const Pressed hit = Hit("##row", min, size);
+            const Pressed hit = Hit(EntryId, min, size, home);
             const ImVec2 max(min.x + size.x, min.y + size.y);
             const float midY = (min.y + max.y) * 0.5f;
             dl->ChannelsSetCurrent(0);
@@ -568,51 +618,42 @@ namespace xt::novus
             const ImVec2 artMin(min.x + t.space.sm, std::round(midY - art * 0.5f));
             const ImVec2 artMax(artMin.x + artW, artMin.y + art);
             dl->ChannelsSetCurrent(1);
+            const bool locked = browser.lock && !browser.lock(entry).empty();
             if (wide)
-                DrawGameArt(browser, entry, artMin, artMax, dl, lift, 1.0f, true);
+                DrawGameArt(browser, entry, artMin, artMax, dl, lift, locked ? LockedAlpha : 1.0f, true);
             else
-                DrawArt(browser, entry, artMin, artMax, dl, lift, 1.0f);
+                DrawArt(browser, entry, artMin, artMax, dl, lift, locked ? LockedAlpha : 1.0f);
             dl->ChannelsSetCurrent(0);
 
-            // The name gets its room first. The category chip goes when it doesn't fit, then columns from the left.
-            // Grouped, the heading over the rows already names the category.
-            const float nameX = artMax.x + t.space.md;
+            const float nameX = min.x + NameLeft(wide);
             const float columnW = Px(ColumnWidth);
-            const browse::Category* category = CategoryOf(browser, entry.category);
-            const float chipW = category ? CategoryChipWidth(*category, false) : 0.0f;
-            const float room = max.x - t.space.md - nameX;
-            const float nameFull = MeasureText(t.type.body, entry.name.c_str(), nullptr, TextWeight::Medium).x;
-            const float nameNeed = std::min(nameFull, Px(180));
-            size_t columns = std::min(browser.columns.size(), entry.values.size());
-            // The detail is a quiet tag after the name's room. It outlasts the chip and the columns, since it's often
-            // the entry's state.
-            const float tagW = entry.detail.empty() ? 0.0f
-                                                    : std::min(MeasureText(t.type.micro, entry.detail.c_str(), nullptr, TextWeight::Semibold).x +
-                                                                   t.space.sm * 2.0f,
-                                                          Px(TagWidth));
-            const auto used = [&](size_t count, bool chip) {
-                return static_cast<float>(count) * columnW + (chip && category ? chipW + t.space.md : 0.0f) +
-                       (tagW > 0.0f ? tagW + t.space.md : 0.0f);
-            };
-            // Only under All of several categories. With one picked, every row's chip would say the same.
-            bool chip = category != nullptr && !browser.Grouped() && browser.categories.size() > 1 && browser.Category() < 0;
-            if (used(columns, chip) + nameFull > room)
-                chip = false;
-            while (columns > 0 && used(columns, chip) + nameNeed > room)
-                --columns;
-
             float right = max.x - t.space.md;
-            const size_t firstColumn = std::min(browser.columns.size(), entry.values.size()) - columns;
-            for (size_t i = firstColumn + columns; i-- > firstColumn;)
+            for (size_t i = columns.size(); i-- > 0;)
             {
-                const std::string value = browser.Format(static_cast<int>(i), entry.values[i]);
+                const std::string value = browser.Format(columns[i], entry.values[static_cast<size_t>(columns[i])]);
                 const float width = std::min(MeasureText(t.type.small, value.c_str()).x, columnW - t.space.sm);
+                // The one the list is sorted by stands out, like its name over the list.
                 DrawStringClipped(dl, t.type.small, ImVec2(right - width, TextTopForCentre(t.type.small, midY)),
-                    t.color.inkMute, value.c_str(), columnW - t.space.sm);
+                    browser.SortBy() == columns[i] + 1 ? t.color.ink : t.color.inkMute, value.c_str(), columnW - t.space.sm);
                 right -= columnW;
             }
 
-            if (chip)
+            // The detail is a quiet tag, whole when the name leaves it the room. It outlasts the category's chip, since it's
+            // often the entry's state.
+            const browse::Category* category = CategoryOf(browser, entry.category);
+            const float chipW = category ? CategoryChipWidth(*category, false) : 0.0f;
+            const float nameFull = MeasureText(t.type.body, entry.name.c_str(), nullptr, TextWeight::Medium).x;
+            const float lockW = locked ? t.space.sm + t.type.body : 0.0f;
+            const float spare = right - nameX - nameFull - lockW - t.space.md;
+            const float tagW = entry.detail.empty()
+                                   ? 0.0f
+                                   : std::min(MeasureText(t.type.micro, entry.detail.c_str(), nullptr, TextWeight::Semibold).x +
+                                                  t.space.sm * 2.0f,
+                                         std::max(spare, Px(TagRoom) - t.space.md));
+            // Only under All of several categories, with the name whole. With one picked, every row's chip would say the
+            // same, and so would it under a group's heading.
+            if (category && !browser.Grouped() && browser.categories.size() > 1 && browser.Category() < 0 &&
+                chipW + (tagW > 0.0f ? tagW + t.space.md : 0.0f) <= spare)
             {
                 const ImVec2 chipMin(right - chipW, std::round(midY - CategoryChipHeight() * 0.5f));
                 DrawCategoryChip(dl, *category, false, chipMin, chipW);
@@ -630,13 +671,16 @@ namespace xt::novus
                 right = tagMin.x - t.space.md;
             }
 
-            if (const float nameW = right - nameX; nameW > 0.0f)
+            if (const float nameW = right - nameX - lockW; nameW > 0.0f)
             {
                 // A name too long for one line takes two smaller ones.
                 const float type = nameFull <= nameW ? t.type.body : t.type.small;
                 const auto lines = Wrapped(entry.name, type, TextWeight::Medium, nameW, 2);
                 DrawLines(dl, lines, type, TextWeight::Medium,
                     ImVec2(nameX, midY - static_cast<float>(lines.size()) * type * NameLeading * 0.5f), nameW, false, t.color.ink);
+                if (locked)
+                    DrawIconCentred(dl, Icon::Lock, ImVec2(nameX + std::min(nameFull, nameW) + t.space.sm + t.type.body * 0.5f, midY),
+                        t.type.body, t.color.warn, 1.2f);
             }
             run = run || hit.twice || hit.keyed;
             return hit.clicked || hit.twice || hit.keyed || (hit.focused && browser.Selected() != index);
@@ -644,7 +688,7 @@ namespace xt::novus
 
         // Only the cells on screen are drawn. Art goes on its own channel so the font and art textures don't
         // alternate. True when an entry was asked to run, by a double click or Enter.
-        bool DrawEntries(Browser& browser, ImVec2 size, bool wide)
+        bool DrawEntries(Browser& browser, ImVec2 size, bool wide, const std::vector<int>& numbers)
         {
             const Theme& t = T();
             bool run = false;
@@ -746,24 +790,43 @@ namespace xt::novus
             const float inset = grid ? std::max(0.0f, std::floor((width - static_cast<float>(columns) * (cellW + gap) + gap) * 0.5f)) : 0.0f;
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->ChannelsSplit(2);
+            const auto boxOf = [&](const Line& line, size_t i) {
+                const float left = origin.x + inset + static_cast<float>(line.column + i) * (cellW + gap);
+                return ImRect(left, origin.y + line.y + (line.heading ? headingH : 0.0f), left + cellW, origin.y + line.y + line.height);
+            };
             const auto start = std::lower_bound(lines.begin(), lines.end(), from,
                 [](const Line& line, float y) { return line.y + line.height <= y; });
-            for (auto line = start; line != lines.end() && line->y < to; ++line)
+            const auto end = std::lower_bound(start, lines.end(), to, [](const Line& line, float y) { return line.y < y; });
+            // The focus ring starts on the picked entry, or on the first in view when that one isn't in the list.
+            const auto top = std::find_if(start, end, [](const Line& line) { return line.y >= ImGui::GetScrollY(); });
+            int home = top == end ? -1 : shown[top->first];
+            if (const auto picked = std::ranges::find(shown, browser.Selected()); picked != shown.end())
             {
-                const float left = origin.x + inset + static_cast<float>(line->column) * (cellW + gap);
-                const float cellY = origin.y + line->y + (line->heading ? headingH : 0.0f);
-                const ImVec2 cell(cellW, line->height - (line->heading ? headingH : 0.0f));
+                home = *picked;
+                const auto at = static_cast<size_t>(picked - shown.begin());
+                const auto line = std::prev(std::ranges::upper_bound(lines, at, {}, &Line::first));
+                // One that's scrolled away can still take the ring, which scrolls it back.
+                if (line < start || line >= end)
+                {
+                    const panels::IdScope scope(IdOf(browser.Entries()[static_cast<size_t>(home)]));
+                    const ImRect box = boxOf(*line, at - line->first);
+                    focus::Item(ImGui::GetID(EntryId), box.Min, box.Max, focus::Kind::Body, true);
+                }
+            }
+            for (auto line = start; line != end; ++line)
+            {
                 if (line->heading)
                 {
                     dl->ChannelsSetCurrent(0);
-                    ImGui::SetCursorScreenPos(ImVec2(left + t.space.xs, origin.y + line->y));
+                    ImGui::SetCursorScreenPos(ImVec2(boxOf(*line, 0).Min.x + t.space.xs, origin.y + line->y));
                     Overline(browser.GroupOf(shown[line->first]).c_str());
                 }
                 for (size_t i = 0; i < line->count; ++i)
                 {
                     const int index = shown[line->first + i];
-                    const ImVec2 min(left + static_cast<float>(i) * (cellW + gap), cellY);
-                    if (grid ? DrawCell(browser, index, min, cell, dl, wide, run) : DrawListRow(browser, index, min, cell, dl, wide, run))
+                    const ImRect box = boxOf(*line, i);
+                    if (grid ? DrawCell(browser, index, box.Min, box.GetSize(), index == home, dl, wide, run)
+                             : DrawListRow(browser, index, box.Min, box.GetSize(), index == home, dl, wide, numbers, run))
                         browser.Select(index);
                 }
             }
@@ -774,13 +837,9 @@ namespace xt::novus
 
             if (shown.empty())
             {
-                ImGui::SetCursorScreenPos(origin);
-                if (const std::string why = browser.Blocked(); !why.empty())
-                    EmptyState(icons::Lock, "Locked", why.c_str());
-                else if (browser.Entries().empty())
-                    EmptyState(icons::Info, "Nothing here yet", "The list hasn't come in from the game yet.");
                 // One press for the search, the category and the filter, the same as Clear on a pad.
-                else if (EmptyState(icons::Search, "Nothing matches", "Try a shorter word, or pick All.", "Show Everything"))
+                ImGui::SetCursorScreenPos(origin);
+                if (EmptyState(icons::Search, "Nothing matches", "Try a shorter word, or pick All.", "Show Everything"))
                     browser.ClearFilters();
             }
 
@@ -789,85 +848,107 @@ namespace xt::novus
             return run;
         }
 
-        void DrawLock(const std::string& reason, float width)
+        // Why nothing can be done, where the buttons would be, and never shorter than they are.
+        float LockHeight(const std::string& reason, float width, float least)
         {
             const Theme& t = T();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const float glyph = t.type.body * 1.2f;
-            const float textW = width - t.space.md * 3.0f - glyph;
-            const float height = std::max(glyph, WrappedTextHeight(reason.c_str(), t.type.small, textW)) + t.space.md * 2.0f;
-            const ImVec2 min = ImGui::GetCursorScreenPos();
+            const float textW = width - t.space.md * 3.0f - t.type.body;
+            return std::max(least, WrappedTextHeight(reason.c_str(), t.type.small, textW, NameLeading) + t.space.sm * 2.0f);
+        }
+
+        void DrawLock(ImDrawList* dl, const std::string& reason, ImVec2 min, float width, float height)
+        {
+            const Theme& t = T();
+            const float glyph = t.type.body;
             const ImVec2 max(min.x + width, min.y + height);
             dl->AddRectFilled(min, max, Col::White(0.035f), t.radius.md);
             dl->AddRect(min, max, t.color.strokeSoft, t.radius.md, 0, 1.0f);
-            DrawIconRef(dl, icons::Lock, ImVec2(min.x + t.space.md + glyph * 0.5f, min.y + t.space.md + glyph * 0.5f), glyph,
-                t.color.inkFaint);
-            WrappedText(dl, reason.c_str(), t.type.small, ImVec2(min.x + t.space.md * 2.0f + glyph, min.y + t.space.md), textW,
-                t.color.inkMute);
-            ImGui::Dummy(ImVec2(width, height));
+            const float room = width - t.space.md * 3.0f - glyph;
+            const float textW = std::min(MeasureText(t.type.small, reason.c_str()).x + 1.0f, room);
+            const float textH = WrappedTextHeight(reason.c_str(), t.type.small, room, NameLeading);
+            const float left = std::round(min.x + (width - glyph - t.space.sm - textW) * 0.5f);
+            const float midY = (min.y + max.y) * 0.5f;
+            DrawIconRef(dl, icons::Lock, ImVec2(left + glyph * 0.5f, midY), glyph, t.color.inkFaint);
+            WrappedText(dl, reason.c_str(), t.type.small, ImVec2(left + glyph + t.space.sm, midY - textH * 0.5f), room,
+                t.color.inkMute, TextWeight::Regular, NameLeading);
         }
 
-        // One number: its name small, the value under it.
-        void DrawStat(ImDrawList* dl, const std::string& name, const std::string& value, ImVec2 min, ImVec2 size)
+        struct Number
+        {
+            std::string name;
+            std::string value;
+        };
+
+        std::vector<Number> NumbersOf(const Browser& browser, const browse::Entry& entry)
+        {
+            std::vector<Number> numbers;
+            for (size_t i = 0; i < std::min(browser.columns.size(), entry.values.size()); ++i)
+                numbers.push_back({browser.columns[i].name, browser.Format(static_cast<int>(i), entry.values[i])});
+            return numbers;
+        }
+
+        float NumberWidth(const Number& number)
         {
             const Theme& t = T();
-            const ImVec2 max(min.x + size.x, min.y + size.y);
+            return std::max(MeasureText(t.type.h2, number.value.c_str(), nullptr, TextWeight::Semibold).x,
+                MeasureText(t.type.micro, number.name.c_str()).x);
+        }
+
+        // How many numbers share a line of the strip. Fewer when one of them wouldn't show whole.
+        size_t StripColumns(const std::vector<Number>& numbers, float width)
+        {
+            float widest = 0.0f;
+            for (const Number& number : numbers)
+                widest = std::max(widest, NumberWidth(number) + T().space.md * 2.0f);
+            const size_t fit = static_cast<size_t>(std::max(1.0f, std::floor(width / std::max(widest, 1.0f))));
+            // Four in a line of three leaves one alone, so they go two and two.
+            const size_t columns = std::min(fit, numbers.size());
+            return columns > 2 && numbers.size() % columns == 1 ? columns - 1 : columns;
+        }
+
+        float StripsHeight(const std::vector<Number>& numbers, float width)
+        {
+            const size_t columns = StripColumns(numbers, width);
+            return static_cast<float>((numbers.size() + columns - 1) / columns) * Px(StripHeight);
+        }
+
+        // The numbers in one frame, each with its name over it.
+        void DrawStrips(ImDrawList* dl, const std::vector<Number>& numbers, ImVec2 min, float width)
+        {
+            const Theme& t = T();
+            const size_t columns = StripColumns(numbers, width);
+            const float height = Px(StripHeight);
+            const ImVec2 max(min.x + width, min.y + StripsHeight(numbers, width));
             dl->AddRectFilled(min, max, Col::White(0.035f), t.radius.md);
             dl->AddRect(min, max, t.color.strokeSoft, t.radius.md, 0, 1.0f);
-            const float room = size.x - t.space.md * 2.0f;
-            const float x = min.x + t.space.md;
-            const float midY = (min.y + max.y) * 0.5f;
-            DrawStringClipped(dl, t.type.micro, ImVec2(x, TextTopForCentre(t.type.micro, midY - t.type.h2 * 0.65f)),
-                t.color.inkFaint, name.c_str(), room);
-            DrawStringClipped(dl, t.type.h2,
-                ImVec2(x, TextTopForCentre(t.type.h2, midY + t.type.micro * 0.7f, TextWeight::Semibold)), t.color.ink,
-                value.c_str(), room, TextWeight::Semibold);
+            for (size_t i = 0; i < numbers.size(); ++i)
+            {
+                const size_t row = i / columns;
+                // A short last line spreads over the whole width.
+                const size_t inRow = std::min(columns, numbers.size() - row * columns);
+                const float cell = width / static_cast<float>(inRow);
+                const float left = std::round(min.x + cell * static_cast<float>(i % columns));
+                const float top = min.y + height * static_cast<float>(row);
+                if (i % columns > 0)
+                    dl->AddLine(ImVec2(left, top), ImVec2(left, top + height), t.color.strokeSoft, 1.0f);
+                else if (row > 0)
+                    dl->AddLine(ImVec2(min.x, top), ImVec2(max.x, top), t.color.strokeSoft, 1.0f);
+                const float room = cell - t.space.md * 2.0f;
+                const float x = left + t.space.md;
+                const float midY = top + height * 0.5f;
+                DrawStringClipped(dl, t.type.micro, ImVec2(x, TextTopForCentre(t.type.micro, midY - t.type.h2 * 0.62f)),
+                    t.color.inkFaint, numbers[i].name.c_str(), room);
+                DrawStringClipped(dl, t.type.h2,
+                    ImVec2(x, TextTopForCentre(t.type.h2, midY + t.type.micro * 0.66f, TextWeight::Semibold)), t.color.ink,
+                    numbers[i].value.c_str(), room, TextWeight::Semibold);
+            }
         }
 
-        // Two to a row. One left over takes the whole row, and so does one that half a row is too narrow for.
-        void DrawStats(Browser& browser, const browse::Entry& entry, float width)
-        {
-            const Theme& t = T();
-            const size_t count = std::min(browser.columns.size(), entry.values.size());
-            if (count == 0)
-                return;
-            const float gap = t.space.sm;
-            const float half = std::floor((width - gap) * 0.5f);
-            const float height = std::round(t.type.micro + t.type.h2 + t.space.xs + t.space.sm * 2.0f + Px(4.0f));
-            std::vector<std::string> values;
-            std::vector<bool> narrow;
-            for (size_t i = 0; i < count; ++i)
-            {
-                values.push_back(browser.Format(static_cast<int>(i), entry.values[i]));
-                const float valueW = MeasureText(t.type.h2, values[i].c_str(), nullptr, TextWeight::Semibold).x;
-                const float nameW = MeasureText(t.type.micro, browser.columns[i].name.c_str()).x;
-                narrow.push_back(std::max(valueW, nameW) + t.space.md * 2.0f <= half);
-            }
-            const ImVec2 origin = ImGui::GetCursorScreenPos();
-            float y = 0.0f;
-            for (size_t i = 0; i < count;)
-            {
-                const bool two = i + 1 < count && narrow[i] && narrow[i + 1];
-                const ImVec2 min(origin.x, origin.y + y);
-                DrawStat(ImGui::GetWindowDrawList(), browser.columns[i].name, values[i], min, ImVec2(two ? half : width, height));
-                if (two)
-                    DrawStat(ImGui::GetWindowDrawList(), browser.columns[i + 1].name, values[i + 1],
-                        ImVec2(min.x + width - half, min.y), ImVec2(half, height));
-                i += two ? 2 : 1;
-                y += height + gap;
-            }
-            ImGui::Dummy(ImVec2(width, y - gap));
-        }
-
-        // A choice for the whole list, like where a given item goes, on one line over the buttons it changes: its name
-        // on the left and the choice on the right. Segments when every option fits beside the name, so one click
-        // changes it, and a list when not. Its help shows when the pointer rests on the line.
+        // A choice an action reads, like where a given item goes, on one line: its name on the left and the choice on the
+        // right. Segments when every option fits beside the name, so one click changes it, and a list when not.
         void DrawPick(xt::Choice& pick, float width)
         {
             const Theme& t = T();
-            pick.Sync();
-            if ((pick.hidden && pick.hidden()) || pick.Options().empty())
-                return;
             const panels::IdScope scope(pick.Id());
             const std::string reason = pick.Blocked();
             std::vector<const char*> names;
@@ -899,199 +980,611 @@ namespace xt::novus
                 DimEnd(first, LockedAlpha);
             if (changed && reason.empty())
                 pick.Pick(index);
-            ImGui::SetCursorScreenPos(at);
-            ImGui::Dummy(ImVec2(width, lineH));
-            const std::string& tip = reason.empty() ? pick.Help() : reason;
-            if (!tip.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-                Tooltip(tip.c_str());
         }
 
-        // No scrollbar in the detail pane, since it takes room the text needs. The wheel scrolls, and a fade at either
-        // edge of the current window says there's more.
-        void ScrollFades(float pad)
+        // No scrollbar in the detail pane, since it takes room the text needs. The wheel scrolls, and what was drawn since
+        // `first` fades out at an edge of the current window that has more past it.
+        void ScrollFades(int first)
+        {
+            const ImGuiWindow* w = ImGui::GetCurrentWindow();
+            const ImRect view = w->InnerRect;
+            const float fade = std::min(Px(24.0f), view.GetHeight() * 0.5f);
+            if (w->Scroll.y > 0.5f)
+                FadeOut(w->DrawList, first, ImVec2(0.0f, view.Min.y + fade), ImVec2(0.0f, view.Min.y));
+            if (w->Scroll.y < w->ScrollMax.y - 0.5f)
+                FadeOut(w->DrawList, first, ImVec2(0.0f, view.Max.y - fade), ImVec2(0.0f, view.Max.y));
+        }
+
+        // The art or the glyph's tile in `min` to `max`.
+        void DrawPicture(Browser& browser, const browse::Entry& entry, ImVec2 min, ImVec2 max, ImDrawList* dl, bool wide,
+            float alpha)
+        {
+            if (wide)
+                DrawGameArt(browser, entry, min, max, dl, 0.0f, alpha, false);
+            else
+                DrawArt(browser, entry, min, max, dl, 0.0f, alpha);
+        }
+
+        // What an entry is called and what kind it is. A lone number sits at the right with its name under it, since a
+        // strip for one would be a wide box around a word.
+        struct Title
+        {
+            std::vector<std::string_view> lines;
+            const browse::Category* category = nullptr;
+            std::string detail;
+            // The detail beside the chip and not under it.
+            bool beside = false;
+            const Number* number = nullptr;
+            float nameW = 0.0f;
+            float metaH = 0.0f;
+            float height = 0.0f;
+        };
+
+        Title TitleOf(const Browser& browser, const browse::Entry& entry, const std::vector<Number>& numbers, float width)
         {
             const Theme& t = T();
-            ImGuiWindow* w = ImGui::GetCurrentWindow();
-            const float fade = Px(28.0f);
-            const ImRect r = w->InnerRect;
-            ImDrawList* fl = w->DrawList;
-            // The ground behind the panel darkens on the way down, so each edge fades to its own shade.
-            const auto edge = [&](ImU32 ground, bool under) {
-                const ImU32 solid = Col::Alpha(ground, 0.95f);
-                const ImU32 clear = Col::Alpha(ground, 0.0f);
-                const float left = r.Min.x + pad;
-                const float right = r.Max.x - pad;
-                if (under)
-                    fl->AddRectFilledMultiColor(ImVec2(left, r.Max.y - fade), ImVec2(right, r.Max.y), clear, clear, solid, solid);
-                else
-                    fl->AddRectFilledMultiColor(ImVec2(left, r.Min.y), ImVec2(right, r.Min.y + fade), solid, solid, clear, clear);
-            };
-            if (w->Scroll.y > 0.5f)
-                edge(Col::Mix(t.color.surfaceAlt, t.color.card, 0.5f), false);
-            if (w->Scroll.y < w->ScrollMax.y - 0.5f)
-                edge(Col::Mix(t.color.surfaceAlt, t.color.veil, 0.4f), true);
+            Title title;
+            title.nameW = width;
+            if (numbers.size() == 1 && NumberWidth(numbers.front()) <= width * 0.4f)
+            {
+                title.number = &numbers.front();
+                title.nameW -= NumberWidth(numbers.front()) + t.space.md;
+            }
+            {
+                const DisplayFace face;
+                title.lines = Wrapped(entry.name, t.type.cardTitle, TextWeight::Semibold, title.nameW, TitleLines);
+            }
+            title.category = browser.categories.size() > 1 ? CategoryOf(browser, entry.category) : nullptr;
+            // Not when the category's chip already says it.
+            if (!(title.category && title.category->name.starts_with(entry.detail)))
+                title.detail = entry.detail;
+            const float detailH = title.detail.empty()
+                                      ? 0.0f
+                                      : WrappedTextHeight(title.detail.c_str(), t.type.small, title.nameW, NameLeading);
+            if (title.category)
+            {
+                const float chipW = CategoryChipWidth(*title.category, true);
+                title.beside = !title.detail.empty() &&
+                               chipW + t.space.sm + MeasureText(t.type.small, title.detail.c_str()).x <= title.nameW;
+                title.metaH = CategoryChipHeight() + (title.beside || title.detail.empty() ? 0.0f : t.space.xs + detailH);
+            }
+            else
+                title.metaH = detailH;
+            if (title.number)
+                title.metaH = std::max(title.metaH, t.type.micro * NameLeading);
+            title.height = static_cast<float>(title.lines.size()) * t.type.cardTitle * NameLeading +
+                           (title.metaH > 0.0f ? t.space.xs + title.metaH : 0.0f);
+            return title;
         }
 
-        // The selected entry: big art, name, detail, category, the numbers, the about text, then what it can do.
-        void DrawDetail(Browser& browser, ImVec2 size, bool wide, RowDrawer row, ButtonDrawer button, RowsDrawer more)
+        void DrawTitle(ImDrawList* dl, const Title& title, ImVec2 at, float width)
+        {
+            const Theme& t = T();
+            const float lineH = t.type.cardTitle * NameLeading;
+            {
+                const DisplayFace face;
+                DrawLines(dl, title.lines, t.type.cardTitle, TextWeight::Semibold, at, title.nameW, false, t.color.ink);
+            }
+            const float metaY = at.y + static_cast<float>(title.lines.size()) * lineH + t.space.xs;
+            if (title.number)
+            {
+                const float right = at.x + width;
+                const float valueW = MeasureText(t.type.h2, title.number->value.c_str(), nullptr, TextWeight::Semibold).x;
+                DrawString(dl, t.type.h2, ImVec2(right - valueW, TextTopForCentre(t.type.h2, at.y + lineH * 0.5f, TextWeight::Semibold)),
+                    t.color.ink, title.number->value.c_str(), nullptr, TextWeight::Semibold);
+                // Right under its value, also when the name runs to a second line.
+                const float nameW = MeasureText(t.type.micro, title.number->name.c_str()).x;
+                const float midY = at.y + lineH + t.space.xs + CategoryChipHeight() * 0.5f;
+                DrawString(dl, t.type.micro, ImVec2(right - nameW, TextTopForCentre(t.type.micro, midY)), t.color.inkFaint,
+                    title.number->name.c_str());
+            }
+            float y = metaY;
+            if (title.category)
+            {
+                const float chipW = std::min(CategoryChipWidth(*title.category, true), title.nameW);
+                DrawCategoryChip(dl, *title.category, true, ImVec2(at.x, y), chipW);
+                if (title.beside)
+                {
+                    DrawString(dl, t.type.small,
+                        ImVec2(at.x + chipW + t.space.sm, TextTopForCentre(t.type.small, y + CategoryChipHeight() * 0.5f)),
+                        t.color.inkMute, title.detail.c_str());
+                    return;
+                }
+                y += CategoryChipHeight() + t.space.xs;
+            }
+            if (!title.detail.empty())
+                WrappedText(dl, title.detail.c_str(), t.type.small, ImVec2(at.x, y), title.nameW, t.color.inkMute,
+                    TextWeight::Regular, NameLeading);
+        }
+
+        // What an entry says about itself, with the names of its facts in a column of their own. Draws from `at` and
+        // returns the height, and only measures without `dl`.
+        float About(ImDrawList* dl, const std::string& about, ImVec2 at, float width)
+        {
+            const Theme& t = T();
+            const std::vector<browse::AboutLine> lines = browse::LinesOf(about);
+            float nameW = 0.0f;
+            for (const browse::AboutLine& line : lines)
+                nameW = std::max(nameW, MeasureText(t.type.small, line.name.c_str()).x);
+            const float left = std::min(nameW, width * 0.4f);
+            float y = 0.0f;
+            for (const browse::AboutLine& line : lines)
+            {
+                if (y > 0.0f)
+                    y += t.space.xs;
+                const bool fact = !line.name.empty();
+                const float x = fact ? left + t.space.md : 0.0f;
+                if (dl)
+                {
+                    if (fact)
+                        WrappedText(dl, line.name.c_str(), t.type.small, ImVec2(at.x, at.y + y), left, t.color.inkFaint,
+                            TextWeight::Regular, AboutLeading);
+                    WrappedText(dl, line.text.c_str(), t.type.small, ImVec2(at.x + x, at.y + y), width - x,
+                        fact ? t.color.inkMute : t.color.inkFaint, TextWeight::Regular, AboutLeading);
+                }
+                y += WrappedTextHeight(line.text.c_str(), t.type.small, width - x, AboutLeading);
+            }
+            return y;
+        }
+
+        // The numbers and the words under an entry's title. Draws from `at` and returns the height, and only measures
+        // without `dl`.
+        float Facts(ImDrawList* dl, const browse::Entry& entry, const std::vector<Number>& numbers, const Title& title, ImVec2 at,
+            float width)
+        {
+            const Theme& t = T();
+            float y = 0.0f;
+            if (!title.number && !numbers.empty())
+            {
+                y += t.space.md;
+                if (dl)
+                    DrawStrips(dl, numbers, ImVec2(at.x, at.y + y), width);
+                y += StripsHeight(numbers, width);
+            }
+            if (!entry.about.empty())
+            {
+                y += t.space.md;
+                y += About(dl, entry.about, ImVec2(at.x, at.y + y), width);
+            }
+            return y;
+        }
+
+        // The selected entry's own rows by where they go. A choice sits over the button that reads it, which is the
+        // second action when that one's name has the choice's in it, like Mood and Set Mood.
+        struct OwnRows
+        {
+            std::vector<Feature*> cells;
+            std::vector<xt::Choice*> first;
+            std::vector<xt::Choice*> second;
+        };
+
+        bool Usable(xt::Choice* choice)
+        {
+            choice->Sync();
+            return !(choice->hidden && choice->hidden()) && !choice->Options().empty();
+        }
+
+        OwnRows SortOut(const Browser& browser)
+        {
+            OwnRows own;
+            for (Feature* row : browser.More())
+            {
+                if (!row)
+                    continue;
+                const auto choice = dynamic_cast<xt::Choice*>(row);
+                if (!choice || choice->run || look::HasOptions(choice))
+                    own.cells.push_back(row);
+                else if (!Usable(choice))
+                    continue;
+                else if (browser.runSecond && browser.runSecond->Label().find(choice->Label()) != std::string::npos)
+                    own.second.push_back(choice);
+                else
+                    own.first.push_back(choice);
+            }
+            for (xt::Choice* pick : browser.picks)
+                if (Usable(pick))
+                    own.first.push_back(pick);
+            return own;
+        }
+
+        // Whether the pane says what its actions do on a line under them.
+        bool Hints(const Browser& browser)
+        {
+            return !browser.primary.help.empty() || !browser.secondary.help.empty();
+        }
+
+        // From the last button to the pane's edge.
+        float HintHeight(bool hint)
+        {
+            const Theme& t = T();
+            return hint ? t.space.sm + t.type.small * NameLeading + t.space.md : t.space.lg;
+        }
+
+        // Whether the two actions can share a line. Not with a choice to go between them.
+        bool ShareLine(const Browser& browser, const OwnRows& own, float width)
+        {
+            const float half = (width - T().space.sm) * 0.5f;
+            return browser.run && browser.runSecond && own.second.empty() && ButtonWidth(browser.run->Label().c_str()) <= half &&
+                   ButtonWidth(browser.runSecond->Label().c_str()) <= half;
+        }
+
+        // The two actions with the choices between them.
+        float ButtonsHeight(const Browser& browser, const OwnRows& own, bool beside)
+        {
+            const Theme& t = T();
+            const float line = ControlHeight();
+            return (browser.run ? line : 0.0f) + static_cast<float>(own.second.size()) * (line + t.space.xs) +
+                   (browser.runSecond && !beside ? line + t.space.xs : 0.0f);
+        }
+
+        // Everything under the pane's rule, from the rule to the pane's edge.
+        float ActionsHeight(const Browser& browser, const OwnRows& own, float cellsH, float buttonsH, bool hint)
+        {
+            const Theme& t = T();
+            const float lines = static_cast<float>(own.first.size()) + (browser.amount ? 1.0f : 0.0f);
+            return t.space.md + (cellsH > 0.0f ? cellsH + t.space.sm : 0.0f) + lines * (ControlHeight() + t.space.xs) +
+                   (lines > 0.0f ? t.space.xs : 0.0f) + buttonsH + HintHeight(hint);
+        }
+
+        // The count for an action. Max is one step past the most, and the slider names it.
+        void DrawAmount(Slider& amount, float width)
+        {
+            const panels::IdScope scope(amount.Id());
+            const bool live = amount.Blocked().empty();
+            const int first = live ? 0 : DimBegin();
+            const int hi = static_cast<int>(amount.Max());
+            const std::string top = amount.text ? amount.text(amount.Max()) : std::string();
+            int count = static_cast<int>(amount.Value());
+            const bool changed =
+                CountLine(amount.Label().c_str(), &count, static_cast<int>(amount.Min()), top.empty() ? hi : hi - 1, top.c_str(), width);
+            if (!live)
+            {
+                DimEnd(first, LockedAlpha);
+                return;
+            }
+            if (changed)
+                amount.SetValue(static_cast<float>(count));
+            if (!RowFocused())
+                return;
+            if (const int step = focus::Step())
+                amount.Step(step);
+            if (focus::ResetPressed())
+                amount.Reset();
+        }
+
+        // What a row does, or why it can't, beside the row itself. For a pane with no line that says it.
+        void DrawTip(const Pointed& pointed)
+        {
+            const std::string lock = pointed.row->Blocked();
+            const std::string& text = lock.empty() ? pointed.row->Help() : lock;
+            if (focus::Shown())
+            {
+                // A question over the page has the ring then.
+                if (!ImGui::GetTopMostPopupModal())
+                    TooltipAt(text.c_str(), pointed.min, pointed.max);
+            }
+            else if (!ImGui::IsAnyItemActive() && GImGui->MouseStationaryTimer >= ImGui::GetStyle().HoverStationaryDelay)
+                Tooltip(text.c_str());
+        }
+
+        void DrawHint(ImDrawList* dl, const Browser& browser, const Pointed& pointed, ImVec2 at, float width)
+        {
+            const Theme& t = T();
+            const Feature* row = pointed.row ? pointed.row : browser.run;
+            if (!row)
+                return;
+            // At rest it's about the main action, and the plate or the empty pane already says why that can't run.
+            const std::string lock = pointed.row ? pointed.row->Blocked() : std::string();
+            const std::string& text = lock.empty() ? row->Help() : lock;
+            if (text.empty())
+                return;
+            const float nameW =
+                std::ceil(MeasureText(t.type.small, row->Label().c_str(), nullptr, TextWeight::Semibold).x) + t.space.sm;
+            const float textW = MeasureText(t.type.small, text.c_str()).x;
+            const bool named = nameW + textW <= width;
+            float x = std::round(at.x + std::max(0.0f, (width - textW - (named ? nameW : 0.0f)) * 0.5f));
+            const float midY = at.y + t.type.small * NameLeading * 0.5f;
+            if (named)
+            {
+                DrawString(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, midY, TextWeight::Semibold)), t.color.inkMute,
+                    row->Label().c_str(), nullptr, TextWeight::Semibold);
+                x += nameW;
+            }
+            DrawStringClipped(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, midY)), t.color.inkFaint, text.c_str(),
+                at.x + width - x);
+            if (pointed.row && textW > width)
+                DrawTip(pointed);
+        }
+
+        // The picture small beside the name, for a pane with no room for a stage.
+        struct Band
+        {
+            ImVec2 art;
+            float left = 0.0f;
+            float room = 0.0f;
+            float height = 0.0f;
+            Title title;
+        };
+
+        Band BandOf(const Browser& browser, const browse::Entry& entry, const std::vector<Number>& numbers, float width, bool wide,
+            float art)
+        {
+            const Theme& t = T();
+            Band band;
+            band.art = ImVec2(std::round(art * (wide ? RowArtWide : 1.0f)), art);
+            band.left = t.space.sm + band.art.x + t.space.md;
+            band.room = width - band.left - t.space.md;
+            band.title = TitleOf(browser, entry, numbers, band.room);
+            band.height = std::max(band.art.y, band.title.height) + t.space.sm * 2.0f;
+            return band;
+        }
+
+        // How the pane is shared out.
+        struct Shares
+        {
+            // The height of the picture's stage, or 0 for the picture beside the name.
+            float stage = 0.0f;
+            // The height of the picture beside the name.
+            float art = 0.0f;
+            // Whether the two actions share a line.
+            bool beside = false;
+            // Whether the line under the actions says what they do. Without it that shows beside the one it's about.
+            bool hint = false;
+            // Whether the entry's own rows stay with the actions and don't scroll with the words.
+            bool pinned = true;
+        };
+
+        // What the entry is, over its actions. With a stage the picture has one the width of the text, and without it sits
+        // beside the name. Scrolls when there's more than fits. `rows` are its own rows when they have no room under the
+        // rule, and the one the pointer or the ring is on is returned.
+        Pointed DrawEntry(Browser& browser, const browse::Entry& entry, ImVec2 size, const Shares& shares, bool wide,
+            float alpha, const std::vector<Feature*>& rows, const CellDrawer& cells)
+        {
+            const Theme& t = T();
+            const float pad = t.space.lg;
+            const float inner = size.x - pad * 2.0f;
+            ImGui::BeginChild("##detail", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+            // Each entry starts at its top.
+            ImGuiStorage* store = ImGui::GetStateStorage();
+            const ImGuiID shownKey = ImGui::GetID("##detailentry");
+            if (store->GetInt(shownKey, 0) != IdOf(entry))
+                ImGui::SetScrollY(0.0f);
+            store->SetInt(shownKey, IdOf(entry));
+
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            const std::vector<Number> numbers = NumbersOf(browser, entry);
+            const float x = origin.x + pad;
+            float y = origin.y + pad;
+            // Where the words start. The picture is cut at an edge as a row in a list is, since a fade over something that
+            // tall would wash it all out.
+            int words = 0;
+            Title title;
+            const auto plate = [&](ImVec2 at, ImVec2 end) {
+                dl->AddRectFilled(at, end, Tone(ToneOf(browser, entry)).soft, t.radius.md);
+                dl->AddRect(at, end, t.color.strokeSoft, t.radius.md, 0, 1.0f);
+            };
+            if (const float stage = shares.stage; stage > 0.0f)
+            {
+                const ImVec2 at(x, y);
+                const ImVec2 end(x + inner, y + stage);
+                plate(at, end);
+                if (wide)
+                    // The stage is already the plate, so a game picture gets its whole width.
+                    DrawPicture(browser, entry, ImVec2(at.x + t.space.lg, at.y + t.space.md),
+                        ImVec2(end.x - t.space.lg, end.y - t.space.md), dl, true, alpha);
+                else
+                {
+                    // A glyph says no more when it's bigger, so only a picture takes the whole height.
+                    const float side = browser.art ? stage - t.space.md * 2.0f
+                                                   : std::min(stage - t.space.lg * 2.0f, Px(DetailTile));
+                    const ImVec2 from(std::round(at.x + (inner - side) * 0.5f), std::round(at.y + (stage - side) * 0.5f));
+                    DrawPicture(browser, entry, from, ImVec2(from.x + side, from.y + side), dl, false, alpha);
+                }
+                y += stage + t.space.md;
+                title = TitleOf(browser, entry, numbers, inner);
+                DrawTitle(dl, title, ImVec2(x, y), inner);
+                y += title.height;
+            }
+            else
+            {
+                Band band = BandOf(browser, entry, numbers, inner, wide, shares.art);
+                plate(ImVec2(x, y), ImVec2(x + inner, y + band.height));
+                const ImVec2 art(x + t.space.sm, y + std::round((band.height - band.art.y) * 0.5f));
+                DrawPicture(browser, entry, art, ImVec2(art.x + band.art.x, art.y + band.art.y), dl, wide, alpha);
+                words = dl->VtxBuffer.Size;
+                DrawTitle(dl, band.title, ImVec2(x + band.left, y + std::round((band.height - band.title.height) * 0.5f)), band.room);
+                y += band.height;
+                title = std::move(band.title);
+            }
+            y += Facts(dl, entry, numbers, title, ImVec2(x, y), inner);
+            Pointed pointed;
+            if (!rows.empty())
+            {
+                y += t.space.lg;
+                ImGui::SetCursorScreenPos(ImVec2(x, y));
+                pointed = cells.draw(rows, inner);
+                y += cells.height(rows, inner);
+            }
+            ImGui::SetCursorScreenPos(origin);
+            ImGui::Dummy(ImVec2(size.x, y + t.space.md - origin.y));
+            ScrollFades(words);
+            ImGui::EndChild();
+            return pointed;
+        }
+
+        // The entry with the most to say. The picture is sized for it, so it's as tall for every entry in the list and
+        // nothing moves when another is picked.
+        const browse::Entry& Fullest(const Browser& browser)
+        {
+            return *std::max_element(browser.Entries().begin(), browser.Entries().end(),
+                [](const browse::Entry& a, const browse::Entry& b) { return a.about.size() < b.about.size(); });
+        }
+
+        // The stage gives its room up first, down to a picture beside the name. Then the two actions share a line, the hint
+        // goes, and last the entry's own rows scroll.
+        Shares Share(const Browser& browser, const browse::Entry& entry, const OwnRows& own, ImVec2 size, float cellsH, bool wide)
+        {
+            const Theme& t = T();
+            const float inner = size.x - t.space.lg * 2.0f;
+            const browse::Entry& fullest = Fullest(browser);
+            Shares shares;
+            shares.hint = Hints(browser);
+            // What the pane has over with the picture beside the name this tall, or on its stage with 0.
+            const auto left = [&](float art, float rows) {
+                float words = 0.0f;
+                for (const browse::Entry* each : {&entry, &fullest})
+                {
+                    const std::vector<Number> numbers = NumbersOf(browser, *each);
+                    Band band;
+                    if (art > 0.0f)
+                        band = BandOf(browser, *each, numbers, inner, wide, art);
+                    else
+                    {
+                        band.title = TitleOf(browser, *each, numbers, inner);
+                        band.height = band.title.height;
+                    }
+                    words = std::max(words, band.height + Facts(nullptr, *each, numbers, band.title, {}, inner));
+                }
+                return size.y - t.space.lg - words - t.space.md -
+                       ActionsHeight(browser, own, rows, ButtonsHeight(browser, own, shares.beside), shares.hint);
+            };
+            const float stage = std::round(std::min(Px(DetailStage), left(0.0f, cellsH) - t.space.md));
+            if (stage >= Px(DetailStageLeast))
+            {
+                shares.stage = stage;
+                return shares;
+            }
+            shares.art = Px(DetailArtMost);
+            if (left(shares.art, cellsH) >= 0.0f)
+                return shares;
+            shares.art = Px(DetailArt);
+            if (left(shares.art, cellsH) >= 0.0f)
+                return shares;
+            shares.beside = ShareLine(browser, own, inner);
+            if (left(shares.art, cellsH) >= 0.0f)
+                return shares;
+            shares.hint = false;
+            if (left(shares.art, cellsH) >= 0.0f)
+                return shares;
+            // Own rows that scroll make room for the line again, but never at the cost of the entry's words.
+            shares.pinned = false;
+            shares.hint = Hints(browser);
+            shares.hint = shares.hint && left(shares.art, 0.0f) >= 0.0f;
+            return shares;
+        }
+
+        // The selected entry: its picture, name, kind, numbers and words, then its own rows and what can be done with it.
+        void DrawDetail(Browser& browser, ImVec2 size, bool wide, ButtonDrawer button, const CellDrawer& cells)
         {
             const Theme& t = T();
             const ImVec2 min = ImGui::GetCursorScreenPos();
-            GlassRect(ImGui::GetWindowDrawList(), min, ImVec2(min.x + size.x, min.y + size.y), t.radius.lg);
+            const ImVec2 max(min.x + size.x, min.y + size.y);
+            GlassRect(ImGui::GetWindowDrawList(), min, max, t.radius.lg);
             const browse::Entry* entry = browser.SelectedEntry();
-            if (!entry)
+            const std::string blocked = browser.Blocked();
+            if (!entry && !blocked.empty())
             {
                 ImGui::BeginChild("##detail", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-                const std::string why = browser.Blocked();
-                const std::string& help = browser.Help();
-                if (!why.empty())
-                    EmptyState(icons::Lock, "Locked", why.c_str());
-                else
-                    EmptyState(IconRef(Icon::Package), "Pick something first",
-                        help.empty() ? "Its picture, numbers and actions show here." : help.c_str());
+                EmptyState(icons::Lock, "Locked", blocked.c_str());
                 ImGui::EndChild();
                 return;
             }
-            // The actions stay pinned to the bottom and the rest scrolls above them, so they're never cut off. Their
-            // height is last frame's, measured as they're drawn.
-            ImGuiStorage* store = ImGui::GetStateStorage();
-            const ImGuiID actionsKey = ImGui::GetID("##detailactionsheight");
-            const float actionsNeed = store->GetFloat(actionsKey, Px(140.0f));
-            // The entry's own rows wait behind More, as they do on a pad, so the picture and the text keep their room.
-            // Open, they take all but the name.
-            const ImGuiID moreKey = ImGui::GetID("##detailmore");
-            bool moreOpen = store->GetBool(moreKey, false);
-            const float actionsH = std::min(actionsNeed, moreOpen ? size.y - Px(96.0f) : size.y * 0.66f);
-            // An entry with many rows of its own scrolls them under its actions. Each entry starts at the top, where
-            // its main action is.
-            const bool actionsScroll = actionsNeed > actionsH + 0.5f;
-            const ImGuiID shownKey = ImGui::GetID("##detailentry");
-            const bool another = store->GetInt(shownKey, 0) != IdOf(*entry);
-            store->SetInt(shownKey, IdOf(*entry));
-            ImGui::BeginChild("##detail", ImVec2(size.x, size.y - actionsH), ImGuiChildFlags_None,
-                ImGuiWindowFlags_NoScrollbar);
 
             const float pad = t.space.lg;
             const float inner = size.x - pad * 2.0f;
-            ImGui::Indent(pad);
-            PushColumnWidth(inner);
-            ImGui::SetCursorPosY(pad);
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            const std::string locked = browser.Locked();
+            const std::string locked = !entry ? std::string() : blocked.empty() ? browser.Locked() : blocked;
+            const OwnRows own = SortOut(browser);
+            const float cellsH = own.cells.empty() ? 0.0f : cells.height(own.cells, inner);
+            Pointed pointed;
 
-            const browse::Category* category = browser.categories.size() > 1 ? CategoryOf(browser, entry->category) : nullptr;
-            const auto gapBelow = [](float height) {
-                ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + height);
-            };
-            // A stage the width of the text, so the picture shares its edges. Smaller on a short window, so the numbers
-            // stay in view, and never so tall that the name under it sits in the fade at the bottom.
-            const float stageRoom = ImGui::GetContentRegionAvail().y;
-            const float stage = std::round(std::min({Px(DetailStage), stageRoom * 0.38f,
-                stageRoom - t.space.md - t.type.cardTitle * NameLeading - Px(28.0f)}));
-            // A sliver of a picture says nothing, so it goes when there's no room for a real one.
-            if (stage >= Px(64.0f))
-            {
-                const ImVec2 at = ImGui::GetCursorScreenPos();
-                const ImVec2 end(at.x + inner, at.y + stage);
-                dl->AddRectFilled(at, end, Tone(ToneOf(browser, *entry)).soft, t.radius.md);
-                dl->AddRect(at, end, t.color.strokeSoft, t.radius.md, 0, 1.0f);
-                const float art = stage - t.space.md * 2.0f;
-                const ImVec2 artMin(std::round(at.x + (inner - art) * 0.5f), at.y + t.space.md);
-                const float alpha = locked.empty() ? 1.0f : LockedAlpha;
-                // The stage is already the plate, so a game picture gets its whole width.
-                if (wide)
-                    DrawGameArt(browser, *entry, ImVec2(at.x + t.space.lg, at.y + t.space.md),
-                        ImVec2(end.x - t.space.lg, end.y - t.space.md), dl, 0.0f, alpha, false);
-                else
-                    DrawArt(browser, *entry, artMin, ImVec2(artMin.x + art, artMin.y + art), dl, 0.0f, alpha);
-                ImGui::Dummy(ImVec2(inner, stage));
-                gapBelow(t.space.md);
-            }
-            {
-                DisplayFace face;
-                const auto lines = Wrapped(entry->name, t.type.cardTitle, TextWeight::Semibold, inner, TitleLines);
-                DrawLines(dl, lines, t.type.cardTitle, TextWeight::Semibold, ImGui::GetCursorScreenPos(), inner, false,
-                    t.color.ink);
-                ImGui::Dummy(ImVec2(inner, static_cast<float>(lines.size()) * t.type.cardTitle * NameLeading));
-            }
-            // Not when the category's chip already says it.
-            if (!entry->detail.empty() && !(category && category->name.starts_with(entry->detail)))
-            {
-                gapBelow(t.space.xs);
-                WrappedText(dl, entry->detail.c_str(), t.type.small, ImGui::GetCursorScreenPos(), inner, t.color.inkMute,
-                    TextWeight::Regular, NameLeading);
-                ImGui::Dummy(ImVec2(inner, WrappedTextHeight(entry->detail.c_str(), t.type.small, inner, NameLeading)));
-            }
-            if (category)
-            {
-                gapBelow(t.space.sm);
-                DrawCategoryChip(dl, *category, true, ImGui::GetCursorScreenPos(),
-                    std::min(CategoryChipWidth(*category, true), inner));
-                ImGui::Dummy(ImVec2(inner, CategoryChipHeight()));
-            }
-            gapBelow(t.space.lg);
-            DrawStats(browser, *entry, inner);
-            if (!entry->about.empty())
-            {
-                gapBelow(t.space.md);
-                MutedWrapped(entry->about.c_str(), inner);
-            }
-            Spacer(pad);
-            PopColumnWidth();
-            ImGui::Unindent(pad);
-            ScrollFades(pad);
-            ImGui::EndChild();
+            // With nothing picked it's shared out for the first one, so the buttons stay put when one is.
+            const Shares shares = Share(browser, entry ? *entry : browser.Entries().front(), own, size, cellsH, wide);
+            const float buttonsH = ButtonsHeight(browser, own, shares.beside);
+            const float lockH = locked.empty() ? buttonsH : LockHeight(locked, inner, buttonsH);
+            const float actionsH = ActionsHeight(browser, own, shares.pinned ? cellsH : 0.0f, lockH, shares.hint);
 
-            // Straight under the info, inside the panel.
-            ImGui::SetCursorScreenPos(ImVec2(min.x, min.y + size.y - actionsH));
-            const ImVec2 split = ImGui::GetCursorScreenPos();
-            ImGui::GetWindowDrawList()->AddLine(ImVec2(split.x + pad, split.y), ImVec2(split.x + size.x - pad, split.y),
-                t.color.strokeSoft, 1.0f);
-            ImGui::BeginChild("##detailactions", ImVec2(size.x, actionsH), ImGuiChildFlags_None,
-                ImGuiWindowFlags_NoScrollbar | (actionsScroll ? 0 : ImGuiWindowFlags_NoScrollWithMouse));
-            if (another)
-                ImGui::SetScrollY(0.0f);
-            ImGui::Indent(pad);
-            PushColumnWidth(inner);
-            const float top = ImGui::GetCursorPosY();
-            Spacer(t.space.md);
-            // The browser's own lock comes before the entry's, and says why where the buttons would be.
-            const std::string blocked = browser.Blocked();
-            if (!blocked.empty() || !locked.empty())
-                DrawLock(blocked.empty() ? locked : blocked, inner);
+            if (entry)
+                pointed = DrawEntry(browser, *entry, ImVec2(size.x, size.y - actionsH), shares, wide,
+                    locked.empty() ? 1.0f : LockedAlpha, shares.pinned ? std::vector<Feature*>() : own.cells, cells);
             else
             {
-                if (browser.amount)
-                    row(browser.amount);
-                // How many, then where or how, then the button that does it.
-                for (xt::Choice* pick : browser.picks)
-                    DrawPick(*pick, inner);
-                if (!browser.picks.empty())
-                    Spacer(t.space.xs);
-                if (browser.run)
-                    button(browser.run, inner);
-                if (browser.runSecond)
-                    button(browser.runSecond, inner);
+                ImGui::SetCursorScreenPos(ImVec2(min.x + pad, min.y + pad));
+                ImGui::BeginChild("##detail", ImVec2(inner, size.y - actionsH - pad), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+                const std::string& help = browser.Help();
+                EmptyState(IconRef(Icon::Package), "Pick something first",
+                    help.empty() ? "Its picture, numbers and actions show here." : help.c_str());
+                ImGui::EndChild();
             }
-            // The entry's own rows come after its actions, as they do behind More on a pad. They lock themselves, so
-            // they show for a locked entry too.
-            if (const std::vector<Feature*> rows = browser.More(); !rows.empty())
+
+            // The actions stay at the bottom, so they're never cut off and never move when another entry is picked.
+            ImGui::SetCursorScreenPos(ImVec2(min.x, max.y - actionsH));
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(min.x + pad, max.y - actionsH), ImVec2(max.x - pad, max.y - actionsH),
+                t.color.strokeSoft, 1.0f);
+            ImGui::BeginChild("##detailactions", ImVec2(size.x, actionsH), ImGuiChildFlags_None,
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const float x = min.x + pad;
+            const float line = ControlHeight();
+            float y = max.y - actionsH + t.space.md;
+            // Right after the row at this height is drawn.
+            const auto drawn = [&](const Feature* row, float left, float width) {
+                const ImVec2 from(left, y);
+                const ImVec2 to(left + width, y + line);
+                if (RowPointed(from, to))
+                    pointed = {row, from, to};
+            };
+            const auto choice = [&](xt::Choice* pick) {
+                ImGui::SetCursorScreenPos(ImVec2(x, y));
+                DrawPick(*pick, inner);
+                drawn(pick, x, inner);
+                y += line + t.space.xs;
+            };
+            if (shares.pinned && cellsH > 0.0f)
             {
-                Spacer(t.space.xs);
-                DisclosureRow("More", &moreOpen);
-                store->SetBool(moreKey, moreOpen);
-                if (moreOpen && more)
-                    more(rows);
-                else if (moreOpen)
-                    for (Feature* each : rows)
-                        row(each);
+                ImGui::SetCursorScreenPos(ImVec2(x, y));
+                pointed = cells.draw(own.cells, inner);
+                y += cellsH + t.space.sm;
             }
-            Spacer(t.space.md);
-            store->SetFloat(actionsKey, ImGui::GetCursorPosY() - top);
-            PopColumnWidth();
-            ImGui::Unindent(pad);
-            if (actionsScroll)
-                ScrollFades(pad);
+            // How many, then where or how, then the button that does it.
+            const float above = y;
+            if (browser.amount)
+            {
+                ImGui::SetCursorScreenPos(ImVec2(x, y));
+                DrawAmount(*browser.amount, inner);
+                drawn(browser.amount, x, inner);
+                y += line + t.space.xs;
+            }
+            for (xt::Choice* pick : own.first)
+                choice(pick);
+            if (y > above)
+                y += t.space.xs;
+
+            const float actionW = shares.beside ? std::floor((inner - t.space.sm) * 0.5f) : inner;
+            const auto action = [&](xt::Button* each, float left) {
+                ImGui::SetCursorScreenPos(ImVec2(left, y));
+                button(each, actionW, false);
+                drawn(each, left, actionW);
+            };
+            if (!locked.empty())
+                DrawLock(dl, locked, ImVec2(x, y), inner, lockH);
+            else
+            {
+                if (browser.run)
+                {
+                    action(browser.run, x);
+                    if (!shares.beside)
+                        y += line + t.space.xs;
+                }
+                for (xt::Choice* pick : own.second)
+                    choice(pick);
+                if (browser.runSecond)
+                    action(browser.runSecond, x + inner - actionW);
+            }
+            if (shares.hint)
+                DrawHint(dl, browser, pointed, ImVec2(x, max.y - t.space.md - t.type.small * NameLeading), inner);
+            else if (pointed.row)
+                DrawTip(pointed);
             ImGui::EndChild();
         }
 
@@ -1114,115 +1607,200 @@ namespace xt::novus
         {
             return ButtonWidth("Actions", ButtonStyle::Subtle, true);
         }
-    }
 
-    float BrowserExtrasWidth(const Browser& browser, float room)
-    {
-        if (browser.extras.empty())
-            return 0.0f;
-        const float all = ExtrasWidth(browser);
-        return all <= room ? all : ExtrasMenuWidth();
-    }
-
-    void DrawBrowserExtras(Browser& browser, float room, ButtonDrawer button)
-    {
-        if (browser.extras.empty())
-            return;
-        const Theme& t = T();
-        const panels::IdScope scope(browser.Id());
-        if (ExtrasWidth(browser) <= room)
+        // What the page head has room for: the whole-list buttons side by side or behind one, and the sort with its name or
+        // only its arrow. The sort gives way first, since its list says it too. It has no width when the column names over
+        // the list sort by all there is.
+        struct HeadPlan
         {
+            bool menu = false;
+            float extras = 0.0f;
+            float sort = 0.0f;
+            float width = 0.0f;
+        };
+
+        HeadPlan PlanHead(const Browser& browser, float room, float pageW, float paneW)
+        {
+            const Theme& t = T();
+            const float side = FieldHeight();
+            const size_t columns = ColumnsOn(browser, pageW, paneW).size();
+            const bool sorts = columns == 0 || columns < browser.columns.size();
+            // As wide as its longest name, so it doesn't move when another is picked.
+            float named = DropdownFieldWidth("Name", true);
+            for (const browse::Column& column : browser.columns)
+                named = std::max(named, DropdownFieldWidth(column.name.c_str(), true));
+            HeadPlan plan;
+            for (const bool menu : {false, true})
+                for (const float sort : {sorts ? named : 0.0f, sorts ? side : 0.0f})
+                {
+                    plan = {menu, browser.extras.empty() ? 0.0f : menu ? ExtrasMenuWidth() : ExtrasWidth(browser), sort, 0.0f};
+                    plan.width = (sort > 0.0f ? sort + t.space.sm : 0.0f) + (plan.extras > 0.0f ? plan.extras + t.space.md : 0.0f) +
+                                 side * 2.0f + t.space.xs;
+                    if (plan.width <= room)
+                        return plan;
+                }
+            return plan;
+        }
+
+        // The whole-list buttons, side by side or behind one Actions button.
+        void DrawExtras(Browser& browser, bool menu, ButtonDrawer button)
+        {
+            const Theme& t = T();
+            if (!menu)
+            {
+                for (size_t i = 0; i < browser.extras.size(); ++i)
+                {
+                    if (i > 0)
+                        ImGui::SameLine(0.0f, t.space.sm);
+                    button(browser.extras[i], ExtraWidth(browser.extras[i]), true);
+                }
+                return;
+            }
+
+            // Only opens, like a dropdown. A click on it while open is an outside click, which already shuts the list.
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float menuW = ExtrasMenuWidth();
+            const bool open = ImGui::IsPopupOpen(ExtrasPopup);
+            if (Button("Actions##extras", ButtonStyle::Subtle, ImVec2(menuW, 0.0f), IconRef(Icon::Bolt)) && !open)
+                ImGui::OpenPopup(ExtrasPopup);
+            if (!ImGui::IsPopupOpen(ExtrasPopup))
+                return;
+
+            const float pad = t.space.sm;
+            const float gap = t.space.xs;
+            const float count = static_cast<float>(browser.extras.size());
+            float widest = Px(ExtrasMenuMin);
+            for (const xt::Button* extra : browser.extras)
+                widest = std::max(widest, ExtraWidth(extra));
+            const ImVec2 screen = ImGui::GetIO().DisplaySize;
+            const float edge = Px(6.0f);
+            const float plateW = std::min(widest + pad * 2.0f, screen.x - edge * 2.0f);
+            const float plateH = count * ControlHeight() + (count - 1.0f) * gap + pad * 2.0f;
+            // Its right edge under the button's, since the button sits at the right of the page.
+            const float left = std::clamp(at.x + menuW - plateW, edge, std::max(edge, screen.x - edge - plateW));
+            const float bottom = at.y + ControlHeight();
+            const float top = bottom + edge + plateH < screen.y ? bottom + edge : at.y - edge - plateH;
+            // A margin around the plate for the shadow, since a popup clips to its rect.
+            const float margin = Px(14.0f);
+            ImGui::SetNextWindowPos(ImVec2(left - margin, top - margin));
+            ImGui::SetNextWindowSize(ImVec2(plateW + margin * 2.0f, plateH + margin * 2.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
+            ImGui::PushStyleColor(ImGuiCol_PopupBg, 0);
+            const bool begun = ImGui::BeginPopup(ExtrasPopup, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+                                                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                                                                  ImGuiWindowFlags_NoScrollWithMouse);
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar(2);
+            if (!begun)
+                return;
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 min(left, top);
+            const ImVec2 max(left + plateW, top + plateH);
+            DropShadow(dl, min, max, t.radius.md, t.elev.modal);
+            GradientRect(dl, min, max, t.color.card, t.color.cardAlt, t.radius.md);
+            dl->AddRect(min, max, t.color.stroke, t.radius.md, 0, 1.0f);
+            // The real buttons, so one that asks first opens its dialog over the list and a locked one says why.
+            bool ran = false;
             for (size_t i = 0; i < browser.extras.size(); ++i)
             {
-                if (i > 0)
-                    ImGui::SameLine(0.0f, t.space.sm);
-                button(browser.extras[i], ExtraWidth(browser.extras[i]));
+                ImGui::SetCursorScreenPos(ImVec2(min.x + pad, min.y + pad + static_cast<float>(i) * (ControlHeight() + gap)));
+                ran = button(browser.extras[i], plateW - pad * 2.0f, true) || ran;
             }
-            return;
+            if (ran)
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
         }
-
-        // Only opens, like a dropdown. A click on it while open is an outside click, which already shuts the list.
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const float menuW = ExtrasMenuWidth();
-        const bool open = ImGui::IsPopupOpen(ExtrasPopup);
-        if (Button("Actions##extras", ButtonStyle::Subtle, ImVec2(menuW, 0.0f), IconRef(Icon::Bolt)) && !open)
-            ImGui::OpenPopup(ExtrasPopup);
-        if (!ImGui::IsPopupOpen(ExtrasPopup))
-            return;
-
-        const float pad = t.space.sm;
-        const float gap = t.space.xs;
-        const float count = static_cast<float>(browser.extras.size());
-        float widest = Px(ExtrasMenuMin);
-        for (const xt::Button* extra : browser.extras)
-            widest = std::max(widest, ExtraWidth(extra));
-        const ImVec2 screen = ImGui::GetIO().DisplaySize;
-        const float edge = Px(6.0f);
-        const float plateW = std::min(widest + pad * 2.0f, screen.x - edge * 2.0f);
-        const float plateH = count * ControlHeight() + (count - 1.0f) * gap + pad * 2.0f;
-        // Its right edge under the button's, since the button sits at the right of the page.
-        const float left = std::clamp(at.x + menuW - plateW, edge, std::max(edge, screen.x - edge - plateW));
-        const float bottom = at.y + ControlHeight();
-        const float top = bottom + edge + plateH < screen.y ? bottom + edge : at.y - edge - plateH;
-        // A margin around the plate for the shadow, since a popup clips to its rect.
-        const float margin = Px(14.0f);
-        ImGui::SetNextWindowPos(ImVec2(left - margin, top - margin));
-        ImGui::SetNextWindowSize(ImVec2(plateW + margin * 2.0f, plateH + margin * 2.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0.0f);
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, 0);
-        const bool begun = ImGui::BeginPopup(ExtrasPopup, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-                                                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
-                                                              ImGuiWindowFlags_NoScrollWithMouse);
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar(2);
-        if (!begun)
-            return;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 min(left, top);
-        const ImVec2 max(left + plateW, top + plateH);
-        DropShadow(dl, min, max, t.radius.md, t.elev.modal);
-        GradientRect(dl, min, max, t.color.card, t.color.cardAlt, t.radius.md);
-        dl->AddRect(min, max, t.color.stroke, t.radius.md, 0, 1.0f);
-        // The real buttons, so one that asks first opens its dialog over the list and a locked one says why.
-        bool ran = false;
-        for (size_t i = 0; i < browser.extras.size(); ++i)
-        {
-            ImGui::SetCursorScreenPos(ImVec2(min.x + pad, min.y + pad + static_cast<float>(i) * (ControlHeight() + gap)));
-            ran = button(browser.extras[i], plateW - pad * 2.0f) || ran;
-        }
-        if (ran)
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
     }
 
-    void DrawBrowser(Browser& browser, ImVec2 size, RowDrawer row, ButtonDrawer button)
+    float BrowserHeadWidth(const Browser& browser, float room, float pageW, float paneW)
     {
-        DrawBrowser(browser, size, row, button, nullptr);
+        return PlanHead(browser, room, pageW, paneW).width;
     }
 
-    void DrawBrowser(Browser& browser, ImVec2 size, RowDrawer row, ButtonDrawer button, RowsDrawer more)
+    void DrawBrowserHead(Browser& browser, float room, float pageW, float paneW, ButtonDrawer button)
+    {
+        const Theme& t = T();
+        const panels::IdScope scope(browser.Id());
+        const HeadPlan plan = PlanHead(browser, room, pageW, paneW);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const float side = FieldHeight();
+        const float y = origin.y + std::round((ControlHeight() - side) * 0.5f);
+        float x = origin.x;
+        // First, so the rest stays where it is when the sort comes and goes with the view.
+        if (plan.sort > 0.0f)
+        {
+            std::vector<const char*> names;
+            for (const std::string& option : browser.sort->Options())
+                names.push_back(option.c_str());
+            int index = browser.sort->Index();
+            const bool named = plan.sort > side;
+            const std::string tip = named ? std::string("Sort") : "Sort, " + browser.sort->Selected();
+            ImGui::SetCursorScreenPos(ImVec2(x, y));
+            if (DropdownField("##sort", &index, names.data(), static_cast<int>(names.size()), plan.sort, tip.c_str(),
+                    IconRef(browser.Descending() ? Icon::ArrowDown : Icon::ArrowUp), t.color.accent,
+                    named ? browser.SortName().c_str() : ""))
+                browser.sort->Pick(index);
+            x += plan.sort + t.space.sm;
+        }
+        if (plan.extras > 0.0f)
+        {
+            ImGui::SetCursorScreenPos(ImVec2(x, origin.y));
+            DrawExtras(browser, plan.menu, button);
+            x += plan.extras + t.space.md;
+        }
+
+        const bool grid = browser.Grid();
+        ImGui::SetCursorScreenPos(ImVec2(x, y));
+        if (IconButton("##grid", IconRef(Icon::Grid), "Grid", side, grid ? t.color.accent : 0))
+            browser.view->Pick(0);
+        ImGui::SetCursorScreenPos(ImVec2(x + side + t.space.xs, y));
+        if (IconButton("##list", IconRef(Icon::List), "List", side, grid ? 0 : t.color.accent))
+            browser.view->Pick(1);
+        ImGui::SetCursorScreenPos(origin);
+        ImGui::Dummy(ImVec2(plan.width, ControlHeight()));
+    }
+
+    void DrawBrowser(Browser& browser, ImVec2 size, float paneW, ButtonDrawer button, const CellDrawer& cells)
     {
         const Theme& t = T();
         const panels::IdScope scope(browser.Id());
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         ringOnList = false;
-        const float detailW = Px(DetailWidth);
-        const float listW = std::max(Px(CellWidth), size.x - detailW - t.space.lg);
-        const bool over = ToolbarOverDetail(browser);
-        if (over)
-            ImGui::SetCursorScreenPos(ImVec2(origin.x + listW + t.space.lg, origin.y));
-        DrawToolbar(browser, over ? detailW : size.x);
-        Spacer(t.space.md);
-
-        const float top = ImGui::GetCursorScreenPos().y;
-        const float height = std::max(Px(120.0f), origin.y + size.y - top);
-        const float listTop = over ? origin.y : top;
-        ImGui::SetCursorScreenPos(ImVec2(origin.x, listTop));
+        // With nothing to pick from and nothing to show, the page says why once.
+        if (browser.Entries().empty())
+        {
+            const std::string why = browser.Blocked();
+            ImGui::BeginChild("##none", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
+            if (why.empty())
+                EmptyState(icons::Info, "Nothing here yet", "The list hasn't come in from the game yet.");
+            else
+                EmptyState(icons::Lock, "Locked", why.c_str());
+            ImGui::EndChild();
+            return;
+        }
+        const float detailW = std::max(paneW, Px(DetailLeast));
+        const float listW = ListWidth(size.x, paneW);
+        const float rowW = listW - Px(ScrollLane);
         const bool wide = Textured(browser);
-        const bool run = DrawEntries(browser, ImVec2(listW, height + top - listTop), wide);
-        ImGui::SetCursorScreenPos(ImVec2(origin.x + listW + t.space.lg, top));
-        DrawDetail(browser, ImVec2(detailW, height), wide, row, button, more);
+        // What the list is picked and read by sits over the list alone, so the pane has the page's whole height.
+        float top = origin.y;
+        if (browser.show || browser.categories.size() > 1)
+        {
+            DrawChips(browser, rowW);
+            top += FieldHeight() + t.space.sm;
+        }
+        const std::vector<int> numbers = ColumnsOn(browser, size.x, paneW);
+        if (!numbers.empty())
+        {
+            ImGui::SetCursorScreenPos(ImVec2(origin.x, top));
+            DrawHead(browser, numbers, rowW);
+            top += Px(HeadHeight);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(origin.x, top));
+        const bool run = DrawEntries(browser, ImVec2(listW, std::max(Px(120.0f), origin.y + size.y - top)), wide, numbers);
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + listW + t.space.lg, origin.y));
+        DrawDetail(browser, ImVec2(detailW, size.y), wide, button, cells);
         // Del with the ring on the list clears the search, the category and the filter, like the pad's reset there.
         if (ringOnList && focus::ResetPressed())
             browser.ClearFilters();

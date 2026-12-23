@@ -397,6 +397,16 @@ void Body(Icon icon, const Pen& p) {
             p.Path({{13.f, 6.f}, {19.f, 12.f}, {13.f, 18.f}});
             break;
 
+        case Icon::ArrowUp:
+            p.Line(12.f, 19.f, 12.f, 5.5f);
+            p.Path({{6.f, 11.f}, {12.f, 5.f}, {18.f, 11.f}});
+            break;
+
+        case Icon::ArrowDown:
+            p.Line(12.f, 5.f, 12.f, 18.5f);
+            p.Path({{6.f, 13.f}, {12.f, 19.f}, {18.f, 13.f}});
+            break;
+
         case Icon::Filter:
             p.Path({{3.5f, 5.f}, {20.5f, 5.f}, {14.f, 12.5f}, {14.f, 19.f}, {10.f, 17.f}, {10.f, 12.5f}}, true);
             break;
@@ -1326,6 +1336,8 @@ constexpr IconName kNames[] = {
     {"chevron-right", Icon::ChevronRight, "Chrome"},
     {"arrow-left", Icon::ArrowLeft, "Chrome"},
     {"arrow-right", Icon::ArrowRight, "Chrome"},
+    {"arrow-up", Icon::ArrowUp, "Chrome"},
+    {"arrow-down", Icon::ArrowDown, "Chrome"},
     {"check", Icon::Check, "Chrome"},
     {"filter", Icon::Filter, "Chrome"},
     {"sort", Icon::Sort, "Chrome"},

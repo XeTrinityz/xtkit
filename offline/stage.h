@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -36,6 +37,8 @@ namespace offline::stage
     void Steps(int frames);
     // The next frame, as a picture.
     void Shot(const std::string& name);
+    // A page's or a tab's name as part of a picture's.
+    std::string FileName(std::string text);
     // The next frame with nothing behind it, see-through where the menu doesn't draw.
     Picture Cutout();
     void Check(bool ok, const std::string& what);
@@ -53,8 +56,19 @@ namespace offline::stage
     void Click();
     void ClickAt(ImVec2 at);
     void Drag(ImVec2 from, ImVec2 to);
-    // A pad button, in the controller layout.
+    // A pad button. The keyboard and mouse layout only takes one after InFront.
     void Press(xt::input::Action action);
+    // Windows says a window of this process is in front from here on.
+    void InFront();
+
+    void* Exported(const wchar_t* module, const char* name);
+    // Makes a function answer with another, in this process only.
+    void Answer(void* function, uintptr_t with);
+    template <class Fn>
+    void Answer(void* function, Fn* with)
+    {
+        Answer(function, reinterpret_cast<uintptr_t>(with));
+    }
 
     // Draws the kit's widgets in a panel of their own from now on, for a scene about one widget. Empty stops it.
     void Panel(ImVec2 size, std::function<void()> draw);

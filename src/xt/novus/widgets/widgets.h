@@ -130,14 +130,29 @@ bool SliderFloat(const char* label, float* value, float lo, float hi,
                  const char* fmt = "%.2f", const char* minText = nullptr,
                  const float* def = nullptr, float step = 0.f);
 
+// Small controls for a narrow pane, one line high with the name inside, so two can share a line.
+// The widths are what each needs to show its name and value whole.
+//
+// A value to type.
+bool TextCell(const char* label, std::string* value, float width);
+[[nodiscard]] float TextCellWidth(const char* label, const char* value);
+bool SwitchCell(const char* label, bool* value, float width);
+[[nodiscard]] float SwitchCellWidth(const char* label);
+// A count from `lo` to `most` on one line, with a track and a box to type in. `top` names one step
+// past `most`, like Max, and gets a button.
+bool CountLine(const char* label, int* value, int lo, int most, const char* top, float width);
+
 // Whether the last slider submitted is being dragged this frame. Read it right after the slider.
 // For values that change the slider's own layout, like the menu scale. Keep a draft while this is
 // true and commit when it goes false, or the track moves under the pointer.
 [[nodiscard]] bool SliderHeld();
 
-// Whether the last row, button or labelled text field submitted has the keyboard focus ring.
-// Read it right after it.
+// Whether the last row, button or field submitted has the keyboard focus ring. Read it right after
+// it.
 [[nodiscard]] bool RowFocused();
+// Whether that one is what the user is on: it has the ring, or with no ring up the pointer is on
+// `min` to `max`. While keys are used the pointer only rests somewhere.
+[[nodiscard]] bool RowPointed(ImVec2 min, ImVec2 max);
 
 // Locks the settings rows drawn between the two calls. Each keeps its label at
 // inkFaint, shows a lock and `reason` where its help would be, and dims only
@@ -243,10 +258,11 @@ bool Dropdown(const char* label, int* value, const std::vector<std::string>& nam
 // shown, so use the "##name" form and pass a `tooltip` to name it.
 // Inside a card header use CardPicker instead.
 // An `icon` leads the text and says what the field is for, like a funnel on a filter. `iconTint` of 0
-// uses the normal faint ink.
+// uses the normal faint ink. `shown` is what the field says in place of the picked name, like when
+// `*value` is -1 for none, and an empty one leaves only the icon.
 bool DropdownField(const char* id, int* value, const char* const* names, int count,
                    float width = 0.f, const char* tooltip = nullptr, IconRef icon = {},
-                   ImU32 iconTint = 0);
+                   ImU32 iconTint = 0, const char* shown = nullptr);
 bool DropdownField(const char* id, int* value, const std::vector<std::string>& names,
                    float width = 0.f, const char* tooltip = nullptr);
 // The field width that shows `text` whole, chevron and padding included.
@@ -258,8 +274,10 @@ bool DropdownField(const char* id, int* value, const std::vector<std::string>& n
 bool TextField(const char* label, std::string* value, const char* placeholder = "",
                bool password = false, IconRef icon = {}, bool clearable = false);
 
-// Full-width text field with a magnifier and a clear button.
-bool SearchField(const char* id, std::string* value, const char* placeholder = "Search");
+// Full-width text field with a magnifier and a clear button. `note` shows at the right end while there
+// is text, like how many it found.
+bool SearchField(const char* id, std::string* value, const char* placeholder = "Search",
+                 const char* note = nullptr);
 
 // A card's own filter field above its list. It hides when `haveRows` is false so an empty state
 // isn't pushed down, but stays while anything is typed so the filter can be cleared.
@@ -650,6 +668,10 @@ void AccentEdge(ImDrawList* dl, ImVec2 min, ImVec2 max, float rounding, ImU32 co
 // Repaints every vertex added to `dl` since `firstVertex` with a linear gradient from `a` at
 // `from` to `b` at `to`. Each vertex keeps its alpha so the anti-aliased fringe stays soft.
 void GradientPaint(ImDrawList* dl, int firstVertex, ImVec2 from, ImVec2 to, ImU32 a, ImU32 b);
+
+// Lets every vertex added to `dl` since `firstVertex` fade out, from whole at `from` to gone at `to`. For an edge something
+// scrolls past, where painting over it would need the ground's own colour.
+void FadeOut(ImDrawList* dl, int firstVertex, ImVec2 from, ImVec2 to);
 
 // Scales the alpha of every vertex added to the current window's draw list since DimBegin.
 // ImGuiStyleVar_Alpha does nothing here since these widgets draw explicit colours.

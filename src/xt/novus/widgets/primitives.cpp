@@ -544,6 +544,19 @@ void GradientPaint(ImDrawList* dl, int firstVertex, ImVec2 from, ImVec2 to, ImU3
     }
 }
 
+void FadeOut(ImDrawList* dl, int firstVertex, ImVec2 from, ImVec2 to) {
+    const ImVec2 axis(to.x - from.x, to.y - from.y);
+    const float lenSq = axis.x * axis.x + axis.y * axis.y;
+    if (!dl || lenSq < 1e-4f) return;
+
+    for (int i = firstVertex; i < dl->VtxBuffer.Size; ++i) {
+        ImDrawVert& v = dl->VtxBuffer[i];
+        const float t = std::clamp(
+            ((v.pos.x - from.x) * axis.x + (v.pos.y - from.y) * axis.y) / lenSq, 0.f, 1.f);
+        v.col = Col::Alpha(v.col, 1.f - t);
+    }
+}
+
 int DimBegin() { return ImGui::GetWindowDrawList()->VtxBuffer.Size; }
 
 void DimEnd(int firstVertex, float alpha) {

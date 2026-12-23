@@ -26,7 +26,9 @@
 // says which window is in front and what the mouse and keyboard did, and keeps anything from moving the real cursor.
 namespace offline
 {
+    using stage::Answer;
     using stage::Check;
+    using stage::Exported;
 
     namespace
     {
@@ -111,29 +113,6 @@ namespace offline
             }
             *count = taken;
             return DI_OK;
-        }
-
-        // Puts a jump at the start of a function, in this process only. The kit's own hooks go on top of it.
-        template <class Fn>
-        void Answer(void* function, Fn with)
-        {
-            BYTE jump[12] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0};
-            const auto to = reinterpret_cast<uintptr_t>(with);
-            std::memcpy(jump + 2, &to, sizeof(to));
-            DWORD was = 0;
-            if (!function || !VirtualProtect(function, sizeof(jump), PAGE_EXECUTE_READWRITE, &was))
-            {
-                Check(false, "a stand-in for Windows didn't go in");
-                std::exit(1);
-            }
-            std::memcpy(function, jump, sizeof(jump));
-            VirtualProtect(function, sizeof(jump), was, &was);
-            FlushInstructionCache(GetCurrentProcess(), function, sizeof(jump));
-        }
-
-        void* Exported(const wchar_t* module, const char* name)
-        {
-            return reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(module), name));
         }
 
         void AnswerDevices()

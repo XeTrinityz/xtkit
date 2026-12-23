@@ -221,7 +221,15 @@ namespace xt::novus
         };
 
         void DrawRow(Feature* row, std::string_view query, bool pictures = false, bool alone = false);
-        bool DrawButton(xt::Button* button, float width, bool showValue = true);
+        // Without `tip` its help and its lock don't show on hover, for a place that says them itself.
+        bool DrawButton(xt::Button* button, float width, bool showValue = true, bool tip = true);
+
+        // The room a button needs to show its name whole, with the pencil for its options.
+        float ButtonRoom(const xt::Button* button)
+        {
+            const float pencil = look::HasOptions(button) ? ControlHeight() + T().space.xs : 0.0f;
+            return ButtonWidth(button->Label().c_str(), ButtonStyle::Subtle, !look::IconOf(*button).Empty()) + pencil;
+        }
 
         // Buttons two to a line when both names fit their half, like in a card, and one to a line when not, like in a
         // browser's narrow pane. A last odd one takes the whole line. True when one ran.
@@ -230,17 +238,13 @@ namespace xt::novus
             const float gap = T().space.sm;
             const float full = ImGui::GetContentRegionAvail().x;
             const float half = std::floor((full - gap) * 0.5f);
-            const auto fits = [half](const xt::Button* button) {
-                const float pencil = look::HasOptions(button) ? ControlHeight() + T().space.xs : 0.0f;
-                return ButtonWidth(button->Label().c_str(), ButtonStyle::Subtle, !look::IconOf(*button).Empty()) + pencil <= half;
-            };
             bool ran = false;
             for (size_t i = 0; i < buttons.size();)
             {
                 // Lines of buttons as far apart as the two in a line.
                 if (i > 0)
                     Spacer(gap - ImGui::GetStyle().ItemSpacing.y);
-                const bool pair = i + 1 < buttons.size() && fits(buttons[i]) && fits(buttons[i + 1]);
+                const bool pair = i + 1 < buttons.size() && ButtonRoom(buttons[i]) <= half && ButtonRoom(buttons[i + 1]) <= half;
                 ran = DrawButton(buttons[i], pair ? half : full) || ran;
                 if (pair)
                 {
@@ -309,6 +313,160 @@ namespace xt::novus
             if (row->onFocus && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
                 ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()))
                 row->onFocus();
+        }
+
+        // Draws the box a text field is typed in with `box`, which is true when the text changed, and hands on what's
+        // typed.
+        template <class Box>
+        void TypeInto(xt::TextField* field, bool live, Box&& box)
+        {
+            const std::string current = field->ValueText();
+            auto& text = typed.try_emplace(field, current).first->second;
+            auto& before = seen.try_emplace(field, current).first->second;
+            const bool edited = box(&text);
+            const bool left = ImGui::IsItemDeactivatedAfterEdit();
+            const bool active = ImGui::IsItemActive();
+            // A search takes every key. Anything else is kept on Enter, or on leaving the box when it isn't in a dialog,
+            // where Done and Cancel decide. So a count typed as 100 is never 1 on the way.
+            const bool entered =
+                left && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+            const bool keep = field->blank ? edited : inDialog ? entered : left;
+            if (keep && live && text != current && (field->blank || !text.empty()))
+                field->Set(text);
+            // The box follows the game when the value moves and nothing is being typed.
+            if (!active && current != before)
+                text = current;
+            before = current;
+        }
+
+        // What a row needs as a small cell, or 0 for one that keeps its full row, like a slider or a group.
+        float CellRoom(const Feature* row)
+        {
+            if (const auto button = dynamic_cast<const xt::Button*>(row))
+                return ButtonRoom(button);
+            if (look::HasOptions(row))
+                return 0.0f;
+            if (dynamic_cast<const xt::Toggle*>(row))
+                return SwitchCellWidth(row->Label().c_str());
+            if (dynamic_cast<const xt::TextField*>(row))
+                return TextCellWidth(row->Label().c_str(), row->ValueText().c_str());
+            return 0.0f;
+        }
+
+        // How tall the rows that keep their full row were drawn last.
+        std::unordered_map<const Feature*, float> fullHeights;
+
+        struct CellLine
+        {
+            Feature* row = nullptr;
+            // The one beside it, or null when it has the line to itself.
+            Feature* beside = nullptr;
+            float height = 0.0f;
+        };
+
+        // The rows in the order the mod gave them, two to a line when both fit their half.
+        std::vector<CellLine> CellLines(const std::vector<Feature*>& rows, float half)
+        {
+            std::vector<CellLine> lines;
+            float before = 0.0f;
+            for (Feature* row : rows)
+            {
+                if (!Visible(row, {}))
+                    continue;
+                const float room = CellRoom(row);
+                const bool fits = room > 0.0f && room <= half;
+                if (fits && before > 0.0f && before <= half && !lines.back().beside)
+                {
+                    lines.back().beside = row;
+                    continue;
+                }
+                const auto drawn = fullHeights.find(row);
+                lines.push_back({row, nullptr, room > 0.0f ? ControlHeight() : drawn != fullHeights.end() ? drawn->second : Px(62.0f)});
+                before = room;
+            }
+            return lines;
+        }
+
+        float HalfCell(float width)
+        {
+            return std::floor((width - T().space.sm) * 0.5f);
+        }
+
+        float CellsHeight(const std::vector<Feature*>& rows, float width)
+        {
+            float height = 0.0f;
+            for (const CellLine& line : CellLines(rows, HalfCell(width)))
+                height += (height > 0.0f ? T().space.xs : 0.0f) + line.height;
+            return height;
+        }
+
+        // One row as a cell. True when the pointer or the ring is on it.
+        bool DrawCell(Feature* row, ImVec2 min, ImVec2 max)
+        {
+            ImGui::SetCursorScreenPos(min);
+            const float width = max.x - min.x;
+            if (const auto button = dynamic_cast<xt::Button*>(row))
+            {
+                DrawButton(button, width, true, false);
+                return RowPointed(min, max);
+            }
+            const panels::IdScope scope(row->Id());
+            const bool live = row->Blocked().empty();
+            const int first = live ? 0 : DimBegin();
+            if (const auto toggle = dynamic_cast<xt::Toggle*>(row))
+            {
+                bool on = toggle->On();
+                if (SwitchCell(row->Label().c_str(), &on, width) && live)
+                    toggle->Step(on ? 1 : -1);
+            }
+            else if (const auto field = dynamic_cast<xt::TextField*>(row))
+                TypeInto(field, live, [&](std::string* text) { return TextCell(row->Label().c_str(), text, width); });
+            const bool pointed = RowPointed(min, max);
+            if (!live)
+                DimEnd(first, 0.45f);
+            else if (RowFocused() && focus::ResetPressed())
+                ResetRow(row);
+            if (row->onFocus && pointed)
+                row->onFocus();
+            return pointed;
+        }
+
+        // A browser entry's own rows. Returns the one the pointer or the ring is on, for the pane to say what it does.
+        Pointed DrawCells(const std::vector<Feature*>& rows, float width)
+        {
+            const Theme& t = T();
+            const float half = HalfCell(width);
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            Pointed pointed;
+            float y = origin.y;
+            const auto cell = [&](Feature* row, float left, float wide) {
+                const ImVec2 min(left, y);
+                const ImVec2 max(left + wide, y + ControlHeight());
+                if (DrawCell(row, min, max))
+                    pointed = {row, min, max};
+            };
+            for (const CellLine& line : CellLines(rows, half))
+            {
+                if (CellRoom(line.row) > 0.0f)
+                {
+                    cell(line.row, origin.x, line.beside ? half : width);
+                    if (line.beside)
+                        cell(line.beside, origin.x + width - half, half);
+                }
+                else
+                {
+                    ImGui::SetCursorScreenPos(ImVec2(origin.x, y));
+                    ImGui::BeginGroup();
+                    PushColumnWidth(width);
+                    DrawRow(line.row, {});
+                    PopColumnWidth();
+                    ImGui::EndGroup();
+                    // The gap the row leaves under itself isn't part of it.
+                    fullHeights[line.row] = ImGui::GetItemRectSize().y;
+                }
+                y += line.height + t.space.xs;
+            }
+            return pointed;
         }
 
         // `pictures` says a row beside this one has a picture, so this one keeps the room for it. `alone` says it's the
@@ -447,29 +605,11 @@ namespace xt::novus
 
             if (const auto field = dynamic_cast<xt::TextField*>(row))
             {
-                const std::string current = row->ValueText();
-                auto& text = typed.try_emplace(row, current).first->second;
-                auto& before = seen.try_emplace(row, current).first->second;
-                bool active = false;
                 Locked(row, [&](bool live) {
                     RowHelpBegin(help.c_str());
-                    const bool edited = TextField(label.c_str(), &text, "", false, {}, live);
-                    const bool left = ImGui::IsItemDeactivatedAfterEdit();
-                    active = ImGui::IsItemActive();
-                    const bool helpShown = RowHelpEnd();
-                    // A search takes every key. Anything else is kept on Enter, or on leaving the box when it isn't in a
-                    // dialog, where Done and Cancel decide. So a count typed as 100 is never 1 on the way.
-                    const bool entered =
-                        left && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
-                    const bool keep = field->blank ? edited : inDialog ? entered : left;
-                    if (keep && live && text != current && (field->blank || !text.empty()))
-                        field->Set(text);
-                    return helpShown;
+                    TypeInto(field, live, [&](std::string* text) { return TextField(label.c_str(), text, "", false, {}, live); });
+                    return RowHelpEnd();
                 });
-                // The box follows the game when the value moves and nothing is being typed.
-                if (!active && current != before)
-                    text = current;
-                before = current;
                 if (look::HasOptions(row))
                     DrawInline(row);
                 return;
@@ -548,7 +688,7 @@ namespace xt::novus
         }
 
         // True when the button ran.
-        bool DrawButton(xt::Button* button, float width, bool showValue)
+        bool DrawButton(xt::Button* button, float width, bool showValue, bool tip)
         {
             const panels::IdScope scope(button->Id());
             const std::string reason = button->Blocked();
@@ -581,10 +721,13 @@ namespace xt::novus
                 DimEnd(first, 0.45f);
             else if (ringed && focus::ResetPressed())
                 ResetRow(button);
-            const std::string& tip = reason.empty() ? button->Help() : reason;
-            HelpTip(tip);
-            if (ringed && !tip.empty())
-                TooltipAt(tip.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+            const std::string& help = reason.empty() ? button->Help() : reason;
+            if (tip)
+            {
+                HelpTip(help);
+                if (ringed && !help.empty())
+                    TooltipAt(help.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+            }
             if (hasOptions)
             {
                 const std::string optionsId = "##options" + button->Id();
@@ -755,13 +898,15 @@ namespace xt::novus
             }
             const auto browserOf = [&] { return tabCount > 0 ? page.tabs[static_cast<size_t>(state.tab)].browser : nullptr; };
             Browser* browser = browserOf();
-            const auto browserButton = [](xt::Button* button, float width) { return DrawButton(button, width, false); };
-            // A browser's whole-list buttons sit beside its search, in the room the tabs leave.
-            const float extrasRoom = stripW - t.space.md -
-                                     (names.empty() ? 0.0f : TabStripWidth(names.data(), static_cast<int>(names.size())));
-            const float extrasW = browser ? BrowserExtrasWidth(*browser, extrasRoom) : 0.0f;
-            if (extrasW > 0.0f)
-                stripW -= extrasW + t.space.md;
+            const auto browserButton = [](xt::Button* button, float width, bool tip) {
+                return DrawButton(button, width, false, tip);
+            };
+            // A browser's own controls sit beside its search, in the room the tabs leave.
+            const float headRoom = stripW - t.space.md -
+                                   (names.empty() ? 0.0f : TabStripWidth(names.data(), static_cast<int>(names.size())));
+            const float headW = browser ? BrowserHeadWidth(*browser, headRoom, pageW, searchW) : 0.0f;
+            if (browser)
+                stripW -= headW + t.space.md;
             if (!names.empty())
             {
                 ImGui::BeginGroup();
@@ -771,16 +916,16 @@ namespace xt::novus
                 ImGui::EndGroup();
                 ImGui::SameLine(0.0f, t.space.md);
             }
-            if (extrasW > 0.0f)
+            if (headW > 0.0f)
             {
                 // The strip may have just changed the tab. The room was measured for the old one, so it stays empty
                 // for this frame.
                 const bool same = browser == browserOf();
                 ImGui::BeginGroup();
                 if (same)
-                    DrawBrowserExtras(*browser, extrasRoom, browserButton);
+                    DrawBrowserHead(*browser, headRoom, pageW, searchW, browserButton);
                 else
-                    ImGui::Dummy(ImVec2(extrasW, ControlHeight()));
+                    ImGui::Dummy(ImVec2(headW, ControlHeight()));
                 ImGui::EndGroup();
                 ImGui::SameLine(0.0f, t.space.md);
             }
@@ -796,8 +941,10 @@ namespace xt::novus
                     first == std::string::npos ? std::string() : text.substr(first, text.find_last_not_of(' ') - first + 1);
                 if (trimmed != browser->Query())
                     text = browser->Query();
-                const std::string hint = std::format("Search {} items", browser->CountIn(-1));
-                if (SearchField("##browse", &text, hint.c_str()))
+                const int holds = browser->CountIn(-1);
+                const std::string hint = holds > 0 ? std::format("Search {} items", holds) : std::string("Search");
+                const std::string found = std::format("{} of {}", browser->Shown().size(), browser->CountIn(-1));
+                if (SearchField("##browse", &text, hint.c_str(), found.c_str()))
                     browser->search->Set(text);
             }
             else
@@ -810,9 +957,8 @@ namespace xt::novus
             {
                 const ImVec2 room = ImGui::GetContentRegionAvail();
                 // The picked entry's name is right above its buttons, so they don't repeat it.
-                DrawBrowser(*browser, ImVec2(room.x, std::max(Px(160.0f), room.y)),
-                    [](Feature* row) { DrawRow(row, {}); }, browserButton,
-                    [](const std::vector<Feature*>& rows) { DrawRows(rows); });
+                DrawBrowser(*browser, ImVec2(room.x, std::max(Px(160.0f), room.y)), searchW, browserButton,
+                    {&CellsHeight, &DrawCells});
                 return;
             }
 

@@ -30,6 +30,27 @@ namespace xt
         }
     }
 
+    std::vector<browse::AboutLine> browse::LinesOf(const std::string& about)
+    {
+        // Longer than this, or with punctuation in it, it's a sentence that happens to have a colon.
+        constexpr size_t LongestName = 18;
+        std::vector<AboutLine> lines;
+        for (size_t at = 0; at < about.size();)
+        {
+            const size_t end = std::min(about.find('\n', at), about.size());
+            const std::string line = Trimmed(about.substr(at, end - at));
+            at = end + 1;
+            if (line.empty())
+                continue;
+            const size_t colon = line.find(": ");
+            if (colon != std::string::npos && colon <= LongestName && line.find_first_of(".,;!?") > colon)
+                lines.push_back({Trimmed(line.substr(0, colon)), Trimmed(line.substr(colon + 2))});
+            else
+                lines.push_back({{}, line});
+        }
+        return lines;
+    }
+
     Browser::Browser(std::string id, std::string label, std::string help)
         : Feature(std::move(id), std::move(label), std::move(help))
     {
@@ -86,6 +107,8 @@ namespace xt
     void Browser::Finish()
     {
         using catalog::Make;
+        // An entry has no number for a column past these.
+        columns.resize(std::min(columns.size(), browse::Entry{}.values.size()));
         search = Make<TextField>(Id() + ".search", "Search", "Matches names and kinds.", [this] { return query; },
             [this](std::string text) { query = Trimmed(std::move(text)); });
         search->blank = true;
@@ -111,7 +134,7 @@ namespace xt
         {
             // Max is one step past the highest count.
             const float most = static_cast<float>(std::max(primary.most, 1));
-            amount = Make<Slider>(Id() + ".amount", "Count", "How many to do it to.", 1.0f,
+            amount = Make<Slider>(Id() + ".amount", "Amount", "How many to do it to.", 1.0f,
                 primary.max ? most + 1.0f : most, 1.0f, 1.0f, "");
             amount->saved = false;
             amount->preference = true;
@@ -270,6 +293,11 @@ namespace xt
         return show ? show->Index() - 1 : -1;
     }
 
+    int Browser::CountInState(int state) const
+    {
+        return static_cast<int>(std::ranges::count(entries, state, &browse::Entry::state));
+    }
+
     std::string Browser::Format(int column, float value) const
     {
         if (column < 0 || column >= static_cast<int>(columns.size()))
@@ -316,6 +344,13 @@ namespace xt
     int Browser::SortBy() const
     {
         return sort ? sort->Index() / 2 : 0;
+    }
+
+    const std::string& Browser::SortName() const
+    {
+        static const std::string name = "Name";
+        const int by = SortBy() - 1;
+        return by >= 0 && by < static_cast<int>(columns.size()) ? columns[static_cast<size_t>(by)].name : name;
     }
 
     bool Browser::Descending() const
