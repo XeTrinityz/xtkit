@@ -30,7 +30,7 @@ Each release is tagged, like `v0.1.0`. To move a mod to a newer one:
 
 ```
 git -C external/xtkit fetch --tags
-git -C external/xtkit checkout v0.2.0
+git -C external/xtkit checkout v0.3.0
 git add external/xtkit
 ```
 
