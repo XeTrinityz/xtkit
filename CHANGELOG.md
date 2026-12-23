@@ -11,6 +11,7 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 
 ### Changes
 
+- A click in the menu no longer reaches the game. Its release got through, and some games press their buttons on that alone.
 - `markers::Marker::glyph` draws a marker as a round pin with a glyph, and `spent` greys it out. Markers without one look
   the same as before.
 - The keyboard layout shows eight pages in the left bar before it scrolls, up from seven.

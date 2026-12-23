@@ -185,11 +185,59 @@ namespace xt::input
             return (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || message == WM_INPUT;
         }
 
-        // Button releases still reach the game, so a button held when cursor mode started doesn't stick.
-        bool IsButtonRelease(UINT message)
+        // The buttons whose press reached the game. The game thread only.
+        unsigned gameButtons = 0;
+
+        bool PointerIsMenus()
         {
-            return message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP ||
-                   message == WM_XBUTTONUP;
+            return open && (keyboardMenu ? pointerOn.load() : cursor.load());
+        }
+
+        // Whether this release is the game's. One held when the menu took the mouse is, so it doesn't stick. A click in
+        // the menu isn't, since some games press what is under the mouse on the release alone.
+        bool TakeRelease(UINT message, WPARAM wParam)
+        {
+            const unsigned extra = GET_XBUTTON_WPARAM(wParam) == XBUTTON2 ? 16u : 8u;
+            unsigned button = 0;
+            bool down = false;
+            switch (message)
+            {
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONDBLCLK:
+                down = true;
+                [[fallthrough]];
+            case WM_LBUTTONUP:
+                button = 1;
+                break;
+            case WM_RBUTTONDOWN:
+            case WM_RBUTTONDBLCLK:
+                down = true;
+                [[fallthrough]];
+            case WM_RBUTTONUP:
+                button = 2;
+                break;
+            case WM_MBUTTONDOWN:
+            case WM_MBUTTONDBLCLK:
+                down = true;
+                [[fallthrough]];
+            case WM_MBUTTONUP:
+                button = 4;
+                break;
+            case WM_XBUTTONDOWN:
+            case WM_XBUTTONDBLCLK:
+                down = true;
+                [[fallthrough]];
+            case WM_XBUTTONUP:
+                button = extra;
+                break;
+            default:
+                return false;
+            }
+            const bool held = (gameButtons & button) != 0;
+            gameButtons &= ~button;
+            if (down && !PointerIsMenus())
+                gameButtons |= button;
+            return !down && held;
         }
 
         // Runs on the game thread, the same one that hid the cursor, so the show counter matches.
@@ -415,9 +463,9 @@ namespace xt::input
             const bool taken = (keyDown || keyUp) && keyboard::OnKey(keyboard::Source::Window, static_cast<UINT>(wParam),
                                                          keyDown, (lParam & (1 << 30)) != 0);
             NoteMouse(message, lParam);
+            const bool gameRelease = TakeRelease(message, wParam);
 
-            // The keyboard and mouse menu is ImGui's: it gets every message and the mouse is the menu's. Button releases
-            // still reach the game, so nothing sticks.
+            // The keyboard and mouse menu is ImGui's: it gets every message and the mouse is the menu's.
             if (open && keyboardMenu && pointerOn)
             {
                 {
@@ -433,7 +481,7 @@ namespace xt::input
                 }
                 if (message == WM_INPUT && !rawKey)
                     return DefWindowProcW(hwnd, message, wParam, lParam);
-                if (mouseInput && !IsButtonRelease(message))
+                if (mouseInput && !gameRelease)
                     return 0;
                 if (taken || (message == WM_CHAR && (keyboard::WantsText() || TakenCharacter(wParam))))
                     return 0;
@@ -480,7 +528,7 @@ namespace xt::input
                     Push(Action::Back);
                 else if (message == WM_MOUSEWHEEL)
                     PushWheel(static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA);
-                if (mouseInput && !IsButtonRelease(message))
+                if (mouseInput && !gameRelease)
                     return 0;
             }
 
@@ -663,7 +711,7 @@ namespace xt::input
 
     bool CursorMode()
     {
-        return open && (keyboardMenu ? pointerOn.load() : cursor.load());
+        return PointerIsMenus();
     }
 
     bool UsesKey(UINT key)
