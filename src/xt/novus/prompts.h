@@ -31,12 +31,20 @@ namespace xt::novus::prompts
         Escape,
         // What opens and closes the menu: the open key, or both sticks pressed in.
         Open,
+        // Mouse only. A pad shows nothing for these.
+        LeftClick,
+        RightClick,
+        MiddleClick,
+        DoubleClick,
+        Wheel,
     };
 
     struct Prompt
     {
         Hint hint;
         std::string label;
+        // The one that matters most in the row, which stands out from the rest.
+        bool strong = false;
     };
 
     // Which pad's buttons to show. The device used last, unless Settings pins a pad style.

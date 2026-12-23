@@ -289,6 +289,9 @@ namespace xt
         bool Load(const xt::Stored& value) override;
         // The main thing to do where it sits, like Done or Spawn. Drawn as a filled accent button.
         bool primary = false;
+        // For one that opens something outside the menu, like a web page: the glyph it leads with, by name. The keyboard
+        // and mouse layout gives it a wide button with its help on it.
+        std::string link;
         // What it does can't be undone, like a reset. Its button and its question are red. Anything else that asks
         // first stays in the accent.
         bool danger = false;

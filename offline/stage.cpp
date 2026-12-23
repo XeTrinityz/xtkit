@@ -16,6 +16,7 @@
 #include "xt/features/catalog.h"
 #include "xt/novus/anim.h"
 #include "xt/novus/chrome.h"
+#include "xt/novus/color.h"
 #include "xt/novus/notify.h"
 #include "xt/novus/pad.h"
 #include "xt/novus/shell.h"
@@ -34,7 +35,9 @@ namespace offline::stage
     bool open = true;
     ImVec2 mouse = Nowhere;
     bool button = false;
+    bool rightButton = false;
     float frameTime = 1.0f / 60.0f;
+    float opacity = 1.0f;
     input::Device pad = input::Device::Xbox;
     std::function<void()> eachFrame;
     ImRect toasts;
@@ -74,6 +77,7 @@ namespace offline::stage
             io.DeltaTime = frameTime;
             io.AddMousePosEvent(mouse.x, mouse.y);
             io.AddMouseButtonEvent(0, button);
+            io.AddMouseButtonEvent(1, rightButton);
             ImGui::NewFrame();
             for (const auto& page : catalog::Pages())
                 for (const auto& tab : page.tabs)
@@ -174,6 +178,10 @@ namespace offline::stage
             backdrop = Backdrop(backdropKind, width, height);
         Picture picture = backdrop;
         Step();
+        if (opacity < 1.0f)
+            for (ImDrawList* list : ImGui::GetDrawData()->CmdLists)
+                for (ImDrawVert& vertex : list->VtxBuffer)
+                    vertex.col = novus::Col::Alpha(vertex.col, opacity);
         Rasterise(ImGui::GetDrawData(), picture);
         const auto file = outDir / (name + ".png");
         if (Save(picture, file))
@@ -249,6 +257,16 @@ namespace offline::stage
         mouse = at;
         Steps(3);
         Click();
+    }
+
+    void RightClickAt(ImVec2 at)
+    {
+        mouse = at;
+        Steps(3);
+        rightButton = true;
+        Steps(2);
+        rightButton = false;
+        Steps(2);
     }
 
     void Drag(ImVec2 from, ImVec2 to)

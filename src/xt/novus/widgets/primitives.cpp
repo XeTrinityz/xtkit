@@ -557,6 +557,69 @@ void FadeOut(ImDrawList* dl, int firstVertex, ImVec2 from, ImVec2 to) {
     }
 }
 
+namespace {
+
+// Splits a triangle that crosses any of `ys`, and adds what comes of it to the end of the list's
+// indices.
+void CutTriangle(ImDrawList* dl, unsigned base, ImDrawIdx a, ImDrawIdx b, ImDrawIdx c, const float* ys,
+                 int count) {
+    ImDrawIdx at[3] = {a, b, c};
+    const auto y = [&](int i) { return dl->VtxBuffer[static_cast<int>(base + at[i])].pos.y; };
+    for (; count > 0; ++ys, --count) {
+        const float line = *ys;
+        if (std::min({y(0), y(1), y(2)}) > line - 0.01f || std::max({y(0), y(1), y(2)}) < line + 0.01f) continue;
+        // The indices are 16 bit. A list that's out of them keeps the triangle whole.
+        const unsigned next = static_cast<unsigned>(dl->VtxBuffer.Size) - base;
+        if (next + 2 > static_cast<ImDrawIdx>(~0)) break;
+
+        // One corner is alone on its side. Turn the triangle until it comes first.
+        const bool above[3] = {y(0) < line, y(1) < line, y(2) < line};
+        const int lone = above[1] == above[2] ? 0 : above[0] == above[2] ? 1 : 2;
+        std::rotate(at, at + lone, at + 3);
+        for (int i = 1; i < 3; ++i) {
+            const ImDrawVert from = dl->VtxBuffer[static_cast<int>(base + at[0])];
+            const ImDrawVert to = dl->VtxBuffer[static_cast<int>(base + at[i])];
+            const float k = (line - from.pos.y) / (to.pos.y - from.pos.y);
+            ImDrawVert v;
+            v.pos = ImVec2(from.pos.x + (to.pos.x - from.pos.x) * k, line);
+            v.uv = ImVec2(from.uv.x + (to.uv.x - from.uv.x) * k, from.uv.y + (to.uv.y - from.uv.y) * k);
+            v.col = Col::Mix(from.col, to.col, k);
+            dl->VtxBuffer.push_back(v);
+        }
+        const ImDrawIdx p = static_cast<ImDrawIdx>(next), q = static_cast<ImDrawIdx>(next + 1);
+        CutTriangle(dl, base, at[0], p, q, ys + 1, count - 1);
+        CutTriangle(dl, base, p, at[1], at[2], ys + 1, count - 1);
+        CutTriangle(dl, base, p, at[2], q, ys + 1, count - 1);
+        return;
+    }
+    for (const ImDrawIdx i : at) dl->IdxBuffer.push_back(i);
+}
+
+}  // namespace
+
+void FadeBelow(ImDrawList* dl, float from, float to) {
+    if (!dl || to <= from) return;
+
+    const float ys[] = {from, to};
+    ImVector<ImDrawIdx> whole;
+    whole.swap(dl->IdxBuffer);
+    dl->IdxBuffer.reserve(whole.Size + whole.Size / 8);
+    for (ImDrawCmd& cmd : dl->CmdBuffer) {
+        const int first = static_cast<int>(cmd.IdxOffset);
+        const int start = dl->IdxBuffer.Size;
+        for (int i = first; i + 2 < first + static_cast<int>(cmd.ElemCount); i += 3)
+            CutTriangle(dl, cmd.VtxOffset, whole[i], whole[i + 1], whole[i + 2], ys, 2);
+        cmd.IdxOffset = static_cast<unsigned>(start);
+        cmd.ElemCount = static_cast<unsigned>(dl->IdxBuffer.Size - start);
+    }
+    // Where the list goes on writing.
+    dl->_VtxCurrentIdx = static_cast<unsigned>(dl->VtxBuffer.Size) - dl->_CmdHeader.VtxOffset;
+    dl->_VtxWritePtr = dl->VtxBuffer.Data + dl->VtxBuffer.Size;
+    dl->_IdxWritePtr = dl->IdxBuffer.Data + dl->IdxBuffer.Size;
+
+    FadeOut(dl, 0, ImVec2(0.f, from), ImVec2(0.f, to));
+}
+
 int DimBegin() { return ImGui::GetWindowDrawList()->VtxBuffer.Size; }
 
 void DimEnd(int firstVertex, float alpha) {

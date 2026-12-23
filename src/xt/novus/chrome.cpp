@@ -23,6 +23,7 @@ struct OpenPanel {
 };
 
 std::vector<OpenPanel> g_panelStack;
+TitlebarState g_titlebar;
 
 // How far each movable panel has been dragged from its home, by window id. The
 // panel is placed from this every frame, so it follows a resolution change.
@@ -78,6 +79,8 @@ constexpr float kShellMinHRef = 300.f;
 }  // namespace
 
 float TitlebarHeight() { return Px(kTitlebarRef); }
+
+const TitlebarState& Titlebar() { return g_titlebar; }
 
 ImVec2 DefaultPanelSize() {
     const ImVec2 vp = ImGui::GetIO().DisplaySize;
@@ -225,13 +228,16 @@ float DrawTitlebar(ImDrawList* dl, ImVec2 min, ImVec2 max, const char* title, bo
                                  t.color.ink, title, titleRoom, TextWeight::Semibold);
     }
 
+    g_titlebar = {x + used, false};
+
     // The caption rides after the title on the same baseline, in faint text.
     // On its own line it would double the bar height for four words.
     if (flags.caption && *flags.caption) {
         const float capX = x + used + t.space.md;
         const float room = itemsLeft - t.space.md - capX;
         if (room > Px(30.f)) {
-            DrawStringClipped(dl, t.type.small, ImVec2(capX, cy - t.type.small * 0.5f),
+            g_titlebar.titleEnd =
+                capX + DrawStringClipped(dl, t.type.small, ImVec2(capX, TextTopForCentre(t.type.small, cy)),
                               t.color.inkFaint, flags.caption, room);
         }
     }
@@ -263,6 +269,7 @@ float DrawTitlebar(ImDrawList* dl, ImVec2 min, ImVec2 max, const char* title, bo
                       offset.x, offset.y);
         }
         if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        g_titlebar.hovered = hovered;
     }
 
     // The hairline where the chrome ends and the page begins.

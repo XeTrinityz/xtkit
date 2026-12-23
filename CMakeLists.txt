@@ -22,6 +22,7 @@ add_library(xtkit STATIC
     src/xt/novus/chrome.cpp
     src/xt/novus/focus.cpp
     src/xt/novus/icons.cpp
+    src/xt/novus/legend.cpp
     src/xt/novus/look.cpp
     src/xt/novus/menu.cpp
     src/xt/novus/notify.cpp
@@ -29,6 +30,7 @@ add_library(xtkit STATIC
     src/xt/novus/panels/common.cpp
     src/xt/novus/prompts.cpp
     src/xt/novus/shell.cpp
+    src/xt/novus/stroke.cpp
     src/xt/novus/support.cpp
     src/xt/novus/theme.cpp
     src/xt/novus/widgets/containers.cpp

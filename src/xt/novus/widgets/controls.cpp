@@ -87,6 +87,19 @@ bool g_rowActionPressed = false;
 float g_rowActionSince = -1.f;
 bool g_rowActionFailed = false;
 bool g_rowActionBusy = false;
+// Whether the next row is on. See RowLit.
+bool g_rowLit = false;
+// Whether the next row shares its line, and the least height it takes there. See RowPaired.
+bool g_rowPaired = false;
+float g_rowLeast = 0.f;
+// How tall the last row is by itself. See RowNaturalHeight.
+float g_rowNatural = 0.f;
+// Whether the rows being drawn are off their default, and whether one's arrow was pressed. See
+// RowResetBegin.
+bool g_rowOff = false;
+bool g_rowResetPressed = false;
+// What of the last row the pointer is on. See RowPartPointed.
+RowPart g_rowPart = RowPart::Rest;
 // See ButtonBusy and SliderTyped.
 bool g_buttonBusy = false;
 const char* g_sliderSeed = nullptr;
@@ -185,6 +198,15 @@ bool BeginRow(const char* label, float height, float controlWidth, Row& out,
     const Theme& t = T();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     g_rowFocused = false;
+    const bool lit = g_rowLit;
+    const bool paired = g_rowPaired;
+    const float natural = height;
+    height = std::max(height, g_rowLeast);
+    g_rowLit = false;
+    g_rowPaired = false;
+    g_rowLeast = 0.f;
+    g_rowNatural = natural;
+    g_rowPart = RowPart::Rest;
     if (w->SkipItems) return false;
 
     out.id = w->GetID(label);
@@ -196,7 +218,9 @@ bool BeginRow(const char* label, float height, float controlWidth, Row& out,
     // NoteTrailingGap.
     ImGui::ItemSize(ImVec2(size.x, height + RowGapExtra()));
     NoteTrailingGap(t.space.md);
-    g_rowFocused = focus::Item(out.id, out.bb.Min, out.bb.Max, focus::Kind::Value);
+    // A switch beside another row leaves Left and Right to the ring, which moves between the two.
+    g_rowFocused = focus::Item(out.id, out.bb.Min, out.bb.Max,
+                               clickableRow && paired ? focus::Kind::Body : focus::Kind::Value);
     if (!ImGui::ItemAdd(out.bb, out.id)) return false;
 
     if (clickableRow) {
@@ -216,9 +240,25 @@ bool BeginRow(const char* label, float height, float controlWidth, Row& out,
     out.dl = w->DrawList;
 
     const float e = Ease::OutCubic(out.hoverT);
-    out.dl->AddRectFilled(out.bb.Min, out.bb.Max, Col::White(0.035f + e * 0.025f), t.radius.md);
-    out.dl->AddRect(out.bb.Min, out.bb.Max, Col::Mix(t.color.strokeSoft, t.color.stroke, e),
+    const float litT = Ease::OutCubic(Anim::ToSnapFirst(SubId(out.id, 60), lit ? 1.f : 0.f, t.motion.base));
+    const float heldT = Anim::To(SubId(out.id, 61), out.held ? 1.f : 0.f, t.motion.fast);
+    // One that's on is lit from its name towards its control.
+    const ImU32 calm = Col::White(0.035f + e * 0.035f + heldT * (0.025f - 0.07f));
+    const ImU32 left = Col::Mix(calm, Col::Alpha(t.color.accent, 0.10f + e * 0.04f), litT);
+    const ImU32 right = Col::Mix(calm, Col::Alpha(t.color.accent, 0.045f + e * 0.03f), litT);
+    const int first = out.dl->VtxBuffer.Size;
+    out.dl->AddRectFilled(out.bb.Min, out.bb.Max, left, t.radius.md);
+    if (litT > 0.f)
+        GradientPaint(out.dl, first, out.bb.Min, ImVec2(out.bb.Max.x, out.bb.Min.y), left, right);
+    out.dl->AddRect(out.bb.Min, out.bb.Max,
+                    Col::Mix(Col::Mix(t.color.strokeSoft, Col::White(0.14f), e),
+                             Col::Alpha(t.color.accent, 0.30f + e * 0.14f), litT),
                     t.radius.md, 0, 1.f);
+
+    // A row stretched to the one beside it keeps what it holds together in its middle.
+    const float slack = std::round((height - natural) * 0.5f);
+    out.bb.Min.y += slack;
+    out.bb.Max.y = out.bb.Min.y + natural;
 
     out.controlLeft = out.bb.Max.x - controlWidth - t.space.lg;
     return true;
@@ -233,13 +273,43 @@ bool SubControl(const ImRect& bb, ImGuiID id, bool* hovered, bool* held,
     return ImGui::ButtonBehavior(bb, id, hovered, held, flags);
 }
 
+// What the arrow after a row's name takes, gap included.
+float ResetRoom() { return T().space.xs + Px(20.f); }
+
+// The arrow that puts a row back to its default, right after a name that ends at `x`. True when
+// it was pressed. Only there to press while `off`, so one that fades can't eat a click.
+bool DrawReset(ImDrawList* dl, ImGuiID id, float x, float cy, bool off) {
+    const Theme& t = T();
+    const float showT = Ease::OutCubic(Anim::To(SubId(id, 12), off ? 1.f : 0.f, t.motion.fast));
+    if (showT <= 0.01f) return false;
+    const float half = Px(10.f);
+    const ImVec2 c(x + t.space.xs + half, cy);
+    const ImRect box(c - ImVec2(half, half), c + ImVec2(half, half));
+    bool hovered = false, held = false, pressed = false;
+    if (off) {
+        pressed = SubControl(box, SubId(id, 13), &hovered, &held, ImGuiButtonFlags_MouseButtonLeft);
+        if (hovered) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            g_rowPart = RowPart::Reset;
+        }
+    }
+    const float hoverT =
+        Ease::OutCubic(Anim::To(SubId(id, 14), hovered ? 1.f : 0.f, t.motion.fast));
+    dl->AddRectFilled(box.Min, box.Max, Col::White(0.08f * hoverT), Px(6.f));
+    DrawIconRef(dl, icons::Refresh, c, Px(13.f),
+                Col::Alpha(Col::Mix(t.color.inkFaint, t.color.ink, hoverT), showT), 1.1f);
+    return pressed;
+}
+
 // Draw a row label, clipped so it can never run underneath its own control.
-// A locked row puts its label at the top with the lock line under it.
-void RowLabel(const Row& r, const char* label, float activeT) {
+// A locked row puts its label at the top with the lock line under it. `off` ends it with the
+// arrow, and true comes back when that was pressed.
+bool RowLabel(const Row& r, const char* label, bool off = false) {
     const Theme& t = T();
     const float left = r.bb.Min.x + t.space.lg;
     const float x = left + RowIconRoom(t.type.h2);
     const float limit = std::max(r.controlLeft - x - t.space.sm, Px(24.f));
+    const float nameLimit = off ? std::max(limit - ResetRoom(), Px(24.f)) : limit;
 
     // TrLabel cuts the "##id" suffix before the clip measures it.
     const std::string visible = TrLabel(label);
@@ -251,23 +321,25 @@ void RowLabel(const Row& r, const char* label, float activeT) {
         DrawLockLine(r.dl, ImVec2(x, top + t.type.h2 * 1.4f + t.space.xs), limit);
         MarkLockDim(r.dl);
         DrawRowIcon(r.dl, ImVec2(left, r.bb.GetCenter().y), t.type.h2, t.color.inkFaint);
-        return;
+        return false;
     }
 
     const float cy = r.bb.GetCenter().y;
-    const ImU32 ink = Col::Mix(t.color.inkMute, t.color.ink, std::max(activeT, 0.55f));
+    const ImU32 ink = t.color.ink;
     DrawRowIcon(r.dl, ImVec2(left, cy), t.type.h2, ink);
     if (r.help) {
         // Top-aligned with the help under it, the way Toggle lays out its description.
         const float top = r.bb.Min.y + t.space.md;
-        DrawStringClipped(r.dl, t.type.h2, ImVec2(x, top), ink, visible.c_str(), limit,
-                          TextWeight::Medium);
+        const float used = DrawStringClipped(r.dl, t.type.h2, ImVec2(x, top), ink, visible.c_str(),
+                                             nameLimit, TextWeight::Medium);
         WrappedText(r.dl, r.help, t.type.small, ImVec2(x, top + t.type.h2 * 1.4f + t.space.xs),
                     limit, t.color.inkFaint, TextWeight::Regular, kDescLeading);
-        return;
+        return DrawReset(r.dl, r.id, x + used, top + t.type.h2 * 0.5f, off);
     }
-    DrawStringClipped(r.dl, t.type.h2, ImVec2(x, TextTopForCentre(t.type.h2, cy, TextWeight::Medium)),
-                      ink, visible.c_str(), limit, TextWeight::Medium);
+    const float used = DrawStringClipped(
+        r.dl, t.type.h2, ImVec2(x, TextTopForCentre(t.type.h2, cy, TextWeight::Medium)), ink,
+        visible.c_str(), nameLimit, TextWeight::Medium);
+    return DrawReset(r.dl, r.id, x + used, cy, off);
 }
 
 // How long a press shows on what was pressed.
@@ -280,6 +352,32 @@ void DrawPressPulse(ImDrawList* dl, ImVec2 min, ImVec2 max, float since, bool fa
     dl->AddRectFilled(min, max, Col::White(0.16f * k), t.radius.md);
     dl->AddRect(min, max, Col::Alpha(failed ? t.color.warn : t.color.accent, 0.9f * k), t.radius.md, 0,
                 1.f + Px(0.6f));
+}
+
+// The lit line along a plate's top, inset from the corners.
+void DrawLitEdge(ImDrawList* dl, ImVec2 min, ImVec2 max, float white) {
+    const float inset = T().radius.md * 0.8f;
+    if (max.x - min.x > inset * 2.f)
+        dl->AddLine(ImVec2(min.x + inset, min.y + 1.f), ImVec2(max.x - inset, min.y + 1.f),
+                    Col::White(white), 1.f);
+}
+
+// What the main action sits on, in a button and at the end of a row.
+void DrawPrimaryPlate(ImDrawList* dl, ImVec2 min, ImVec2 max, float hoverT) {
+    const Theme& t = T();
+    GradientRect(dl, min, max, Col::Lighten(t.color.accent, hoverT * 0.12f),
+                 Col::Lighten(t.color.accentDeep, hoverT * 0.12f), t.radius.md);
+    DrawLitEdge(dl, min, max, 0.45f);
+}
+
+// What a plain button and a link sit on. Held it goes flat.
+void DrawPlainPlate(ImDrawList* dl, ImVec2 min, ImVec2 max, float hoverT, float heldT) {
+    const float radius = T().radius.md;
+    const ImU32 held = Col::White(0.05f);
+    GradientRect(dl, min, max, Col::Mix(Col::White(0.085f + 0.045f * hoverT), held, heldT),
+                 Col::Mix(Col::White(0.045f + 0.03f * hoverT), held, heldT), radius);
+    dl->AddRect(min, max, Col::White(0.10f + 0.06f * hoverT * (1.f - heldT)), radius, 0, 1.f);
+    DrawLitEdge(dl, min, max, 0.09f * (1.f - heldT));
 }
 
 // The button a row ends with, centred on `cy`. Enter on the row presses it too, so the row
@@ -297,40 +395,55 @@ void DrawRowAction(const Row& r, float cy) {
                          !g_rowActionBusy;
     g_rowActionPressed = g_rowActionPressed || pressed;
 
-    // In the accent, since it's the one thing on the row that acts.
+    // Filled like a primary button, since it's the one thing on the row that acts.
     const float hoverT =
         Ease::OutCubic(Anim::To(SubId(r.id, 91), hovered ? 1.f : 0.f, t.motion.fast));
     const ImVec2 inset(held ? Px(1.f) : 0.f, held ? Px(1.f) : 0.f);
-    r.dl->AddRectFilled(bb.Min + inset, bb.Max - inset,
-                        Col::Alpha(t.color.accent, 0.14f + 0.12f * hoverT), t.radius.md);
-    r.dl->AddRect(bb.Min + inset, bb.Max - inset, Col::Alpha(t.color.accent, 0.35f + 0.35f * hoverT),
-                  t.radius.md, 0, 1.f);
+    DrawPrimaryPlate(r.dl, bb.Min + inset, bb.Max - inset, hoverT);
     if (g_rowActionBusy)
-        DrawSpinner(r.dl, bb.GetCenter(), side * 0.25f);
+        DrawSpinner(r.dl, bb.GetCenter(), side * 0.25f, t.color.onAccent);
     else
-        DrawIconRef(r.dl, g_rowAction, bb.GetCenter(), side * 0.5f,
-                    Col::Mix(t.color.accent, t.color.ink, hoverT), 1.1f);
+        DrawIconRef(r.dl, g_rowAction, bb.GetCenter(), side * 0.5f, t.color.onAccent, 1.1f);
     DrawPressPulse(r.dl, bb.Min, bb.Max, g_rowActionSince, g_rowActionFailed);
 
     if (hovered) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        g_rowPart = RowPart::Action;
         if (g_rowActionTip) Tooltip(g_rowActionTip);
     }
 }
 
-// Field chrome for NumberField, Dropdown and TextField. A low white wash, not
+// Field chrome for Dropdown and TextField. A low white wash, not
 // `well`, since near-black in a glass card reads as a hole. The border takes the
 // accent with focus.
 void DrawField(ImDrawList* dl, ImRect box, float focusT, float hoverT) {
     const Theme& t = T();
-    dl->AddRectFilled(box.Min, box.Max, Col::White(0.04f + hoverT * 0.02f), t.radius.md);
+    dl->AddRectFilled(box.Min, box.Max, Col::White(0.04f + hoverT * 0.03f), t.radius.md);
     dl->AddRect(box.Min, box.Max,
-                Col::Mix(Col::Mix(t.color.strokeSoft, t.color.stroke, hoverT),
+                Col::Mix(Col::Mix(t.color.strokeSoft, Col::White(0.16f), hoverT),
                          Col::Alpha(t.color.accent, 0.85f), focusT),
                 t.radius.md, 0, 1.f + focusT * Px(0.6f));
 }
 
+// The box a number sits in, at rest too, so it reads as something to click and type in.
+void DrawValueBox(ImDrawList* dl, const ImRect& box, float hoverT, bool editing) {
+    const Theme& t = T();
+    dl->AddRectFilled(box.Min, box.Max,
+                      editing ? Col::Alpha(t.color.accent, 0.10f) : Col::White(0.04f + 0.04f * hoverT),
+                      t.radius.sm);
+    dl->AddRect(box.Min, box.Max,
+                editing ? Col::Alpha(t.color.accent, 0.85f)
+                        : Col::Mix(t.color.strokeSoft, Col::White(0.18f), hoverT),
+                t.radius.sm, 0, 1.f);
+}
+
 }  // namespace
+
+void DrawPicked(ImDrawList* dl, ImVec2 min, ImVec2 max, float radius) {
+    const Theme& t = T();
+    dl->AddRectFilled(min, max, t.color.accentWash, radius);
+    dl->AddRect(min, max, Col::Alpha(t.color.accent, 0.55f), radius, 0, 1.f);
+}
 
 // Button
 namespace {
@@ -417,50 +530,31 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, con
 
     // Only Primary uses the accent, so the primary action stands out without
     // being bigger.
-    ImU32 fillTop = 0, fillBottom = 0, outline = 0, labelCol = 0;
-    bool hasOutline = false;
+    ImU32 labelCol = 0;
+    // A value is only read, so it's quieter than the name.
+    ImU32 valueCol = t.color.inkMute;
     switch (style) {
         case ButtonStyle::Primary:
-            fillTop = Col::Lighten(t.color.accent, hoverT * 0.12f);
-            fillBottom = Col::Lighten(t.color.accentDeep, hoverT * 0.12f);
+            DrawPrimaryPlate(dl, min, max, hoverT);
             // onAccent so a theme can change the accent and keep label contrast.
             labelCol = t.color.onAccent;
+            valueCol = Col::Alpha(labelCol, 0.7f);
             break;
         case ButtonStyle::Danger:
-            fillTop = fillBottom = Col::Alpha(t.color.danger, 0.10f + 0.10f * hoverT);
-            outline = Col::Alpha(t.color.danger, 0.28f);
-            hasOutline = true;
-            labelCol = Col::Mix(t.color.danger, Col::White(), 0.25f + 0.25f * hoverT);
+            GradientRect(dl, min, max, Col::Alpha(t.color.danger, 0.15f + 0.09f * hoverT),
+                         Col::Alpha(t.color.danger, 0.09f + 0.07f * hoverT), t.radius.md);
+            dl->AddRect(min, max, Col::Alpha(t.color.danger, 0.34f + 0.16f * hoverT), t.radius.md, 0, 1.f);
+            labelCol = Col::Mix(t.color.danger, Col::White(), 0.45f + 0.27f * hoverT);
+            valueCol = Col::Alpha(labelCol, 0.7f);
             break;
         case ButtonStyle::Ghost:
-            fillTop = fillBottom = Col::White(hoverT * 0.05f);
+            dl->AddRectFilled(min, max, Col::White(hoverT * 0.05f), t.radius.md);
             labelCol = Col::Mix(t.color.inkFaint, t.color.ink, hoverT);
             break;
-        case ButtonStyle::Subtle:
-            // Quieter than Secondary by dropping the border, not by going
-            // darker. Same reason as DrawField.
-            fillTop = fillBottom = Col::White(0.035f + 0.045f * hoverT);
-            labelCol = Col::Mix(t.color.inkMute, t.color.ink, hoverT);
+        default:  // Secondary and Subtle
+            DrawPlainPlate(dl, min, max, hoverT, pressT);
+            labelCol = Col::Mix(t.color.inkMute, t.color.ink, 0.6f + 0.4f * hoverT);
             break;
-        default:  // Secondary
-            fillTop = fillBottom = Col::White(0.05f + 0.04f * hoverT);
-            outline = Col::Mix(t.color.strokeSoft, t.color.stroke, hoverT);
-            hasOutline = true;
-            labelCol = Col::Mix(t.color.inkMute, t.color.ink, hoverT);
-            break;
-    }
-
-    GradientRect(dl, min, max, fillTop, fillBottom, t.radius.md);
-    if (hasOutline) {
-        dl->AddRect(min, max, outline, t.radius.md, 0, 1.f);
-    }
-    if (style == ButtonStyle::Primary) {
-        // Lit top edge, brighter on the primary button than on other surfaces.
-        const float hi = t.radius.md * 0.8f;
-        if (max.x - min.x > hi * 2.f) {
-            dl->AddLine(ImVec2(min.x + hi, min.y + 1.f), ImVec2(max.x - hi, min.y + 1.f),
-                        Col::White(0.45f), 1.f);
-        }
     }
 
     // Clipped, since a stretched button in a grid can be narrower than its text.
@@ -468,7 +562,8 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, con
     // loses a hair of float precision, and the corners are inset while held.
     // Either one can truncate a label that fits exactly.
     // The label comes first. A value only shows when both fit whole.
-    const float valueNeeds = value && *value ? ButtonLabelWidth(value) : 0.f;
+    const float valueNeeds =
+        value && *value ? MeasureText(labelSize, value, nullptr, TextWeight::Medium).x : 0.f;
     const bool valued = valueNeeds > 0.f &&
                         textW + labelGlyph + iconGap + valueNeeds + t.space.md + Px(16.f) * 2.f <= actual.x;
     const float valueW = valued ? valueNeeds : 0.f;
@@ -497,10 +592,54 @@ bool Button(const char* label, ButtonStyle style, ImVec2 size, IconRef icon, con
     const float textTop = TextTopForCentre(labelSize, cy, TextWeight::Semibold);
     DrawStringClipped(dl, labelSize, ImVec2(x, textTop), labelCol, text, labelRoom, TextWeight::Semibold);
     if (valued && !busy) {
-        DrawStringClipped(dl, labelSize, ImVec2(max.x - Px(16.f) - valueW, textTop), Col::Alpha(labelCol, 0.7f), value,
-                          valueW, TextWeight::Semibold);
+        DrawStringClipped(dl, labelSize,
+                          ImVec2(max.x - Px(16.f) - valueW, TextTopForCentre(labelSize, cy, TextWeight::Medium)),
+                          valueCol, value, valueW, TextWeight::Medium);
     }
 
+    return pressed;
+}
+
+bool LinkButton(const char* label, const char* help, IconRef icon) {
+    const Theme& t = T();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    g_rowFocused = false;
+    if (w->SkipItems) return false;
+
+    const ImGuiID id = w->GetID(label);
+    const ImVec2 size(ImGui::GetContentRegionAvail().x, Px(54.f));
+    const ImRect bb(w->DC.CursorPos, w->DC.CursorPos + size);
+    ImGui::ItemSize(size);
+    g_rowFocused = focus::Item(id, bb.Min, bb.Max, focus::Kind::Body);
+    if (!ImGui::ItemAdd(bb, id)) return false;
+
+    bool hovered = false, held = false;
+    const bool pressed = ImGui::ButtonBehavior(bb, id, &hovered, &held) || focus::Pressed(id);
+    const float hoverT = Ease::OutCubic(Anim::To(SubId(id, 0), hovered ? 1.f : 0.f, t.motion.fast));
+    const float pressT = Anim::To(SubId(id, 1), held ? 1.f : 0.f, t.motion.fast);
+    const ImVec2 inset(pressT * Px(1.f), pressT * Px(1.f));
+
+    ImDrawList* dl = w->DrawList;
+    DrawPlainPlate(dl, bb.Min + inset, bb.Max - inset, hoverT, pressT);
+
+    const float cy = bb.GetCenter().y;
+    const float glyph = Px(18.f);
+    const float arrow = Px(15.f);
+    DrawIconRef(dl, icon, ImVec2(bb.Min.x + t.space.lg + glyph * 0.5f, cy), glyph,
+                Col::Mix(t.color.inkMute, t.color.ink, hoverT));
+    DrawIconRef(dl, IconRef(Icon::ArrowRight), ImVec2(bb.Max.x - t.space.lg - arrow * 0.5f, cy), arrow,
+                Col::Mix(t.color.inkFaint, t.color.accent, hoverT), 1.1f);
+
+    const float x = bb.Min.x + t.space.lg + glyph + t.space.md;
+    const float room = std::max(bb.Max.x - t.space.lg - arrow - t.space.md - x, Px(24.f));
+    const std::string visible = TrLabel(label);
+    const bool helped = help && *help;
+    const float labelY = helped ? cy - Px(9.5f) : cy;
+    DrawStringClipped(dl, t.type.body, ImVec2(x, TextTopForCentre(t.type.body, labelY, TextWeight::Semibold)),
+                      t.color.ink, visible.c_str(), room, TextWeight::Semibold);
+    if (helped)
+        DrawStringClipped(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, cy + Px(9.5f))),
+                          t.color.inkFaint, Tr(help), room);
     return pressed;
 }
 
@@ -674,6 +813,7 @@ bool Toggle(const char* label, bool* value, const char* description, bool* expan
         const float openT = Ease::OutCubic(
             Anim::ToSnapFirst(SubId(r.id, 2), *expanded ? 1.f : 0.f, t.motion.base));
         const bool over = r.hovered && ImGui::IsMouseHoveringRect(chev.Min, chev.Max);
+        if (over) g_rowPart = RowPart::Caret;
 
         const ImVec2 cc = chev.GetCenter();
         const float a = chevW * 0.26f;
@@ -687,7 +827,7 @@ bool Toggle(const char* label, bool* value, const char* description, bool* expan
                          0, Px(1.6f));
     }
 
-    DrawSwitch(r.dl, tp, tmax, on, slide);
+    DrawSwitch(r.dl, tp, tmax, on, slide, r.hoverT);
 
     return changed;
 }
@@ -774,20 +914,22 @@ bool DisclosureRow(const char* label, bool* open, const char* description, const
 // The switch itself, shared by the settings row and the list-row switch.
 // Off and on differ in surface, not just hue, so the state reads without seeing
 // the accent colour.
-void DrawSwitch(ImDrawList* dl, ImVec2 min, ImVec2 max, float on, float slide) {
+void DrawSwitch(ImDrawList* dl, ImVec2 min, ImVec2 max, float on, float slide, float hover) {
     const Theme& t = T();
     const float trackW = max.x - min.x;
     const float trackH = max.y - min.y;
     if (trackW <= 0.f || trackH <= 0.f) return;
 
     {
-        const ImU32 from = Col::Mix(Col::White(0.10f), t.color.accent, on);
-        const ImU32 to = Col::Mix(Col::White(0.10f), t.color.accentDeep, on);
+        const ImU32 off = Col::White(0.08f + 0.05f * hover);
+        const ImU32 from = Col::Mix(off, Col::Lighten(t.color.accent, 0.12f * hover), on);
+        const ImU32 to = Col::Mix(off, Col::Lighten(t.color.accentDeep, 0.12f * hover), on);
         const int first = dl->VtxBuffer.Size;
         dl->AddRectFilled(min, max, from, trackH * 0.5f);
         GradientPaint(dl, first, min, max, from, to);
     }
-    dl->AddRect(min, max, Col::Mix(t.color.strokeSoft, Col::Alpha(t.color.accent, 0.55f), on),
+    dl->AddRect(min, max,
+                Col::Mix(Col::White(0.12f + 0.08f * hover), Col::Alpha(t.color.accent, 0.55f), on),
                 trackH * 0.5f, 0, 1.f);
 
     // Padding scales with the track so a small switch keeps its proportions.
@@ -797,7 +939,8 @@ void DrawSwitch(ImDrawList* dl, ImVec2 min, ImVec2 max, float on, float slide) {
     const ImVec2 knob(knobX, min.y + trackH * 0.5f);
 
     dl->AddCircleFilled(ImVec2(knob.x, knob.y + Px(2.f)), knobR, Col::Alpha(t.color.shade, 0.55f));
-    dl->AddCircleFilled(knob, knobR, Col::White());
+    dl->AddCircleFilled(knob, knobR,
+                        Col::Mix(Col::Lighten(t.color.inkMute, 0.55f * hover), Col::White(), on));
 }
 
 // Sliders
@@ -842,16 +985,16 @@ bool DrawNumberEdit(ImGuiID id, const ImRect& box, float* value, float lo, float
     const Theme& t = T();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
 
-    DrawField(w->DrawList, box, 1.f, 1.f);
+    DrawValueBox(w->DrawList, box, 1.f, true);
 
     // Aligned like the readout it replaces (0.5 centred, 1 right) so the number
     // doesn't jump when clicked. InputText has no alignment, so it is done with
     // left padding solved from the text each frame.
-    // Measured with the Medium font that draws it. Fonts::At defaults to Regular.
-    ImFont* font = render::Fonts::At(size, render::Weight::Medium);
+    // Measured with the SemiBold font that draws it. Fonts::At defaults to Regular.
+    ImFont* font = render::Fonts::At(size, render::Weight::SemiBold);
     const float px = FontPixels(size);
     const float textW = font ? font->CalcTextSizeA(px, FLT_MAX, 0.f, g_editBuf).x
-                             : MeasureText(size, g_editBuf, nullptr, TextWeight::Medium).x;
+                             : MeasureText(size, g_editBuf, nullptr, TextWeight::Semibold).x;
 
     // Inset on both ends. It also leaves room for the caret, or InputText would
     // scroll the text sideways to keep it visible.
@@ -927,13 +1070,16 @@ bool DrawNumberEdit(ImGuiID id, const ImRect& box, float* value, float lo, float
     return true;
 }
 
+// The most a slider's knob hangs past either end of its track.
+float KnobRoom() { return Px(8.5f); }
+
 // A slider's track and knob from `tp`, dragged and drawn, in a row or line `bb` high. Returns true
 // when the pointer moved the value.
 bool SliderTrack(ImDrawList* dl, ImGuiID id, ImVec2 tp, float trackW, const ImRect& bb, float* value,
                  float lo, float hi, bool integral, float step, const float* def) {
     const Theme& t = T();
     // The grab rect is the full row height. The track alone is too thin to hit.
-    const ImRect grab(ImVec2(tp.x - Px(6.f), bb.Min.y), ImVec2(tp.x + trackW + Px(6.f), bb.Max.y));
+    const ImRect grab(ImVec2(tp.x - KnobRoom(), bb.Min.y), ImVec2(tp.x + trackW + KnobRoom(), bb.Max.y));
 
     bool hovered = false, held = false;
     SubControl(grab, SubId(id, 3), &hovered, &held, ImGuiButtonFlags_MouseButtonLeft);
@@ -969,9 +1115,9 @@ bool SliderTrack(ImDrawList* dl, ImGuiID id, ImVec2 tp, float trackW, const ImRe
 
     // The knob grows on hover rather than changing colour. Size reads better at
     // a glance.
-    const float thick = Px(5.f);
+    const float thick = Px(6.f);
     dl->AddRectFilled(ImVec2(tp.x, tp.y - thick * 0.5f), ImVec2(tp.x + trackW, tp.y + thick * 0.5f),
-                      Col::White(0.08f), thick * 0.5f);
+                      Col::White(0.09f), thick * 0.5f);
 
     if (t01 > 0.001f) {
         // The gradient spans the whole track and the fill reveals it, so the
@@ -984,17 +1130,20 @@ bool SliderTrack(ImDrawList* dl, ImGuiID id, ImVec2 tp, float trackW, const ImRe
                       t.color.accentDeep);
     }
 
-    // A tick at the default, so it is easy to find again.
+    // A tick at the default over the filled part too, so it is easy to find again.
     if (def && hi > lo) {
         const float d01 = std::clamp((*def - lo) / (hi - lo), 0.f, 1.f);
         const float dx = std::round(tp.x + trackW * d01);
-        const float half = Px(10.f) * 0.5f;
+        const float half = Px(6.f);
         dl->AddRectFilled(ImVec2(dx - Px(1.f), tp.y - half), ImVec2(dx + Px(1.f), tp.y + half),
-                          t.color.inkMute);
+                          Col::Alpha(t.color.ink, 0.62f), Px(1.f));
     }
 
     const ImVec2 knob(tp.x + trackW * t01, tp.y);
-    const float knobR = Px(6.5f) * (1.f + 0.15f * hoverT);
+    const float knobR = Px(7.5f) + (KnobRoom() - Px(7.5f)) * hoverT;
+    const float heldT = Anim::To(SubId(id, 32), held ? 1.f : 0.f, t.motion.fast);
+    if (heldT > 0.01f)
+        dl->AddCircleFilled(knob, knobR + Px(5.f) * heldT, Col::Alpha(t.color.accent, 0.24f * heldT));
     dl->AddCircleFilled(ImVec2(knob.x, knob.y + Px(2.f)), knobR, Col::Alpha(t.color.shade, 0.55f));
     dl->AddCircleFilled(knob, knobR, Col::White());
 
@@ -1015,39 +1164,71 @@ bool SliderCore(const char* label, float* value, float lo, float hi, const char*
 
     minText = minText ? Tr(minText) : nullptr;
 
-    // A fixed lane so values line up down a card.
-    const float valuePad = t.space.sm;
-    const float valueW = Px(56.f) + valuePad * 2.f;
+    // The epsilon is relative to the range, since a value loaded from JSON may only be close to
+    // `lo` or to its default.
+    const float slack = integral ? 0.5f : std::max((hi - lo) * 5e-4f, 1e-6f);
+    // At the bottom of the range the readout can be a word instead of a number.
+    const auto written = [&] {
+        char buf[64];
+        if (minText && *minText && *value <= lo + slack) {
+            std::snprintf(buf, sizeof(buf), "%s", minText);
+        } else if (integral) {
+            // An integer format carries its unit too: "%d ms", "%d bytes".
+            std::snprintf(buf, sizeof(buf), fmt ? fmt : "%d", static_cast<int>(*value));
+        } else {
+            std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.2f", *value);
+        }
+        return std::string(buf);
+    };
 
-    // The reset glyph's lane, left of the track. Reserved whenever there is a
-    // default, so the track doesn't jump when the icon appears.
-    const float resetIcon = Px(15.f);
-    const float resetLane = def ? resetIcon + t.space.sm : 0.f;
+    // The box is as wide for every value that fits it, so tracks line up down a card. A longer one
+    // grows it, and it doesn't shrink again mid-drag, or the track would move under the pointer.
+    static ImGuiID draggedId = 0;
+    static float draggedW = 0.f;
+    const ImGuiID id = ImGui::GetCurrentWindow()->GetID(label);
+    float valueW = std::max(Px(64.f), std::ceil(MeasureText(t.type.small, written().c_str(), nullptr,
+                                                            TextWeight::Semibold).x) + t.space.sm * 2.f);
+    if (ImGui::GetActiveID() == SubId(id, 3)) {
+        if (draggedId == id) valueW = std::max(valueW, draggedW);
+        draggedId = id;
+        draggedW = valueW;
+    } else if (draggedId == id) {
+        draggedId = 0;
+    }
 
-    // Room between track and readout for the knob, which hangs half past the
-    // track end at the top of the range.
-    const float knobLane = Px(9.f);
+    // Room between track and box for the knob, which hangs half past the track's end.
+    const float knobLane = Px(18.f);
 
-    // From the row width alone, so sliders in a card line up whatever their label.
-    // A third of the room leaves the label enough at small scales.
-    const float lanes = t.space.lg * 2.f + resetLane + knobLane + valueW;
-    const float trackW = std::clamp((ImGui::GetContentRegionAvail().x - lanes) * 0.34f, Px(64.f), Px(160.f));
+    // From the row's width, so sliders in a card line up whatever their label.
+    const float lanes = t.space.lg * 2.f + t.space.md + knobLane + valueW;
+    float trackW = std::clamp((ImGui::GetContentRegionAvail().x - lanes) * 0.40f, Px(96.f), Px(200.f));
 
-    const float controlW = resetLane + trackW + knobLane + valueW;
+    // BeginRow keeps lg on the right of a control and the box ends md short of the row.
+    const float beside = knobLane + valueW - (t.space.lg - t.space.md);
     const char* help = nullptr;
-    const float height = HelpedRowHeight(controlW, help);
+    float height = HelpedRowHeight(trackW + beside, help);
+    // In a narrow row the track gives way before the help does.
+    if (g_rowHelp && !g_lockReason && !help) {
+        const char* kept = nullptr;
+        const float shorter = HelpedRowHeight(Px(64.f) + beside, kept);
+        if (kept) {
+            trackW = Px(64.f);
+            help = kept;
+            height = shorter;
+        }
+    }
 
     Row r;
-    if (!BeginRow(label, height, controlW, r, /*clickableRow=*/false)) return false;
+    if (!BeginRow(label, height, trackW + beside, r, /*clickableRow=*/false)) return false;
     r.help = help;
 
-    const ImVec2 tp(r.controlLeft + resetLane, r.bb.GetCenter().y);
+    const ImVec2 tp(r.controlLeft, r.bb.GetCenter().y);
 
     // The readout is a button that opens a typed field. It doesn't overlap
     // the track's grab, so the two never fight over the pointer.
     const ImRect valueBox(
-        ImVec2(r.bb.Max.x - t.space.md - valueW, r.bb.GetCenter().y - Px(12.f)),
-        ImVec2(r.bb.Max.x - t.space.md, r.bb.GetCenter().y + Px(12.f)));
+        ImVec2(r.bb.Max.x - t.space.md - valueW, r.bb.GetCenter().y - Px(13.f)),
+        ImVec2(r.bb.Max.x - t.space.md, r.bb.GetCenter().y + Px(13.f)));
 
     const bool editing = NumberEditing(r.id);
     bool vHover = false, vHeld = false;
@@ -1063,85 +1244,32 @@ bool SliderCore(const char* label, float* value, float lo, float hi, const char*
                 std::memcpy(g_editSeed, g_editBuf, sizeof(g_editSeed));
             }
         }
-        if (vHover) ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+        if (vHover) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+            g_rowPart = RowPart::Value;
+        }
     }
 
-    // The slot lifts on hover so the number shows it can be clicked.
     const float vHoverT = Ease::OutCubic(
         Anim::To(SubId(r.id, 21), (vHover || editing) ? 1.f : 0.f, t.motion.fast));
-    RowLabel(r, label, 1.f);
+    const auto offDefault = [&] { return def && std::fabs(*value - *def) > slack; };
+    bool changed = RowLabel(r, label, offDefault());
+    if (changed) *value = *def;
 
-    bool changed = SliderTrack(r.dl, r.id, tp, trackW, r.bb, value, lo, hi, integral, step, def);
-
-    // At the bottom of the range the readout can be a word instead of a number.
-    // The epsilon is relative to the range, since a value loaded from JSON may
-    // only be close to `lo`.
-    const float slack = integral ? 0.5f : std::max((hi - lo) * 5e-4f, 1e-6f);
+    changed |= SliderTrack(r.dl, r.id, tp, trackW, r.bb, value, lo, hi, integral, step, def);
 
     if (editing) {
         changed |= DrawNumberEdit(r.id, valueBox, value, lo, hi, integral, t.type.small, 0.5f, typedParse);
     } else {
-        char buf[64];
-        const bool atMin = minText && *minText && *value <= lo + slack;
-        if (atMin) {
-            std::snprintf(buf, sizeof(buf), "%s", minText);
-        } else if (integral) {
-            // An integer format carries its unit too: "%d ms", "%d bytes".
-            std::snprintf(buf, sizeof(buf), fmt ? fmt : "%d", static_cast<int>(*value));
-        } else {
-            std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.2f", *value);
-        }
-
-        // Plate on hover only. At rest it would look like a second control.
-        if (vHoverT > 0.01f) {
-            r.dl->AddRectFilled(valueBox.Min, valueBox.Max, Col::White(0.05f * vHoverT),
-                                t.radius.sm);
-            r.dl->AddRect(valueBox.Min, valueBox.Max, Col::Alpha(t.color.strokeSoft, vHoverT),
-                          t.radius.sm, 0, 1.f);
-        }
-
-        const ImVec2 vs = MeasureText(t.type.small, buf, nullptr, TextWeight::Medium);
-        // Tinted toward the accent when it shows the word, so the mode reads at
-        // a glance. Hover brightens it to full ink.
-        const ImU32 rest =
-            atMin ? Col::Mix(t.color.inkMute, t.color.accent, 0.6f) : t.color.inkMute;
-
-        // Right-aligned so values in a card line up.
+        DrawValueBox(r.dl, valueBox, vHoverT, false);
+        const std::string shown = written();
+        // In the accent off the default, so what was changed shows down a card.
+        const ImVec2 vs = MeasureText(t.type.small, shown.c_str(), nullptr, TextWeight::Semibold);
         DrawString(r.dl, t.type.small,
-                   ImVec2(valueBox.Max.x - valuePad - vs.x,
-                          TextTopForCentre(t.type.small, tp.y, TextWeight::Medium)),
-                   Col::Mix(rest, t.color.ink, vHoverT), buf, nullptr, TextWeight::Medium);
-    }
-
-    // The reset icon shows only off the default. It uses the readout's slack so
-    // a float round trip through JSON doesn't leave it stuck on.
-    if (def) {
-        const bool offDefault = std::fabs(*value - *def) > slack;
-        const float showT =
-            Ease::OutCubic(Anim::To(SubId(r.id, 12), offDefault ? 1.f : 0.f, t.motion.fast));
-        if (showT > 0.01f) {
-            const ImVec2 rc(r.controlLeft + resetIcon * 0.5f, r.bb.GetCenter().y);
-            const float side = resetIcon + t.space.xs * 2.f;
-            const ImRect rb(rc - ImVec2(side * 0.5f, side * 0.5f),
-                            rc + ImVec2(side * 0.5f, side * 0.5f));
-
-            // Only clickable while off the default, so the fade-out can't eat a click.
-            bool rHover = false, rHeld = false;
-            if (offDefault) {
-                if (SubControl(rb, SubId(r.id, 13), &rHover, &rHeld,
-                               ImGuiButtonFlags_MouseButtonLeft)) {
-                    *value = *def;
-                    changed = true;
-                }
-                if (rHover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            }
-
-            const float rHoverT =
-                Ease::OutCubic(Anim::To(SubId(r.id, 14), rHover ? 1.f : 0.f, t.motion.fast));
-            const ImU32 col =
-                Col::Alpha(Col::Mix(t.color.inkFaint, t.color.accent, rHoverT), showT);
-            DrawIconRef(r.dl, icons::Refresh, rc, resetIcon, col, 1.1f);
-        }
+                   ImVec2(valueBox.GetCenter().x - vs.x * 0.5f,
+                          TextTopForCentre(t.type.small, tp.y, TextWeight::Semibold)),
+                   offDefault() ? t.color.accent : t.color.ink, shown.c_str(), nullptr,
+                   TextWeight::Semibold);
     }
 
     return changed;
@@ -1150,6 +1278,25 @@ bool SliderCore(const char* label, float* value, float lo, float hi, const char*
 }  // namespace
 
 float SettingRowGap() { return T().space.md; }
+
+void RowLit(bool on) { g_rowLit = on; }
+
+void RowPaired(float least) {
+    g_rowPaired = true;
+    g_rowLeast = least;
+}
+
+float RowNaturalHeight() { return g_rowNatural; }
+
+void RowResetBegin(bool off) {
+    g_rowOff = off;
+    g_rowResetPressed = false;
+}
+
+bool RowResetEnd() {
+    g_rowOff = false;
+    return g_rowResetPressed;
+}
 
 void RowLockBegin(const char* reason) {
     g_lockReason = reason && *reason ? reason : nullptr;
@@ -1200,10 +1347,6 @@ bool RowHelpEnd() {
     return g_rowHelpShown;
 }
 
-const char* RowHelpText() { return g_rowHelp && !g_lockReason ? Tr(g_rowHelp) : nullptr; }
-
-void RowHelpDrawn() { g_rowHelpShown = true; }
-
 void RowActionBegin(IconRef icon, const char* tooltip, float since, bool failed, bool busy) {
     g_rowAction = icon;
     g_rowActionTip = tooltip;
@@ -1231,6 +1374,8 @@ bool RowActionEnd() {
 }
 
 bool SliderHeld() { return g_sliderHeld; }
+
+RowPart RowPartPointed() { return g_rowPart; }
 
 bool RowFocused() { return g_rowFocused; }
 
@@ -1321,8 +1466,8 @@ bool CountLine(const char* label, int* value, int lo, int most, const char* top,
                       t.color.inkFaint, name.c_str(), nameW);
 
     // The knob hangs past both ends of the track.
-    const ImVec2 tp(bb.Min.x + nameW + t.space.md + Px(6.f), cy);
-    const float trackW = std::max(box.Min.x - t.space.md - Px(6.f) - tp.x, Px(24.f));
+    const ImVec2 tp(bb.Min.x + nameW + t.space.md + KnobRoom(), cy);
+    const float trackW = std::max(box.Min.x - t.space.md - KnobRoom() - tp.x, Px(24.f));
     float at = static_cast<float>(*value);
     if (SliderTrack(dl, id, tp, trackW, bb, &at, static_cast<float>(lo), static_cast<float>(hi), true,
                     1.f, nullptr)) {
@@ -1345,7 +1490,7 @@ bool CountLine(const char* label, int* value, int lo, int most, const char* top,
         }
         return changed;
     }
-    DrawField(dl, box, 0.f, Anim::To(SubId(id, 21), over ? 1.f : 0.f, t.motion.fast));
+    DrawValueBox(dl, box, Anim::To(SubId(id, 21), over ? 1.f : 0.f, t.motion.fast), false);
     if (topped && *value >= hi) {
         // No number of its own. The button beside it is lit.
         const float dash = std::round(Px(4.f));
@@ -1354,11 +1499,11 @@ bool CountLine(const char* label, int* value, int lo, int most, const char* top,
         return changed;
     }
     const std::string shown = std::to_string(*value);
-    const float shownW = MeasureText(t.type.small, shown.c_str(), nullptr, TextWeight::Medium).x;
+    const float shownW = MeasureText(t.type.small, shown.c_str(), nullptr, TextWeight::Semibold).x;
     DrawStringClipped(dl, t.type.small,
                       ImVec2(box.GetCenter().x - std::min(shownW, box.GetWidth()) * 0.5f,
-                             TextTopForCentre(t.type.small, cy, TextWeight::Medium)),
-                      t.color.ink, shown.c_str(), box.GetWidth(), TextWeight::Medium);
+                             TextTopForCentre(t.type.small, cy, TextWeight::Semibold)),
+                      g_rowOff ? t.color.accent : t.color.ink, shown.c_str(), box.GetWidth(), TextWeight::Semibold);
     return changed;
 }
 
@@ -1379,6 +1524,7 @@ bool SwitchCell(const char* label, bool* value, float width) {
     const Theme& t = T();
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     g_rowFocused = false;
+    g_rowPart = RowPart::Rest;
     if (w->SkipItems) return false;
 
     const ImGuiID id = w->GetID(label);
@@ -1419,7 +1565,7 @@ bool NumberField(const char* label, float* value, float step, const char* fmt) {
     Row r;
     if (!BeginRow(label, height, fieldW, r, /*clickableRow=*/false)) return false;
 
-    RowLabel(r, label, 1.f);
+    RowLabel(r, label);
 
     const float fieldH = ControlHeight() * 0.86f;
     const ImRect field(ImVec2(r.controlLeft, r.bb.GetCenter().y - fieldH * 0.5f),
@@ -1453,14 +1599,14 @@ bool NumberField(const char* label, float* value, float step, const char* fmt) {
         return changed;
     }
 
-    DrawField(r.dl, field, held ? 1.f : 0.f, hoverT);
+    DrawValueBox(r.dl, field, hoverT, held);
 
     char buf[64];
     std::snprintf(buf, sizeof(buf), fmt ? fmt : "%.2f", *value);
-    const ImVec2 vs = MeasureText(t.type.body, buf, nullptr, TextWeight::Medium);
+    const ImVec2 vs = MeasureText(t.type.body, buf, nullptr, TextWeight::Semibold);
     DrawString(r.dl, t.type.body,
                ImVec2(field.GetCenter().x - vs.x * 0.5f, field.GetCenter().y - vs.y * 0.5f),
-               t.color.ink, buf, nullptr, TextWeight::Medium);
+               t.color.ink, buf, nullptr, TextWeight::Semibold);
 
     return changed;
 }
@@ -1941,6 +2087,22 @@ bool ColorPicker(const char* id, float rgba[4], bool hasAlpha, const char* note,
 // Segmented control
 namespace {
 
+// One option's name in its cell. A picked one that's `off` its default is in the accent.
+void DrawSegment(ImDrawList* dl, const ImRect& cell, const char* name, bool active, bool off, float hoverT) {
+    const Theme& t = T();
+    const TextWeight weight = active ? TextWeight::Semibold : TextWeight::Regular;
+    if (!active && hoverT > 0.01f) {
+        const ImVec2 inset(Px(3.f), Px(3.f));
+        dl->AddRectFilled(cell.Min + inset, cell.Max - inset, Col::White(0.05f * hoverT), t.radius.md - Px(2.f));
+    }
+    const ImVec2 size = MeasureText(t.type.small, name, nullptr, weight);
+    DrawString(dl, t.type.small, cell.GetCenter() - size * 0.5f,
+               !active ? Col::Mix(t.color.inkFaint, t.color.inkMute, hoverT)
+               : off   ? t.color.accent
+                       : t.color.ink,
+               name, nullptr, weight);
+}
+
 // An option list, translated once so the measure and the draw use the same text.
 // The pointers are the catalog's (good for the frame, see core/i18n.h) or the
 // caller's own.
@@ -1964,7 +2126,7 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
 
     float widest = 0.f;
     for (int i = 0; i < count; ++i) {
-        widest = std::max(widest, MeasureText(t.type.small, names[i]).x);
+        widest = std::max(widest, MeasureText(t.type.small, names[i], nullptr, TextWeight::Semibold).x);
     }
     // With no label shown, like under a heading of its own, the group fills the row.
     const bool bare = TrLabel(label).empty();
@@ -2019,8 +2181,10 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
         const float textCentre =
             under ? (r.bb.Min.y + r.bb.Max.y - t.space.sm - groupH) * 0.5f : r.bb.GetCenter().y;
         DrawRowIcon(r.dl, ImVec2(labelX - iconRoom, textCentre), t.type.h2, t.color.ink);
-        DrawStringClipped(r.dl, t.type.h2, ImVec2(labelX, labelY), t.color.ink, visible.c_str(),
-                          textLimit, TextWeight::Medium);
+        const float used = DrawStringClipped(r.dl, t.type.h2, ImVec2(labelX, labelY), t.color.ink,
+                                             visible.c_str(), std::max(textLimit - (g_rowOff ? ResetRoom() : 0.f), Px(24.f)),
+                                             TextWeight::Medium);
+        if (DrawReset(r.dl, r.id, labelX + used, labelY + t.type.h2 * 0.5f, g_rowOff)) g_rowResetPressed = true;
         WrappedText(r.dl, description, t.type.small,
                     ImVec2(labelX, labelY + t.type.h2 * 1.4f + t.space.xs), textLimit,
                     t.color.inkFaint, TextWeight::Regular, kDescLeading);
@@ -2030,9 +2194,9 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
         Row text = r;
         text.bb.Max.y = r.bb.Max.y - t.space.sm - groupH;
         text.controlLeft = r.bb.Max.x - t.space.md;
-        RowLabel(text, label, 1.f);
+        g_rowResetPressed |= RowLabel(text, label, g_rowOff);
     } else {
-        RowLabel(r, label, 1.f);
+        g_rowResetPressed |= RowLabel(r, label, g_rowOff);
     }
 
     // Filling the row, the well keeps the same inset on both sides.
@@ -2045,8 +2209,7 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
     // The cells share out the well itself, which ends a little short of the row's own padding.
     cellW = group.GetWidth() / static_cast<float>(count);
 
-    // A recessed well holding a raised glass pill, so selection shows by
-    // elevation rather than accent.
+    // A recessed well holding a plate in the accent.
     r.dl->AddRectFilled(group.Min, group.Max, t.color.well, t.radius.md);
     r.dl->AddRect(group.Min, group.Max, t.color.strokeSoft, t.radius.md, 0, 1.f);
 
@@ -2062,9 +2225,7 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
         const ImVec2 pillMin(group.Min.x + sel * cellW + pad, group.Min.y + pad);
         const ImVec2 pillMax(pillMin.x + cellW - pad * 2.f, group.Max.y - pad);
 
-        GradientRect(r.dl, pillMin, pillMax, Col::White(0.11f), Col::White(0.05f),
-                     t.radius.md - Px(2.f));
-        r.dl->AddRect(pillMin, pillMax, t.color.stroke, t.radius.md - Px(2.f), 0, 1.f);
+        DrawPicked(r.dl, pillMin, pillMax, t.radius.md - Px(2.f));
     }
 
     for (int i = 0; i < count; ++i) {
@@ -2079,12 +2240,8 @@ bool Segmented(const char* label, int* value, const char* const* names, int coun
 
         const float cellHoverT = Anim::To(SubId(r.id, 40u + static_cast<unsigned>(i)),
                                           hovered ? 1.f : 0.f, t.motion.fast);
-        const ImVec2 ts = MeasureText(t.type.small, names[i]);
         const bool active = (*value == i);
-        DrawString(r.dl, t.type.small,
-                   ImVec2(cell.GetCenter().x - ts.x * 0.5f, cell.GetCenter().y - ts.y * 0.5f),
-                   active ? t.color.ink : Col::Mix(t.color.inkFaint, t.color.ink, cellHoverT),
-                   names[i], nullptr, active ? TextWeight::Semibold : TextWeight::Regular);
+        DrawSegment(r.dl, cell, names[i], active, g_rowOff, cellHoverT);
     }
 
     DrawRowAction(r, groupY);
@@ -2107,7 +2264,8 @@ bool SegmentedFits(const char* const* names, int count) {
 float SegmentedFieldWidth(const char* const* names, int count) {
     const Theme& t = T();
     float widest = 0.f;
-    for (int i = 0; i < count; ++i) widest = std::max(widest, MeasureText(t.type.small, names[i]).x);
+    for (int i = 0; i < count; ++i)
+        widest = std::max(widest, MeasureText(t.type.small, names[i], nullptr, TextWeight::Semibold).x);
     return (widest + t.space.md * 1.4f) * static_cast<float>(count);
 }
 
@@ -2141,18 +2299,15 @@ bool SegmentedField(const char* id, int* value, const char* const* names, int co
         const float pad = Px(3.f);
         const ImVec2 pillMin(group.Min.x + sel * cellW + pad, group.Min.y + pad);
         const ImVec2 pillMax(pillMin.x + cellW - pad * 2.f, group.Max.y - pad);
-        GradientRect(dl, pillMin, pillMax, Col::White(0.11f), Col::White(0.05f), t.radius.md - Px(2.f));
-        dl->AddRect(pillMin, pillMax, t.color.stroke, t.radius.md - Px(2.f), 0, 1.f);
+        DrawPicked(dl, pillMin, pillMax, t.radius.md - Px(2.f));
     }
     for (int i = 0; i < count; ++i) {
         const ImRect cell(ImVec2(group.Min.x + cellW * i, group.Min.y), ImVec2(group.Min.x + cellW * (i + 1), group.Max.y));
         bool hovered = false, held = false;
         if (SubControl(cell, SubId(gid, 20u + static_cast<unsigned>(i)), &hovered, &held)) *value = i;
-        const ImVec2 ts = MeasureText(t.type.small, names[i]);
-        const bool active = *value == i;
-        DrawString(dl, t.type.small, ImVec2(cell.GetCenter().x - ts.x * 0.5f, cell.GetCenter().y - ts.y * 0.5f),
-                   active ? t.color.ink : (hovered ? t.color.inkMute : t.color.inkFaint), names[i], nullptr,
-                   active ? TextWeight::Semibold : TextWeight::Regular);
+        const float cellHoverT =
+            Anim::To(SubId(gid, 40u + static_cast<unsigned>(i)), hovered ? 1.f : 0.f, t.motion.fast);
+        DrawSegment(dl, cell, names[i], *value == i, g_rowOff, cellHoverT);
     }
     changed = *value != before;
     return changed;
@@ -2198,7 +2353,9 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
     const float chevW = t.type.body * 1.2f;
     const float iconW = icon.Empty() ? 0.f : DropdownIconWidth();
     const float textRoom = field.GetWidth() - t.space.md - iconW - t.space.sm - chevW;
-    if (hovered && MeasureText(t.type.body, says).x > textRoom + 1.f) tooltip = names[shown];
+    // Below zero nothing is picked, and what it says instead isn't a value.
+    const TextWeight weight = *value >= 0 ? TextWeight::Semibold : TextWeight::Regular;
+    if (hovered && MeasureText(t.type.body, says, nullptr, weight).x > textRoom + 1.f) tooltip = names[shown];
     if (tooltip && hovered) Tooltip(tooltip);
 
     // A real ImGui popup. Being its own window, it blocks hover and clicks on
@@ -2229,8 +2386,7 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
     }
     DrawStringClipped(dl, t.type.body,
                       ImVec2(field.Min.x + t.space.md + iconW, field.GetCenter().y - t.type.body * 0.5f),
-                      t.color.ink, says,
-                      textRoom);
+                      g_rowOff ? t.color.accent : t.color.ink, says, textRoom, weight);
 
     // The chevron flips with the open animation. Stroked by hand, which is
     // crisper than an atlas glyph at this size.
@@ -2243,7 +2399,8 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
         dl->PathLineTo(ImVec2(cc.x - a, cc.y - a * 0.5f * dir));
         dl->PathLineTo(ImVec2(cc.x, cc.y + a * 0.55f * dir));
         dl->PathLineTo(ImVec2(cc.x + a, cc.y - a * 0.5f * dir));
-        dl->PathStroke(Col::Mix(t.color.inkFaint, t.color.accent, rot), 0, Px(1.6f));
+        dl->PathStroke(Col::Mix(Col::Mix(t.color.inkFaint, t.color.ink, hoverT), t.color.accent, rot), 0,
+                       Px(1.6f));
     }
 
     bool changed = false;
@@ -2393,7 +2550,8 @@ bool DropdownAt(ImGuiID id, ImDrawList* dl, const ImRect& field, int* value,
 float DropdownFieldWidth(const char* text, bool hasIcon) {
     const Theme& t = T();
     // Matches the text clip in DropdownAt, plus a little air before the chevron.
-    return std::ceil(t.space.md + (hasIcon ? DropdownIconWidth() : 0.f) + MeasureText(t.type.body, Tr(text)).x +
+    return std::ceil(t.space.md + (hasIcon ? DropdownIconWidth() : 0.f) +
+                     MeasureText(t.type.body, Tr(text), nullptr, TextWeight::Semibold).x +
                      t.space.xs + t.space.sm + t.type.body * 1.2f);
 }
 
@@ -2422,7 +2580,7 @@ bool Dropdown(const char* label, int* value, const char* const* names, int count
     if (!BeginRow(label, height, fieldW + actionRoom, r, /*clickableRow=*/false)) return false;
     r.help = help;
 
-    RowLabel(r, label, 1.f);
+    g_rowResetPressed |= RowLabel(r, label, g_rowOff);
 
     const float cy = r.bb.GetCenter().y;
     const float fieldH = ControlHeight() * 0.92f;
@@ -2518,6 +2676,7 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
 
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     g_rowFocused = false;
+    g_rowPart = RowPart::Rest;
     if (w->SkipItems) return false;
 
     // We draw the label above the field. InputText would draw it to the right of
@@ -2526,12 +2685,22 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
     const char* suffix = LabelEnd(label);
     const char* visibleEnd = suffix ? suffix : label + std::strlen(label);
     const bool above = visibleEnd != label && !extra.inside;
+    const ImGuiID id = w->GetID(label);
+    const float rowTop = w->DC.CursorPos.y;
+    // A value that was set, not a search or a command.
+    const bool set = above || extra.inside;
     if (above) {
+        g_rowPaired = false;
+        g_rowLeast = 0.f;
         const std::string visible(label, visibleEnd);
         const float iconRoom = RowIconRoom(t.type.small);
         const ImVec2 iconAt = ImGui::GetCursorScreenPos();
         if (iconRoom > 0.f) ImGui::Indent(iconRoom);
+        const ImVec2 nameAt = ImGui::GetCursorScreenPos();
         Faint(visible.c_str());
+        if (DrawReset(w->DrawList, id, nameAt.x + MeasureText(t.type.small, Tr(visible.c_str())).x,
+                      nameAt.y + SmallLineHeight() * 0.5f, g_rowOff))
+            g_rowResetPressed = true;
         if (g_lockReason) {
             const ImVec2 at = ImGui::GetCursorScreenPos();
             const float lineH = t.type.small * kDescLeading;
@@ -2551,7 +2720,6 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
     const ImVec2 pos = w->DC.CursorPos;
     ImDrawList* dl = w->DrawList;
 
-    const ImGuiID id = w->GetID(label);
     g_rowFocused = focus::Item(id, pos, pos + size, focus::Kind::Field);
     const bool active = ImGui::GetActiveID() == id;
     const float focusT = Ease::OutCubic(Anim::To(SubId(id, 0), active ? 1.f : 0.f, t.motion.fast));
@@ -2586,7 +2754,7 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
                           ImVec2(pos.x + t.space.md, TextTopForCentre(t.type.small, cy)),
                           t.color.inkFaint, name.c_str(), size.x * 0.6f);
         // InputText can't align its text, so the padding does. The spare pixel is the caret's.
-        const float textW = MeasureText(t.type.body, value->c_str()).x;
+        const float textW = MeasureText(t.type.body, value->c_str(), nullptr, TextWeight::Semibold).x;
         textLeft = std::max(size.x - t.space.md - textW - Px(1.f),
                             t.space.md + std::min(nameW, size.x * 0.6f) + t.space.sm);
     }
@@ -2607,7 +2775,8 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, t.radius.md);
 
     // InputText draws with the current font, so push the body size.
-    ImGui::PushFont(render::Fonts::At(t.type.body), FontPixels(t.type.body));
+    ImGui::PushFont(render::Fonts::At(t.type.body, set ? render::Weight::SemiBold : render::Weight::Regular),
+                    FontPixels(t.type.body));
 
     ImGuiInputTextFlags flags = ImGuiInputTextFlags_CallbackResize | extra.flags;
     if (password) flags |= ImGuiInputTextFlags_Password;
@@ -2676,6 +2845,7 @@ bool FieldCore(const char* label, std::string* value, const char* placeholder, b
                 ImVec2(0.f, WrappedTextHeight(help, t.type.small, size.x, kDescLeading)));
             g_rowHelpShown = true;
         }
+        g_rowNatural = w->DC.CursorMaxPos.y - rowTop;
         ImGui::ItemSize(ImVec2(0.f, RowGapExtra()));
         NoteTrailingGap(T().space.md);
     }
@@ -2703,7 +2873,7 @@ bool TextCell(const char* label, std::string* value, float width) {
 float TextCellWidth(const char* label, const char* value) {
     const Theme& t = T();
     return t.space.md * 2.f + MeasureText(t.type.small, TrLabel(label).c_str()).x + t.space.sm +
-           std::max(MeasureText(t.type.body, value).x, Px(32.f)) + Px(1.f);
+           std::max(MeasureText(t.type.body, value, nullptr, TextWeight::Semibold).x, Px(32.f)) + Px(1.f);
 }
 
 // The command line. Tab and the arrow keys are handled inside InputText's

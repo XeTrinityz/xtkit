@@ -68,6 +68,9 @@ namespace xt::pages
                 [] { Open(L"https://www.nexusmods.com/profile/XeTrinityz"); });
             auto* logs = Make<Button>("settings.about.logs", "Log Folder", "Opens it, for a bug report.",
                 [] { Open((paths::DataDir() / "logs").wstring()); });
+            github->link = "terminal";
+            nexus->link = "globe";
+            logs->link = "folder";
             Add(about, "Links", {github, nexus, logs}).Look("link", "blue");
 
             Add(about, "Credits",

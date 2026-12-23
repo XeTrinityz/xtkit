@@ -8,6 +8,8 @@ expect menu open
 expect layout controller
 expect device xbox
 shot opened
+pad A
+wait 300
 
 forget
 pad DOWN
@@ -36,7 +38,6 @@ wait 200
 shot pressed
 expect game nopad A RB
 
-pad B
 pad B
 pad B
 wait 400

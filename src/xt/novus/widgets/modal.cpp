@@ -194,7 +194,7 @@ ModalResult ModalFooter(const char* confirmLabel, bool danger, bool blocked) {
 
     ModalResult result = ModalResult::None;
 
-    if (Button("Cancel", ButtonStyle::Ghost, ImVec2(cancelW, 0.f))) result = ModalResult::Cancel;
+    if (Button("Cancel", ButtonStyle::Subtle, ImVec2(cancelW, 0.f))) result = ModalResult::Cancel;
     ImGui::SameLine(0.f, gap);
 
     const int first = DimBegin();

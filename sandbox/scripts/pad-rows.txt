@@ -10,8 +10,6 @@ expect layout controller
 shot home
 
 pad A
-wait 200
-pad A
 wait 300
 shot basics
 pad A
@@ -113,8 +111,6 @@ pad A
 wait 200
 expect log deleted
 
-pad B
-wait 200
 pad B
 wait 200
 pad B

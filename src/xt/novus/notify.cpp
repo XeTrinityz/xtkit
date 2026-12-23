@@ -308,9 +308,9 @@ void DrawCard(ImDrawList* dl, const Toast& toast, const Sizes& s, bool overMenu,
     {
         // The edge takes the status colour on the tile's side.
         const int first = dl->VtxBuffer.Size;
-        const ImU32 near = Col::Alpha(hue.from, 0.45f + 0.25f * hover);
-        dl->AddRect(min, max, near, radius, 0, 1.f);
-        GradientPaint(dl, first, min, ImVec2(min.x + (max.x - min.x) * 0.6f, min.y), near,
+        const ImU32 lit = Col::Alpha(hue.from, 0.45f + 0.25f * hover);
+        dl->AddRect(min, max, lit, radius, 0, 1.f);
+        GradientPaint(dl, first, min, ImVec2(min.x + (max.x - min.x) * 0.6f, min.y), lit,
                       Col::Mix(t.color.stroke, Col::White(0.18f), hover));
     }
     dl->AddLine(ImVec2(min.x + radius, min.y + 1.f), ImVec2(max.x - radius, min.y + 1.f),

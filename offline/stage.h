@@ -20,7 +20,10 @@ namespace offline::stage
     extern bool open;
     extern ImVec2 mouse;
     extern bool button;
+    extern bool rightButton;
     extern float frameTime;
+    // The Opacity setting, on what a shot shows. The kit puts it on as the frame goes to the screen.
+    extern float opacity;
     // Whose buttons the controller layout shows.
     extern xt::input::Device pad;
     // Inside every frame, before the menu draws.
@@ -55,6 +58,7 @@ namespace offline::stage
 
     void Click();
     void ClickAt(ImVec2 at);
+    void RightClickAt(ImVec2 at);
     void Drag(ImVec2 from, ImVec2 to);
     // A pad button. The keyboard and mouse layout only takes one after InFront.
     void Press(xt::input::Action action);

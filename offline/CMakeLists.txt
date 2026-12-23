@@ -2,10 +2,12 @@
 add_executable(xtoffline
     browsers.cpp
     hdr.cpp
+    icons.cpp
     input.cpp
     main.cpp
     markers.cpp
     menu.cpp
+    pad.cpp
     picture.cpp
     stage.cpp
     toasts.cpp

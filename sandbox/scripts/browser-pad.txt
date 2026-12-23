@@ -9,9 +9,8 @@ pad DOWN
 pad DOWN
 pad A
 wait 200
-pad DOWN
-pad DOWN
-pad A
+pad RB
+pad RB
 wait 500
 shot list
 
@@ -80,7 +79,6 @@ shot grid
 
 pad B
 wait 200
-pad B
 pad B
 wait 400
 expect menu closed

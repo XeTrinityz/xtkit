@@ -269,6 +269,7 @@ void CardGrid(const std::vector<CardCell>& cells, float columnWidth, float gap, 
     ImGui::Dummy(ImVec2(leftW, 0.f));
     ImGui::PopStyleVar();
 
+    ScrollFade();
     OverlayScrollbar(Px(kPageScrollOutsetRef));
 }
 

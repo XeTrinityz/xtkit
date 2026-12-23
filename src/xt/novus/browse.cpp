@@ -16,6 +16,7 @@
 #include "xt/novus/color.h"
 #include "xt/novus/focus.h"
 #include "xt/novus/icons.h"
+#include "xt/novus/legend.h"
 #include "xt/novus/look.h"
 #include "xt/novus/panels/common.h"
 #include "xt/novus/theme.h"
@@ -42,6 +43,8 @@ namespace xt::novus
         constexpr float StripHeight = 44.0f;
         constexpr float ColumnWidth = 84.0f;
         constexpr float HeadHeight = 24.0f;
+        // The grid and list switch.
+        constexpr float ViewSwitch = 70.0f;
         // What a list row keeps for the name and for the detail before it shows a number.
         constexpr float NameRoom = 172.0f;
         constexpr float TagRoom = 96.0f;
@@ -254,7 +257,7 @@ namespace xt::novus
             const float hoverT = Anim::To(SubId(id, 0), hovered ? 1.0f : 0.0f, t.motion.fast);
             const float selT = Anim::To(SubId(id, 1), selected ? 1.0f : 0.0f, t.motion.fast);
             dl->AddRectFilled(min, max, Col::Mix(Col::White(0.035f + hoverT * 0.03f), t.color.accentWash, selT), radius);
-            dl->AddRect(min, max, Col::Mix(Col::Mix(t.color.strokeSoft, t.color.stroke, hoverT), t.color.accent, selT),
+            dl->AddRect(min, max, Col::Mix(Col::Mix(t.color.strokeSoft, Col::White(0.14f), hoverT), t.color.accent, selT),
                 radius, 0, 1.0f);
             return hoverT;
         }
@@ -269,6 +272,21 @@ namespace xt::novus
             bool focused = false;
             ImGuiID id = 0;
         };
+
+        // What the mouse does on an entry.
+        void SayEntry(const Browser& browser, const Pressed& hit)
+        {
+            if (!hit.hovered)
+                return;
+            using prompts::Hint;
+            std::vector<prompts::Prompt> hints = {{Hint::LeftClick, "Pick"}};
+            // With nothing picked the action is locked, but a double click picks first.
+            if (browser.run && (browser.SelectedEntry() ? browser.run->Blocked() : browser.Blocked()).empty())
+                hints.push_back({Hint::DoubleClick, browser.run->Label()});
+            if (ImGui::GetScrollMaxY() > 0.0f)
+                hints.push_back({Hint::Wheel, "Scroll"});
+            legend::Say(std::move(hints));
+        }
 
         // Whether the ring is on a chip or an entry this frame, so the reset key knows it's the list's to take.
         bool ringOnList = false;
@@ -568,6 +586,7 @@ namespace xt::novus
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
             const panels::IdScope scope(IdOf(entry));
             const Pressed hit = Hit(EntryId, min, size, home);
+            SayEntry(browser, hit);
             const ImVec2 max(min.x + size.x, min.y + size.y);
             dl->ChannelsSetCurrent(0);
             const float lift = DrawState(dl, hit.id, min, max, hit.hovered, browser.Selected() == index, t.radius.md);
@@ -616,6 +635,7 @@ namespace xt::novus
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
             const panels::IdScope scope(IdOf(entry));
             const Pressed hit = Hit(EntryId, min, size, home);
+            SayEntry(browser, hit);
             const ImVec2 max(min.x + size.x, min.y + size.y);
             const float midY = (min.y + max.y) * 0.5f;
             dl->ChannelsSetCurrent(0);
@@ -638,10 +658,12 @@ namespace xt::novus
             for (size_t i = columns.size(); i-- > 0;)
             {
                 const std::string value = browser.Format(columns[i], entry.values[static_cast<size_t>(columns[i])]);
-                const float width = std::min(MeasureText(t.type.small, value.c_str()).x, columnW - t.space.sm);
+                const float width =
+                    std::min(MeasureText(t.type.small, value.c_str(), nullptr, TextWeight::Medium).x, columnW - t.space.sm);
                 // The one the list is sorted by stands out, like its name over the list.
-                DrawStringClipped(dl, t.type.small, ImVec2(right - width, TextTopForCentre(t.type.small, midY)),
-                    browser.SortBy() == columns[i] + 1 ? t.color.ink : t.color.inkMute, value.c_str(), columnW - t.space.sm);
+                DrawStringClipped(dl, t.type.small, ImVec2(right - width, TextTopForCentre(t.type.small, midY, TextWeight::Medium)),
+                    browser.SortBy() == columns[i] + 1 ? t.color.ink : t.color.inkMute, value.c_str(), columnW - t.space.sm,
+                    TextWeight::Medium);
                 right -= columnW;
             }
 
@@ -851,6 +873,7 @@ namespace xt::novus
                     browser.ClearFilters();
             }
 
+            ScrollFade();
             OverlayScrollbar();
             ImGui::EndChild();
             return run;
@@ -898,8 +921,9 @@ namespace xt::novus
         float NumberWidth(const Number& number)
         {
             const Theme& t = T();
-            return std::max(MeasureText(t.type.h2, number.value.c_str(), nullptr, TextWeight::Semibold).x,
-                MeasureText(t.type.micro, number.name.c_str()).x);
+            const float name = MeasureText(t.type.micro, number.name.c_str()).x;
+            const DisplayFace face;
+            return std::max(MeasureText(t.type.h2, number.value.c_str(), nullptr, TextWeight::Semibold).x, name);
         }
 
         // How many numbers share a line of the strip. Fewer when one of them wouldn't show whole.
@@ -946,6 +970,7 @@ namespace xt::novus
                 const float midY = top + height * 0.5f;
                 DrawStringClipped(dl, t.type.micro, ImVec2(x, TextTopForCentre(t.type.micro, midY - t.type.h2 * 0.62f)),
                     t.color.inkFaint, numbers[i].name.c_str(), room);
+                const DisplayFace face;
                 DrawStringClipped(dl, t.type.h2,
                     ImVec2(x, TextTopForCentre(t.type.h2, midY + t.type.micro * 0.66f, TextWeight::Semibold)), t.color.ink,
                     numbers[i].value.c_str(), room, TextWeight::Semibold);
@@ -982,8 +1007,10 @@ namespace xt::novus
             FaintOnRow(pick.Label().c_str(), width - gap - controlW);
             ImGui::SetCursorScreenPos(ImVec2(at.x + width - controlW, at.y + std::round((lineH - controlH) * 0.5f)));
             int index = pick.Index();
+            RowResetBegin(reason.empty() && !pick.IsDefault());
             const bool changed = segments ? SegmentedField("##pick", &index, names.data(), count)
                                           : DropdownField("##pick", &index, names.data(), count, controlW);
+            RowResetEnd();
             if (!reason.empty())
                 DimEnd(first, LockedAlpha);
             if (changed && reason.empty())
@@ -1221,8 +1248,8 @@ namespace xt::novus
         {
             const Theme& t = T();
             const float line = ControlHeight();
-            return (browser.run ? line : 0.0f) + static_cast<float>(own.second.size()) * (line + t.space.xs) +
-                   (browser.runSecond && !beside ? line + t.space.xs : 0.0f);
+            return (browser.run ? line : 0.0f) + static_cast<float>(own.second.size()) * (line + t.space.sm) +
+                   (browser.runSecond && !beside ? line + t.space.sm : 0.0f);
         }
 
         // Everything under the pane's rule, from the rule to the pane's edge.
@@ -1230,8 +1257,7 @@ namespace xt::novus
         {
             const Theme& t = T();
             const float lines = static_cast<float>(own.first.size()) + (browser.amount ? 1.0f : 0.0f);
-            return t.space.md + (cellsH > 0.0f ? cellsH + t.space.sm : 0.0f) + lines * (ControlHeight() + t.space.xs) +
-                   (lines > 0.0f ? t.space.xs : 0.0f) + buttonsH + HintHeight(hint);
+            return t.space.md + (cellsH > 0.0f ? cellsH + t.space.sm : 0.0f) + lines * (ControlHeight() + t.space.sm) + buttonsH + HintHeight(hint);
         }
 
         // The count for an action. Max is one step past the most, and the slider names it.
@@ -1243,8 +1269,10 @@ namespace xt::novus
             const int hi = static_cast<int>(amount.Max());
             const std::string top = amount.text ? amount.text(amount.Max()) : std::string();
             int count = static_cast<int>(amount.Value());
+            RowResetBegin(live && !amount.IsDefault());
             const bool changed =
                 CountLine(amount.Label().c_str(), &count, static_cast<int>(amount.Min()), top.empty() ? hi : hi - 1, top.c_str(), width);
+            RowResetEnd();
             if (!live)
             {
                 DimEnd(first, LockedAlpha);
@@ -1536,17 +1564,28 @@ namespace xt::novus
             const float line = ControlHeight();
             float y = max.y - actionsH + t.space.md;
             // Right after the row at this height is drawn.
-            const auto drawn = [&](const Feature* row, float left, float width) {
+            const auto drawn = [&](Feature* row, float left, float width) {
                 const ImVec2 from(left, y);
                 const ImVec2 to(left + width, y + line);
-                if (RowPointed(from, to))
-                    pointed = {row, from, to};
+                if (!RowPointed(from, to))
+                    return;
+                pointed = {row, from, to};
+                // The same right click as on a page's rows. A button says and does its own.
+                if (dynamic_cast<xt::Button*>(row) || !row->Blocked().empty())
+                    return;
+                const bool off = !row->IsDefault();
+                std::vector<prompts::Prompt> hints = {{prompts::Hint::LeftClick, row == browser.amount ? "Drag" : "Pick"}};
+                if (off)
+                    hints.push_back({prompts::Hint::RightClick, "Reset"});
+                legend::Say(std::move(hints));
+                if (off && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !ImGui::IsAnyItemActive())
+                    row->Reset();
             };
             const auto choice = [&](xt::Choice* pick) {
                 ImGui::SetCursorScreenPos(ImVec2(x, y));
                 DrawPick(*pick, inner);
                 drawn(pick, x, inner);
-                y += line + t.space.xs;
+                y += line + t.space.sm;
             };
             if (shares.pinned && cellsH > 0.0f)
             {
@@ -1555,18 +1594,15 @@ namespace xt::novus
                 y += cellsH + t.space.sm;
             }
             // How many, then where or how, then the button that does it.
-            const float above = y;
             if (browser.amount)
             {
                 ImGui::SetCursorScreenPos(ImVec2(x, y));
                 DrawAmount(*browser.amount, inner);
                 drawn(browser.amount, x, inner);
-                y += line + t.space.xs;
+                y += line + t.space.sm;
             }
             for (xt::Choice* pick : own.first)
                 choice(pick);
-            if (y > above)
-                y += t.space.xs;
 
             const float actionW = shares.beside ? std::floor((inner - t.space.sm) * 0.5f) : inner;
             const auto action = [&](xt::Button* each, float left) {
@@ -1582,7 +1618,7 @@ namespace xt::novus
                 {
                     action(browser.run, x);
                     if (!shares.beside)
-                        y += line + t.space.xs;
+                        y += line + t.space.sm;
                 }
                 for (xt::Choice* pick : own.second)
                     choice(pick);
@@ -1643,11 +1679,46 @@ namespace xt::novus
                 {
                     plan = {menu, browser.extras.empty() ? 0.0f : menu ? ExtrasMenuWidth() : ExtrasWidth(browser), sort, 0.0f};
                     plan.width = (sort > 0.0f ? sort + t.space.sm : 0.0f) + (plan.extras > 0.0f ? plan.extras + t.space.md : 0.0f) +
-                                 side * 2.0f + t.space.xs;
+                                 Px(ViewSwitch);
                     if (plan.width <= room)
                         return plan;
                 }
             return plan;
+        }
+
+        // The grid and the list as one switch, built like a row of segments.
+        void DrawViewSwitch(Browser& browser)
+        {
+            const Theme& t = T();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 min = ImGui::GetCursorScreenPos();
+            const ImVec2 size(Px(ViewSwitch), ControlHeight());
+            dl->AddRectFilled(min, ImVec2(min.x + size.x, min.y + size.y), t.color.well, t.radius.md);
+            dl->AddRect(min, ImVec2(min.x + size.x, min.y + size.y), t.color.strokeSoft, t.radius.md, 0, 1.0f);
+            const float pad = Px(2.0f);
+            const ImVec2 cell((size.x - pad * 3.0f) * 0.5f, size.y - pad * 2.0f);
+            const auto side = [&](int index, const char* id, Icon icon, const char* tip) {
+                const ImVec2 at(min.x + pad + static_cast<float>(index) * (cell.x + pad), min.y + pad);
+                const ImVec2 to(at.x + cell.x, at.y + cell.y);
+                ImGui::SetCursorScreenPos(at);
+                const ImGuiID key = ImGui::GetID(id);
+                focus::Item(key, at, to, focus::Kind::Body);
+                const bool picked = browser.view->Index() == index;
+                if (ImGui::InvisibleButton(id, cell) || focus::Pressed(key))
+                    browser.view->Pick(index);
+                const float hoverT = Anim::To(SubId(key, 0), ImGui::IsItemHovered() ? 1.0f : 0.0f, t.motion.fast);
+                const float radius = t.radius.md - Px(3.0f);
+                if (picked)
+                    DrawPicked(dl, at, to, radius);
+                else
+                    dl->AddRectFilled(at, to, Col::White(0.05f * hoverT), radius);
+                DrawIconRef(dl, IconRef(icon), ImVec2((at.x + to.x) * 0.5f, (at.y + to.y) * 0.5f), Px(16.0f),
+                    picked ? t.color.accent : Col::Mix(t.color.inkFaint, t.color.ink, hoverT), 1.1f);
+                if (ImGui::IsItemHovered())
+                    Tooltip(tip);
+            };
+            side(0, "##grid", Icon::Grid, "Grid");
+            side(1, "##list", Icon::List, "List");
         }
 
         // The whole-list buttons, side by side or behind one Actions button.
@@ -1758,13 +1829,8 @@ namespace xt::novus
             x += plan.extras + t.space.md;
         }
 
-        const bool grid = browser.Grid();
-        ImGui::SetCursorScreenPos(ImVec2(x, y));
-        if (IconButton("##grid", IconRef(Icon::Grid), "Grid", side, grid ? t.color.accent : 0))
-            browser.view->Pick(0);
-        ImGui::SetCursorScreenPos(ImVec2(x + side + t.space.xs, y));
-        if (IconButton("##list", IconRef(Icon::List), "List", side, grid ? 0 : t.color.accent))
-            browser.view->Pick(1);
+        ImGui::SetCursorScreenPos(ImVec2(x, origin.y));
+        DrawViewSwitch(browser);
         ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(ImVec2(plan.width, ControlHeight()));
     }

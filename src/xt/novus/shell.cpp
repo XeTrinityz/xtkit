@@ -23,10 +23,13 @@
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
 #include "xt/novus/anim.h"
+#include "xt/novus/brand.h"
 #include "xt/novus/browse.h"
 #include "xt/novus/chrome.h"
+#include "xt/novus/color.h"
 #include "xt/novus/focus.h"
 #include "xt/novus/icons.h"
+#include "xt/novus/legend.h"
 #include "xt/novus/look.h"
 #include "xt/novus/notify.h"
 #include "xt/novus/panels/common.h"
@@ -55,6 +58,10 @@ namespace xt::novus
         std::unordered_map<const Feature*, std::string> seen;
         // Set while a row's options are drawn in their dialog, where Done and Cancel decide what's typed.
         bool inDialog = false;
+        // Set while a card that has the page's whole width is drawn. Its rows go two to a line.
+        bool twoUp = false;
+        // How tall each of those rows is by itself, as last drawn, for the one beside it to match.
+        std::unordered_map<const Feature*, float> rowHeights;
 
         ImGuiStorage& OpenStore()
         {
@@ -137,24 +144,75 @@ namespace xt::novus
             return !resting || GImGui->MouseStationaryTimer >= ImGui::GetStyle().HoverStationaryDelay;
         }
 
-        // Del on the ringed row, by the pad's rule for its reset: a search box empties, and anything else goes back
-        // to its default when it's off it.
+        // A right click on the last item, and not on the gap a row leaves under itself.
+        bool RowRightClicked()
+        {
+            const float gap = std::max(SettingRowGap() - ImGui::GetStyle().ItemSpacing.y, 0.0f);
+            return ImGui::IsMouseClicked(ImGuiMouseButton_Right) && RowHovered(false) &&
+                   ImGui::GetMousePos().y < ImGui::GetItemRectMax().y - gap;
+        }
+
+        // Whether a reset would change the row. A text row only has one to go back to when it can be empty.
+        bool OffDefault(const Feature* row)
+        {
+            if (const auto field = dynamic_cast<const xt::TextField*>(row))
+                return field->blank && !field->ValueText().empty();
+            return !row->IsDefault();
+        }
+
+        // Del on the ringed row, a right click and the arrow after a row's name all come here, by the pad's rule for
+        // its reset.
         void ResetRow(Feature* row)
         {
+            if (!OffDefault(row))
+                return;
             if (const auto field = dynamic_cast<xt::TextField*>(row))
-            {
-                if (field->blank && !field->ValueText().empty())
-                    field->Set({});
-            }
-            else if (!row->IsDefault())
+                field->Set({});
+            else
                 row->Reset();
+        }
+
+        // Whether a right click resets the row. A switch is one click from its default already.
+        bool RightClickResets(const Feature* row)
+        {
+            return dynamic_cast<const xt::Slider*>(row) || dynamic_cast<const xt::Choice*>(row) ||
+                   dynamic_cast<const xt::TextField*>(row);
+        }
+
+        // What the mouse does on the row drawn last, for the title bar. `open` is for a row with something under it.
+        void SayRow(const Feature* row, bool open)
+        {
+            using prompts::Hint;
+            const RowPart part = RowPartPointed();
+            const char* click = "Pick";
+            if (part == RowPart::Reset)
+                click = "Reset";
+            else if (part == RowPart::Action)
+                click = "Run";
+            else if (part == RowPart::Value)
+                click = "Type a value";
+            else if (part == RowPart::Caret)
+                click = open ? "Hide options" : "Show options";
+            else if (const auto toggle = dynamic_cast<const xt::Toggle*>(row))
+                click = toggle->On() ? "Turn off" : "Turn on";
+            else if (dynamic_cast<const xt::Slider*>(row))
+                click = "Drag";
+            else if (dynamic_cast<const xt::TextField*>(row))
+                click = "Type";
+            else if (Opens(row))
+                click = open ? "Close" : "Open";
+            std::vector<prompts::Prompt> hints = {{Hint::LeftClick, click}};
+            if (part != RowPart::Reset && RightClickResets(row) && OffDefault(row))
+                hints.push_back({Hint::RightClick, "Reset"});
+            legend::Say(std::move(hints));
         }
 
         // A locked row keeps its label readable, shows why under it, dims only its control and drops its changes.
         // `draw` says whether the row showed its help itself. The row cuts the reason to one line, and some rows show
         // no help, so resting the pointer anywhere on the row shows it whole.
+        // `open` says whether what's under the row shows.
         template <class Draw>
-        void Locked(Feature* row, Draw&& draw)
+        void Locked(Feature* row, Draw&& draw, const bool* open = nullptr)
         {
             const std::string reason = row->Blocked();
             ImGui::BeginGroup();
@@ -169,8 +227,10 @@ namespace xt::novus
             }
             const bool focused = RowFocused();
             ImGui::EndGroup();
-            if (focused && reason.empty() && focus::ResetPressed())
+            if (reason.empty() && ((focused && focus::ResetPressed()) || (RightClickResets(row) && RowRightClicked())))
                 ResetRow(row);
+            if ((reason.empty() || Opens(row)) && RowHovered(false))
+                SayRow(row, open && *open);
             const std::string tip = !reason.empty() ? reason : helpShown ? std::string() : row->Help();
             if (!tip.empty() && RowHovered(true))
                 Tooltip(tip.c_str());
@@ -224,6 +284,67 @@ namespace xt::novus
         // Without `tip` its help and its lock don't show on hover, for a place that says them itself.
         bool DrawButton(xt::Button* button, float width, bool showValue = true, bool tip = true);
 
+        // The rows on one plate, for values that are only read.
+        void DrawReadouts(const std::vector<const Feature*>& rows, bool pictures)
+        {
+            struct Words
+            {
+                std::string value;
+                std::string under;
+            };
+            std::vector<Words> words;
+            words.reserve(rows.size());
+            std::vector<ReadoutLine> lines;
+            for (const Feature* row : rows)
+            {
+                // Why it can't be read takes the help's line.
+                const std::string reason = row->Blocked();
+                const Words& at = words.emplace_back(row->ValueText(), reason.empty() ? row->Help() : reason);
+                // A row with no name of its own is named by its help.
+                const bool named = !row->Label().empty();
+                lines.push_back({named ? row->Label().c_str() : at.under.c_str(), at.value.empty() ? "--" : at.value.c_str(),
+                    named ? at.under.c_str() : nullptr, look::IconOf(*row)});
+            }
+            ReadoutPlate(lines.data(), static_cast<int>(lines.size()), pictures);
+        }
+
+        // Whether the row can share its line. One that opens something keeps the whole line for what it opens.
+        bool SharesLine(const Feature* row)
+        {
+            return !Opens(row) && !look::HasOptions(row);
+        }
+
+        // Rows two to a line, each half as tall as the taller of the two. A last odd one keeps its half, so the
+        // controls stay in their columns, and one by itself takes the line.
+        void DrawTwoUp(const std::vector<Feature*>& rows, std::string_view query, bool pictures)
+        {
+            const float gap = T().space.md;
+            const float full = ImGui::GetContentRegionAvail().x;
+            const float half = rows.size() > 1 ? std::floor((full - gap) * 0.5f) : full;
+            const auto draw = [&](Feature* row, const Feature* beside) {
+                ImGui::BeginGroup();
+                PushColumnWidth(half);
+                if (beside)
+                    RowPaired(rowHeights[beside]);
+                DrawRow(row, query, pictures);
+                rowHeights[row] = RowNaturalHeight();
+                PopColumnWidth();
+                ImGui::EndGroup();
+            };
+            for (size_t i = 0; i < rows.size(); i += 2)
+            {
+                const bool pair = i + 1 < rows.size();
+                draw(rows[i], pair ? rows[i + 1] : nullptr);
+                if (pair)
+                {
+                    ImGui::SameLine(0.0f, gap);
+                    draw(rows[i + 1], rows[i]);
+                }
+                // The row noted its gap inside the group.
+                NoteTrailingGap(T().space.md);
+            }
+        }
+
         // The room a button needs to show its name whole, with the pencil for its options.
         float ButtonRoom(const xt::Button* button)
         {
@@ -235,6 +356,8 @@ namespace xt::novus
         // browser's narrow pane. A last odd one takes the whole line. True when one ran.
         bool DrawButtons(const std::vector<xt::Button*>& buttons)
         {
+            if (buttons.empty())
+                return false;
             const float gap = T().space.sm;
             const float full = ImGui::GetContentRegionAvail().x;
             const float half = std::floor((full - gap) * 0.5f);
@@ -243,8 +366,11 @@ namespace xt::novus
             {
                 // Lines of buttons as far apart as the two in a line.
                 if (i > 0)
-                    Spacer(gap - ImGui::GetStyle().ItemSpacing.y);
-                const bool pair = i + 1 < buttons.size() && ButtonRoom(buttons[i]) <= half && ButtonRoom(buttons[i + 1]) <= half;
+                    Spacer(gap - ImGui::GetStyle().ItemSpacing.y * 2.0f);
+                const auto shares = [&](size_t at) {
+                    return at < buttons.size() && buttons[at]->link.empty() && ButtonRoom(buttons[at]) <= half;
+                };
+                const bool pair = shares(i) && shares(i + 1);
                 ran = DrawButton(buttons[i], pair ? half : full) || ran;
                 if (pair)
                 {
@@ -253,51 +379,64 @@ namespace xt::novus
                 }
                 i += pair ? 2 : 1;
             }
+            NoteTrailingGap(ImGui::GetStyle().ItemSpacing.y);
             return ran;
         }
 
-        // Rows in the order the mod gave them. Buttons that follow each other share lines the way a card's actions do.
+        // Rows in the order the mod gave them. Buttons that follow each other share lines the way a card's actions do,
+        // values to read share a plate, and with `twoUp` the rest go two to a line. `alone` says it's a card's only row.
         // True when a button ran.
-        bool DrawRows(const std::vector<Feature*>& rows)
+        bool DrawRows(const std::vector<Feature*>& rows, std::string_view query = {}, bool alone = false)
         {
             const bool pictures = Pictured(rows);
             // A row leaves a row's gap under itself and a button only the line spacing, so this makes up the rest.
             const float rest = std::max(T().space.md - ImGui::GetStyle().ItemSpacing.y * 2.0f, 0.0f);
+            // What's waiting for the rows after it. Only one of them holds anything at a time.
             std::vector<xt::Button*> buttons;
+            std::vector<const Feature*> readouts;
+            std::vector<Feature*> sharing;
             bool ran = false;
             const auto flush = [&] {
-                if (buttons.empty())
-                    return;
-                ran = DrawButtons(buttons) || ran;
-                buttons.clear();
-                Spacer(rest);
-            };
-            for (Feature* option : rows)
-            {
-                if (!Visible(option, {}))
-                    continue;
-                if (const auto button = dynamic_cast<xt::Button*>(option))
+                if (!buttons.empty())
                 {
-                    buttons.push_back(button);
-                    continue;
+                    ran = DrawButtons(buttons) || ran;
+                    Spacer(rest);
                 }
-                flush();
-                DrawRow(option, {}, pictures);
+                if (!readouts.empty())
+                    DrawReadouts(readouts, pictures);
+                if (!sharing.empty())
+                    DrawTwoUp(sharing, query, pictures);
+                buttons.clear();
+                readouts.clear();
+                sharing.clear();
+            };
+            for (Feature* row : rows)
+            {
+                if (!Visible(row, query))
+                    continue;
+                const auto button = dynamic_cast<xt::Button*>(row);
+                const bool reads = !button && dynamic_cast<const Readout*>(row) && !Opens(row);
+                const bool shares = !button && !reads && twoUp && !inDialog && SharesLine(row);
+                if ((!button && !buttons.empty()) || (!reads && !readouts.empty()) || (!shares && !sharing.empty()))
+                    flush();
+                if (button)
+                    buttons.push_back(button);
+                else if (reads)
+                    readouts.push_back(row);
+                else if (shares)
+                    sharing.push_back(row);
+                else
+                    DrawRow(row, query, pictures, alone);
             }
             flush();
             return ran;
-        }
-
-        bool DrawOptionRows(Feature* row)
-        {
-            return DrawRows(row->options);
         }
 
         // A row's options under it, for a row with nothing of its own to open them with.
         void DrawInline(Feature* row)
         {
             ImGui::Indent(T().space.md);
-            DrawOptionRows(row);
+            DrawRows(row->options);
             ImGui::Unindent(T().space.md);
         }
 
@@ -306,7 +445,7 @@ namespace xt::novus
             if (!DisclosureBegin("##options", open, StableId(row->Id())))
                 return;
             ImGui::Indent(T().space.lg);
-            DrawOptionRows(row);
+            DrawRows(row->options);
             ImGui::Unindent(T().space.lg);
             DisclosureEnd();
             // What the row marks stays marked while the pointer is in its options, as a pad keeps it while they're open.
@@ -396,7 +535,7 @@ namespace xt::novus
         {
             float height = 0.0f;
             for (const CellLine& line : CellLines(rows, HalfCell(width)))
-                height += (height > 0.0f ? T().space.xs : 0.0f) + line.height;
+                height += (height > 0.0f ? T().space.sm : 0.0f) + line.height;
             return height;
         }
 
@@ -424,8 +563,12 @@ namespace xt::novus
             const bool pointed = RowPointed(min, max);
             if (!live)
                 DimEnd(first, 0.45f);
-            else if (RowFocused() && focus::ResetPressed())
+            else if ((RowFocused() && focus::ResetPressed()) ||
+                     (pointed && RightClickResets(row) && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+                         !ImGui::IsAnyItemActive()))
                 ResetRow(row);
+            if (live && pointed)
+                SayRow(row, false);
             if (row->onFocus && pointed)
                 row->onFocus();
             return pointed;
@@ -464,7 +607,7 @@ namespace xt::novus
                     // The gap the row leaves under itself isn't part of it.
                     fullHeights[line.row] = ImGui::GetItemRectSize().y;
                 }
-                y += line.height + t.space.xs;
+                y += line.height + t.space.sm;
             }
             return pointed;
         }
@@ -489,6 +632,7 @@ namespace xt::novus
                 bool open = hasOptions && (found || OpenStore().GetBool(key, false));
                 Locked(row, [&](bool live) {
                     bool on = toggle->On();
+                    RowLit(live && look::IsOn(row));
                     if (Toggle(label.c_str(), &on, help.empty() ? nullptr : help.c_str(), hasOptions ? &open : nullptr) &&
                         live)
                         toggle->Step(on ? 1 : -1);
@@ -497,7 +641,7 @@ namespace xt::novus
                         open = !open;
                     StepFocused(row, live);
                     return true;
-                });
+                }, &open);
                 if (hasOptions)
                 {
                     if (!found)
@@ -520,6 +664,7 @@ namespace xt::novus
                                                : !named.empty()                       ? Escaped(named)
                                                                                       : FormatOf(slider);
                     // A live value has no default to go back to.
+                    RowLit(live && look::IsOn(row));
                     RowHelpBegin(help.c_str());
                     if (slider->parse)
                         SliderTyped(named.c_str(), &slider->parse);
@@ -582,6 +727,8 @@ namespace xt::novus
                                            SegmentedFits(names.data(), count);
                     bool changed = false;
                     bool helpShown = true;
+                    RowLit(live && look::IsOn(row));
+                    RowResetBegin(live && OffDefault(row));
                     if (segmented)
                         changed = Segmented(label.c_str(), &index, names.data(), count, help.empty() ? nullptr : help.c_str());
                     else
@@ -591,6 +738,8 @@ namespace xt::novus
                         helpShown = RowHelpEnd();
                     }
                     const bool ran = choice->run && RowActionEnd();
+                    if (RowResetEnd() && live)
+                        ResetRow(row);
                     if (changed && live && listed)
                         choice->Pick(index);
                     StepFocused(row, live && listed);
@@ -607,7 +756,10 @@ namespace xt::novus
             {
                 Locked(row, [&](bool live) {
                     RowHelpBegin(help.c_str());
+                    RowResetBegin(live && OffDefault(row));
                     TypeInto(field, live, [&](std::string* text) { return TextField(label.c_str(), text, "", false, {}, live); });
+                    if (RowResetEnd() && live)
+                        ResetRow(row);
                     return RowHelpEnd();
                 });
                 if (look::HasOptions(row))
@@ -634,7 +786,7 @@ namespace xt::novus
                 Locked(row, [&](bool) {
                     DisclosureRow(label.c_str(), &open, help.empty() ? nullptr : help.c_str(), value.c_str());
                     return true;
-                });
+                }, &open);
                 if (!found)
                     OpenStore().SetBool(key, open);
                 DrawOptions(row, open);
@@ -642,21 +794,7 @@ namespace xt::novus
             }
 
             if (dynamic_cast<xt::Readout*>(row))
-            {
-                const std::string value = row->ValueText();
-                // Why it can't be read takes the help's line. A row with no name of its own is named by its help.
-                const std::string reason = row->Blocked();
-                const std::string& under = reason.empty() ? help : reason;
-                if (label.empty())
-                {
-                    KeyValue(under.c_str(), value.c_str());
-                    return;
-                }
-                RowHelpBegin(under.c_str());
-                KeyValue(label.c_str(), value.c_str());
-                if (!RowHelpEnd())
-                    HelpTip(under);
-            }
+                DrawReadouts({row}, pictures);
         }
 
         // A button's own options, like Rename and Clear on a saved spot, in a dialog of their own. A button in it runs
@@ -666,7 +804,7 @@ namespace xt::novus
             if (!ModalBegin(id, button->Label().c_str(), IconRef(Icon::Pencil)))
                 return;
             inDialog = true;
-            const bool ran = DrawOptionRows(button);
+            const bool ran = DrawRows(button->options);
             inDialog = false;
             // The options apart from the pair that closes the dialog, so Clear isn't read as part of it.
             Spacer(T().space.lg);
@@ -707,22 +845,35 @@ namespace xt::novus
             // A job that ends later spins on the button. Not at once, or one that ends in a frame would flicker.
             if (button->Working() && button->SincePressed() > 0.15f)
                 ButtonBusy();
+            const bool linked = !button->link.empty();
             const bool pressed =
-                Button(button->Label().c_str(), style, ImVec2(width - pencil - gap, 0.0f), look::IconOf(*button),
-                    value.c_str());
+                linked ? LinkButton(button->Label().c_str(), button->Help().c_str(), IconRef(look::Glyph(button->link)))
+                       : Button(button->Label().c_str(), style, ImVec2(width - pencil - gap, 0.0f), look::IconOf(*button),
+                             value.c_str());
             // A press shows on the button at once, and again when its result lands.
             if (const float since = button->SincePressed(); since < 1.0f)
                 PressPulse(since, button->FlashFailed());
             const bool rightClicked = hasOptions && ImGui::IsItemClicked(ImGuiMouseButton_Right);
             // The keyboard ring counts as the pointer does, for what the button marks and for its help.
             const bool ringed = RowFocused();
-            bool about = ImGui::IsItemHovered() || ringed;
+            const bool hovered = ImGui::IsItemHovered();
+            bool about = hovered || ringed;
+            if (hovered)
+            {
+                std::vector<prompts::Prompt> hints;
+                if (reason.empty())
+                    hints.push_back({prompts::Hint::LeftClick, linked ? "Open" : "Run"});
+                if (hasOptions)
+                    hints.push_back({prompts::Hint::RightClick, "Options"});
+                legend::Say(std::move(hints));
+            }
             if (!reason.empty())
                 DimEnd(first, 0.45f);
             else if (ringed && focus::ResetPressed())
                 ResetRow(button);
             const std::string& help = reason.empty() ? button->Help() : reason;
-            if (tip)
+            // A link has its help on it.
+            if (tip && !(linked && reason.empty()))
             {
                 HelpTip(help);
                 if (ringed && !help.empty())
@@ -768,6 +919,26 @@ namespace xt::novus
             return !query.empty() && panels::Matches(section.heading, query);
         }
 
+        // The first card of the About page: the mod's mark and title with its version and maker under them.
+        void DrawHero(const catalog::Section& section)
+        {
+            const Theme& t = T();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const float chip = Px(56.0f);
+            const float x = at.x + chip + t.space.lg;
+            const float cy = at.y + chip * 0.5f;
+            const float room = ImGui::GetContentRegionAvail().x - chip - t.space.lg;
+            DrawBrandChip(dl, ImVec2(at.x + chip * 0.5f, cy), chip);
+            brand::DrawTitle(dl, ImVec2(x, cy - Px(11.0f)), Px(26.0f), room);
+            const std::string line = std::format("Version {}  \xC2\xB7  Made by {}", section.rows.front()->ValueText(),
+                section.rows.back()->ValueText());
+            DrawStringClipped(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, cy + Px(17.0f))), t.color.inkFaint,
+                line.c_str(), room);
+            ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, chip));
+            NoteTrailingGap(ImGui::GetStyle().ItemSpacing.y);
+        }
+
         void DrawCard(const catalog::Section& section, int index, float width, float fixedHeight, std::string_view query,
             const std::string& title)
         {
@@ -785,6 +956,8 @@ namespace xt::novus
                     rows.push_back(row);
             }
 
+            const bool hero = !section.rows.empty() && section.rows.front()->Id() == "settings.about.version";
+
             const panels::IdScope scope(index);
             PushColumnWidth(width);
             // Live values on the right of the header band, each a glyph and its number.
@@ -798,7 +971,8 @@ namespace xt::novus
                     std::string value = stat.value ? stat.value->ValueText() : std::string();
                     if (value.empty())
                         continue;
-                    width += (width > 0 ? t.space.md : 0.0f) + glyph + t.space.xs + MeasureText(t.type.small, value.c_str()).x;
+                    width += (width > 0 ? t.space.md : 0.0f) + glyph + t.space.xs +
+                             MeasureText(t.type.small, value.c_str(), nullptr, TextWeight::Medium).x;
                     shown.emplace_back(IconRef(look::Glyph(stat.symbol)), std::move(value));
                 }
                 // The mode first, so it takes the right edge and the values sit before it.
@@ -838,24 +1012,24 @@ namespace xt::novus
                 {
                     DrawIconRef(dl, icon, ImVec2(x + glyph * 0.5f, cy), glyph, t.color.inkMute, 1.1f);
                     x += glyph + t.space.xs;
-                    DrawString(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, cy, TextWeight::Semibold)), t.color.ink,
-                        value.c_str(), nullptr, TextWeight::Semibold);
-                    x += MeasureText(t.type.small, value.c_str()).x + t.space.md;
+                    DrawString(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, cy, TextWeight::Medium)), t.color.inkMute,
+                        value.c_str(), nullptr, TextWeight::Medium);
+                    x += MeasureText(t.type.small, value.c_str(), nullptr, TextWeight::Medium).x + t.space.md;
                 }
                 CardHeaderEnd();
             };
-            CardBegin(title.empty() ? nullptr : title.c_str(), look::IconOf(section),
-                look::ToneOf(section), static_cast<int>(rows.size() + buttons.size()), fixedHeight, CardHeader::Leading,
-                stats);
-            if (section.status)
-            {
-                const std::string status = section.status->ValueText();
+            const int on = static_cast<int>(std::count_if(rows.begin(), rows.end(), IsOn));
+            // Its heading is the mod's name, which the title under it says already.
+            const char* heading = title.empty() ? nullptr : hero && title == section.heading ? "About" : title.c_str();
+            CardBegin(heading, look::IconOf(section), look::ToneOf(section), on, fixedHeight,
+                CardHeader::Leading, stats);
+            // Nothing to say yet takes no line.
+            if (const std::string status = section.status ? section.status->ValueText() : std::string(); !status.empty())
                 Faint(status.c_str());
-            }
-            const bool pictures = Pictured(rows);
-            const bool alone = rows.size() + buttons.size() == 1;
-            for (Feature* row : rows)
-                DrawRow(row, query, pictures, alone);
+            if (hero)
+                DrawHero(section);
+            else
+                DrawRows(rows, query, rows.size() + buttons.size() == 1);
 
             if (!rows.empty() && !buttons.empty())
                 Divider();
@@ -1007,6 +1181,8 @@ namespace xt::novus
                                 take(other, tab);
                 }
 
+                // One card has the whole width, where a switch would end up far from its name.
+                const bool lone = sections.size() == 1 && !single;
                 std::vector<panels::CardCell> grid;
                 grid.reserve(sections.size());
                 for (size_t i = 0; i < sections.size(); ++i)
@@ -1014,8 +1190,10 @@ namespace xt::novus
                     const catalog::Section* section = sections[i];
                     const std::string* title = &titles[i];
                     const int index = static_cast<int>(i);
-                    grid.emplace_back([section, title, index, &query](float width, float fixedHeight) {
+                    grid.emplace_back([section, title, index, lone, &query](float width, float fixedHeight) {
+                        twoUp = lone;
                         DrawCard(*section, index, width, fixedHeight, query, *title);
+                        twoUp = false;
                     });
                 }
                 // Stacked cards run their full height and the page scrolls, so there's one scrollbar and not two.
@@ -1234,6 +1412,8 @@ namespace xt::novus
         flags.scrollable = false;
         flags.branded = true;
         const std::string title = mod::Name();
+        const std::string version = mod::Version();
+        flags.caption = version.c_str();
         if (!PanelBegin(title.c_str(), &keep, flags))
         {
             if (!keep)
@@ -1280,31 +1460,21 @@ namespace xt::novus
         }
         ImGui::EndGroup();
 
-        // The keys, faint in the title bar's spare room while the ring is up, so they come and go without moving
-        // anything.
-        if (const float shownT = Anim::To(ImGui::GetID("##keys"), focus::Shown() ? 1.0f : 0.0f, T().motion.fast);
-            shownT > 0.01f)
+        DrawWelcome();
+        // The title bar is the panel's own, above the child the page is drawn in.
+        if (const ImGuiWindow* panel = ImGui::GetCurrentWindow()->ParentWindow)
         {
-            using prompts::Hint;
-            static const std::vector<prompts::Prompt> keys = {{Hint::Move, "Move"}, {Hint::Select, "Select"},
-                {Hint::Tabs, "Tabs"}, {Hint::Reset, "Reset"}, {Hint::Options, "Options"}};
-            const float height = Px(18.0f);
-            const float labelSize = T().type.micro;
-            // The title bar is the panel's own, above the child the page is drawn in.
-            const ImGuiWindow* panel = ImGui::GetCurrentWindow()->ParentWindow;
-            // Clear of the close button on the right and of the mod's name on the left.
-            if (panel && prompts::RowWidth(keys, height, labelSize) <= panel->Size.x * 0.5f)
-            {
-                const float right = panel->Pos.x + panel->Size.x - T().space.md - Px(32.0f) - T().space.lg;
-                ImDrawList* dl = panel->DrawList;
-                dl->PushClipRect(panel->Pos, ImVec2(panel->Pos.x + panel->Size.x, panel->Pos.y + TitlebarHeight()));
-                prompts::DrawRow(dl, keys, ImVec2(right, panel->Pos.y + TitlebarHeight() * 0.5f), height, labelSize, true,
-                    0.6f * shownT);
-                dl->PopClipRect();
-            }
+            if (Titlebar().hovered)
+                legend::Say({{prompts::Hint::LeftClick, "Move the window"}, {prompts::Hint::Open, "Menu"}});
+            // Clear of the close button on the right and of the title on the left.
+            const float right = panel->Pos.x + panel->Size.x - T().space.md - Px(32.0f) - T().space.lg;
+            ImDrawList* dl = panel->DrawList;
+            dl->PushClipRect(panel->Pos, ImVec2(panel->Pos.x + panel->Size.x, panel->Pos.y + TitlebarHeight()));
+            legend::Draw(dl, right, panel->Pos.y + TitlebarHeight() * 0.5f,
+                std::min(panel->Size.x * 0.5f, right - Titlebar().titleEnd - T().space.lg));
+            dl->PopClipRect();
         }
 
-        DrawWelcome();
         focus::Draw();
         PanelEnd();
         if (!keep)

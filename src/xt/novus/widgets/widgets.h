@@ -60,9 +60,9 @@ void Spacer(float height);
 // Buttons
 enum class ButtonStyle {
     Primary,     // accent gradient and glow, one per screen
-    Secondary,   // faint white fill with a hairline
+    Secondary,   // the plain button, a white fill with a hairline and a lit top
     Ghost,       // text only until hovered
-    Subtle,      // quiet well fill, for repeated actions in a row
+    Subtle,      // the same as Secondary
     Danger,      // rose wash and hairline, rose ink
 };
 
@@ -83,6 +83,9 @@ bool Button(const char* label, ButtonStyle style = ButtonStyle::Secondary,
 // label short of it. Use this rather than copying Button's padding.
 [[nodiscard]] float ButtonWidth(const char* label, ButtonStyle style = ButtonStyle::Secondary,
                                 bool hasIcon = false);
+
+// A full-width button for a link, with its picture, `help` under the name and an arrow at the end.
+bool LinkButton(const char* label, const char* help, IconRef icon);
 
 // Square button holding one icon. `tint` of 0 uses the normal ink ramp. Anything else draws the
 // glyph flat in that colour.
@@ -119,13 +122,17 @@ bool DisclosureRow(const char* label, bool* open, const char* description = null
 
 // The switch on its own, for widgets doing their own layout. Colours follow `on` and the thumb
 // follows `slide`, which overshoots. Passing the same value for both just drops the overshoot.
-void DrawSwitch(ImDrawList* dl, ImVec2 min, ImVec2 max, float on, float slide);
+// `hover` 0..1 lights it under the pointer.
+void DrawSwitch(ImDrawList* dl, ImVec2 min, ImVec2 max, float on, float slide, float hover = 0.f);
+
+// The plate behind what's picked, in a row of segments and in the browser's grid and list switch.
+void DrawPicked(ImDrawList* dl, ImVec2 min, ImVec2 max, float radius);
 
 // Clicking the readout opens it for typing, so values between track stops are reachable.
 // Enter commits clamped to the range, Escape reverts, clicking away commits.
 // `minText` replaces the readout while the value sits at `lo`, for a bottom that means a mode
-// like "Off". `def` is the declared default. When set, a reset glyph shows while the value is
-// off it, and clicking it restores the default and returns true.
+// like "Off". `def` is the declared default. When set, an arrow follows the name while the value
+// is off it, and clicking that restores the default and returns true.
 bool SliderFloat(const char* label, float* value, float lo, float hi,
                  const char* fmt = "%.2f", const char* minText = nullptr,
                  const float* def = nullptr, float step = 0.f);
@@ -150,6 +157,16 @@ bool CountLine(const char* label, int* value, int lo, int most, const char* top,
 // Whether the last row, button or field submitted has the keyboard focus ring. Read it right after
 // it.
 [[nodiscard]] bool RowFocused();
+// The part of the last settings row the pointer is on, where a click does something else than on
+// the rest of it.
+enum class RowPart {
+    Rest,
+    Caret,    // opens what's under a toggle
+    Value,    // a slider's box, to type in
+    Action,   // the button from RowActionBegin
+    Reset,    // the arrow after the name
+};
+[[nodiscard]] RowPart RowPartPointed();
 // Whether that one is what the user is on: it has the ring, or with no ring up the pointer is on
 // `min` to `max`. While keys are used the pointer only rests somewhere.
 [[nodiscard]] bool RowPointed(ImVec2 min, ImVec2 max);
@@ -162,6 +179,21 @@ void RowLockEnd();
 // Whether a row since the last RowLockBegin had to cut its reason short, so the caller can
 // show it whole another way.
 [[nodiscard]] bool RowLockCut();
+
+// The next row is on and changes the game, so it's lit in the accent.
+void RowLit(bool on);
+
+// The next row shares its line with another. It takes at least `least` in height, and Left and
+// Right move the focus ring off it when it's a switch. RowNaturalHeight is what the last row
+// needs by itself, for the one beside it.
+void RowPaired(float least);
+[[nodiscard]] float RowNaturalHeight();
+
+// For the dropdown, segment and labelled text rows drawn between the two calls. `off` is off the
+// default, which puts the value in the accent and an arrow after the name. RowResetEnd says
+// whether that was pressed.
+void RowResetBegin(bool off);
+bool RowResetEnd();
 
 // Leads the settings rows drawn between the two calls with a picture, like an item's own art,
 // in the ink of the row's label. With `keepRoom` a row with no picture leaves the same room, so
@@ -177,17 +209,12 @@ void RowIconEnd();
 void DrawRowIcon(ImDrawList* dl, ImVec2 pos, float size, ImU32 col);
 
 // Puts `help` under the label of the settings rows drawn between the two calls, for the rows
-// that take no description of their own: a slider, a dropdown, a labelled text field and a
-// KeyValue. A slider or a dropdown only shows it when it fits in two lines beside the control.
+// that take no description of their own: a slider, a dropdown and a labelled text field. A
+// slider or a dropdown only shows it when it fits in two lines beside the control.
 // RowHelpEnd says whether the last row showed it, so the caller can put it in a tooltip when
 // it didn't.
 void RowHelpBegin(const char* help);
 bool RowHelpEnd();
-
-// For a widget that draws a row's label itself. The help to show with it, translated, or null
-// outside RowHelpBegin and in a locked row. Call RowHelpDrawn when it was shown.
-[[nodiscard]] const char* RowHelpText();
-void RowHelpDrawn();
 
 // Ends the Dropdown and Segmented rows drawn between the two calls with a square button
 // holding `icon`, for a row whose value is what the button acts on, like a choice that runs.
@@ -323,7 +350,8 @@ void DrawIconTile(ImDrawList* dl, ImVec2 min, ImVec2 max, Tile tone, IconRef ico
 enum class CardHeader { Leading = 0, Centred };
 
 // A glass card. Always pair with CardEnd. The surface is drawn on Begin from last frame's height,
-// which is recorded on End. A title adds the header band with a tile in `tone` and a count chip.
+// which is recorded on End. A title adds the header band with a tile in `tone`,
+// and `on` says how many of its rows are on beside it, or nothing at 0.
 // `fixedHeight` is for a card filling a known box. It is right on its first frame and adds no
 // trailing gap. A fixed card whose contents don't fit scrolls its own body, see CardOverflow.
 // `topSlot` draws what must sit above the scroll region, like header actions and a browser card's
@@ -331,7 +359,7 @@ enum class CardHeader { Leading = 0, Centred };
 // would scroll away or be culled. The slot's height counts as chrome, so keep it shorter than the
 // card. It runs synchronously, so lambdas may capture locals by reference.
 void CardBegin(const char* title = nullptr, IconRef icon = {}, Tile tone = Tile::Blue,
-               int count = -1, float fixedHeight = 0.f,
+               int on = 0, float fixedHeight = 0.f,
                CardHeader header = CardHeader::Leading,
                const std::function<void()>& topSlot = {});
 void CardEnd();
@@ -563,6 +591,17 @@ void ListSectionRow(const char* text);
 // A label and a right-aligned muted value on one line.
 void KeyValue(const char* key, const char* value, ImU32 valueColor = 0);
 
+// Values to read, one under the other on a shared plate with a hairline between them. `help` goes
+// under the name when it fits, and a line that had to cut something shows it whole in a tooltip.
+// With `pictures` every line keeps room for its icon.
+struct ReadoutLine {
+    const char* name = "";
+    const char* value = "";
+    const char* help = nullptr;
+    IconRef icon = {};
+};
+void ReadoutPlate(const ReadoutLine* lines, int count, bool pictures = false);
+
 // The height of a KeyValue row, for sizing something placed beside it.
 [[nodiscard]] float KeyValueHeight();
 
@@ -635,6 +674,10 @@ bool EmptyState(IconRef icon, const char* title, const char* body, const char* a
 // gutter is really empty.
 void OverlayScrollbar(float outset = 0.f);
 
+// Fades the bottom edge of the current scrolling child and what scrolls inside it while there's more
+// below. Call it last, before OverlayScrollbar, which mustn't fade.
+void ScrollFade();
+
 // The small extra extent OverlayScrollbar adds past the last item so its bottom hairline isn't
 // scissored. Content sized to exactly one viewport must take this off its height.
 [[nodiscard]] float ScrollTail();
@@ -672,6 +715,10 @@ void GradientPaint(ImDrawList* dl, int firstVertex, ImVec2 from, ImVec2 to, ImU3
 // Lets every vertex added to `dl` since `firstVertex` fade out, from whole at `from` to gone at `to`. For an edge something
 // scrolls past, where painting over it would need the ground's own colour.
 void FadeOut(ImDrawList* dl, int firstVertex, ImVec2 from, ImVec2 to);
+
+// Fades all of `dl` out down the screen, from whole at `from` to gone at `to`. Anything that crosses
+// either is split there first, so a tall card doesn't fade over its whole height.
+void FadeBelow(ImDrawList* dl, float from, float to);
 
 // Scales the alpha of every vertex added to the current window's draw list since DimBegin.
 // ImGuiStyleVar_Alpha does nothing here since these widgets draw explicit colours.

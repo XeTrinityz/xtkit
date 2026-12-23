@@ -46,6 +46,14 @@ int ResetPanelStack();
 // The titlebar height at the current scale.
 [[nodiscard]] float TitlebarHeight();
 
+// The last panel's titlebar: where its title and caption end, and whether the pointer is where it
+// drags the window.
+struct TitlebarState {
+    float titleEnd = 0.f;
+    bool hovered = false;
+};
+[[nodiscard]] const TitlebarState& Titlebar();
+
 // A default shell size in viewport terms, so it looks the same at 1080p and 4K.
 [[nodiscard]] ImVec2 DefaultPanelSize();
 

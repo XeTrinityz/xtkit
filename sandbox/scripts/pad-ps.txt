@@ -8,8 +8,6 @@ expect menu open
 expect layout controller
 shot home
 pad A
-wait 200
-pad A
 wait 300
 shot basics
 pad RB
@@ -33,7 +31,6 @@ wait 300
 shot keyboard
 pad B
 wait 200
-pad B
 pad B
 pad B
 wait 400

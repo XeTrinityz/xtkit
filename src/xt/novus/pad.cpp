@@ -1,3 +1,4 @@
+#define IMGUI_DEFINE_MATH_OPERATORS
 #include "xt/novus/pad.h"
 
 #include <algorithm>
@@ -5,13 +6,13 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-#define IMGUI_DEFINE_MATH_OPERATORS
 #include <imgui.h>
 
 #include "xt/features/browser.h"
@@ -64,13 +65,18 @@ namespace xt::novus::pad
         constexpr float CaptionSize = 15;
         constexpr float PromptLabelSize = 16;
         constexpr float ArtSize = 30;
+        constexpr float SearchHeight = 48;
+        constexpr float TabHeight = 28;
+        // The round button on a row that runs.
+        constexpr float RunSize = 32;
+        // How far up from the bottom a list that goes on fades.
+        constexpr float FadeHeight = 40;
         // As wide as a card heading's tile, which a row's picture sits under.
         constexpr float ArtColumn = 34;
 
         enum class Kind
         {
             Home,
-            Page,
             Tab,
             Sub,
             // A choice's options, to pick one outright.
@@ -89,7 +95,7 @@ namespace xt::novus::pad
             // The row whose own options this level lists.
             xt::Feature* of = nullptr;
             int focus = 0;
-            // In a browser, which toolbar button has the focus, or -1 when it's on the entries.
+            // In a browser, which toolbar button has the focus, or -1 when it's on the entries. 0 at the top is its search.
             int bar = -1;
             // The row the focus was last on. Only compared, since the row may be gone.
             const xt::Feature* held = nullptr;
@@ -100,6 +106,8 @@ namespace xt::novus::pad
         std::vector<Level> stack;
         // Where the focus was in each tab, so coming back to one lands on the same row.
         std::unordered_map<int, int> tabFocus;
+        // The tab each page was last on, which is the one it opens on.
+        std::unordered_map<int, int> lastTab;
         // What the player searched the menu for.
         std::string findQuery;
         bool wasOpen = false;
@@ -127,6 +135,8 @@ namespace xt::novus::pad
         struct Typing
         {
             xt::TextField* row = nullptr;
+            // Set while a slider's number is typed, on the number pad.
+            const xt::Slider* slider = nullptr;
             std::string text;
             int keyRow = 1;
             int keyColumn = 0;
@@ -402,10 +412,6 @@ namespace xt::novus::pad
                 for (int i = 0; i < static_cast<int>(pages.size()); ++i)
                     entries.push_back({nullptr, i, -1, nullptr, true, i == 0});
                 break;
-            case Kind::Page:
-                for (int i = 0; i < static_cast<int>(pages[level.page].tabs.size()); ++i)
-                    entries.push_back({nullptr, level.page, i, nullptr, true, i == 0});
-                break;
             case Kind::Tab:
             {
                 if (pages[level.page].tabs.empty())
@@ -498,6 +504,7 @@ namespace xt::novus::pad
         // The level a tab opens as. A browser keeps its own place through its selection.
         Level TabLevel(int page, int tab)
         {
+            lastTab[page] = tab;
             if (BrowserOf(page, tab))
                 return {Kind::Browse, page, tab, nullptr, 0};
             const auto kept = tabFocus.find(TabKey(page, tab));
@@ -518,26 +525,23 @@ namespace xt::novus::pad
             return &row;
         }
 
+        // A page opens straight on the tab it was last on.
         void PushPage(int page)
         {
-            const auto& pages = catalog::Pages();
-            if (pages[page].tabs.size() > 1)
-                stack.push_back({Kind::Page, page, 0, nullptr, 0});
-            else if (!pages[page].tabs.empty())
-                stack.push_back(TabLevel(page, 0));
+            const int tabs = static_cast<int>(catalog::Pages()[page].tabs.size());
+            if (tabs < 1)
+                return;
+            const auto kept = lastTab.find(page);
+            stack.push_back(TabLevel(page, kept != lastTab.end() ? std::min(kept->second, tabs - 1) : 0));
         }
 
         // The chain of levels down to a page's tab, as if the player had stepped in from the top.
-        void RebuildTo(int page, int tab, bool intoTab)
+        void RebuildTo(int page, int tab)
         {
-            const auto& pages = catalog::Pages();
             stack.clear();
-            if (pages.size() > 1)
+            if (catalog::Pages().size() > 1)
                 stack.push_back({Kind::Home, 0, 0, nullptr, page});
-            if (pages[page].tabs.size() > 1)
-                stack.push_back({Kind::Page, page, 0, nullptr, tab});
-            if (intoTab || pages[page].tabs.size() <= 1)
-                stack.push_back(TabLevel(page, tab));
+            stack.push_back(TabLevel(page, tab));
         }
 
         void Root()
@@ -656,20 +660,6 @@ namespace xt::novus::pad
             const auto& pages = catalog::Pages();
             Level& top = stack.back();
             const int pageCount = static_cast<int>(pages.size());
-            if (top.kind == Kind::Page)
-            {
-                // Only to another page with tabs to list, so a bumper never drops the player into rows.
-                for (int step = 1; step < pageCount; ++step)
-                {
-                    const int page = ((top.page + direction * step) % pageCount + pageCount) % pageCount;
-                    if (pages[page].tabs.size() > 1)
-                    {
-                        RebuildTo(page, 0, false);
-                        return;
-                    }
-                }
-                return;
-            }
             if (top.kind == Kind::Browse)
             {
                 // LB and RB step the browser's categories first, and past either end go on to the next tab.
@@ -699,15 +689,13 @@ namespace xt::novus::pad
                     tab = (top.tab + direction + static_cast<int>(pages[page].tabs.size())) %
                           static_cast<int>(pages[page].tabs.size());
             }
-            RebuildTo(page, tab, true);
+            RebuildTo(page, tab);
         }
 
         bool CanRing()
         {
             const auto& pages = catalog::Pages();
             const Level& top = stack.back();
-            if (top.kind == Kind::Page)
-                return std::count_if(pages.begin(), pages.end(), [](const auto& page) { return page.tabs.size() > 1; }) > 1;
             if (top.kind == Kind::Browse && Categorised(BrowserOf(top.page, top.tab)))
                 return true;
             if (top.kind != Kind::Tab && top.kind != Kind::Browse)
@@ -787,7 +775,7 @@ namespace xt::novus::pad
 
         void StartTyping(xt::TextField* row, bool closeSub)
         {
-            typing = Typing{row, row->ValueText(), 1, 0, false, closeSub};
+            typing = Typing{row, nullptr, row->ValueText(), 1, 0, false, closeSub};
             input::SetTyping(true);
         }
 
@@ -846,11 +834,14 @@ namespace xt::novus::pad
                 StartTyping(field, inSub);
                 return;
             }
-            // Left and right nudge a slider. A types its number outright, on the keyboard's row of digits.
+            // Left and right nudge a slider. A types its number outright, on a number pad. One that reads its own text,
+            // like 14:30, needs more than digits, so it gets the whole keyboard, on its row of digits.
             if (const auto slider = dynamic_cast<xt::Slider*>(row))
             {
                 StartTyping(NumberRow(slider), false);
                 typing.keyRow = 0;
+                if (!slider->parse)
+                    typing.slider = slider;
                 return;
             }
             if (Opens(row))
@@ -962,8 +953,100 @@ namespace xt::novus::pad
                 typing.text.pop_back();
         }
 
+        // The number pad's keys, on four rows of four. Delete and Done stand two rows tall.
+        struct NumberKey
+        {
+            // '\b' for Delete and '\r' for Done.
+            char key;
+            int column;
+            int row;
+            int columns = 1;
+            int rows = 1;
+        };
+
+        bool TakesMinus(const xt::Slider& slider)
+        {
+            return slider.Min() < 0;
+        }
+
+        bool TakesPoint(const xt::Slider& slider)
+        {
+            const auto whole = [](float value) { return std::fabs(value - std::round(value)) < 1e-4f; };
+            return !whole(slider.Min()) || !whole(slider.Max()) || !whole(slider.StepSize());
+        }
+
+        // Zero takes the room of a sign the slider has no use for.
+        std::vector<NumberKey> NumberKeys(const xt::Slider& slider)
+        {
+            std::vector<NumberKey> keys;
+            for (int i = 0; i < 9; ++i)
+                keys.push_back({static_cast<char>('1' + i), i % 3, i / 3});
+            const bool point = TakesPoint(slider), minus = TakesMinus(slider);
+            if (point)
+                keys.push_back({'.', 0, 3});
+            keys.push_back({'0', point ? 1 : 0, 3, 3 - point - minus});
+            if (minus)
+                keys.push_back({'-', 2, 3});
+            keys.push_back({'\b', 3, 0, 1, 2});
+            keys.push_back({'\r', 3, 2, 1, 2});
+            return keys;
+        }
+
+        size_t NumberKeyAt(const std::vector<NumberKey>& keys, int column, int row)
+        {
+            return static_cast<size_t>(std::ranges::find_if(keys, [&](const NumberKey& key) {
+                return column >= key.column && column < key.column + key.columns && row >= key.row && row < key.row + key.rows;
+            }) - keys.begin());
+        }
+
+        // Only what makes a number the slider can take. The minus goes on or off, wherever the line is.
+        void TypeNumber(char c)
+        {
+            constexpr size_t most = 10;
+            if (c == '-' && TakesMinus(*typing.slider))
+            {
+                if (typing.text.starts_with('-'))
+                    typing.text.erase(0, 1);
+                else
+                    typing.text.insert(0, 1, '-');
+            }
+            else if (typing.text.size() < most && ((c >= '0' && c <= '9') || (c == '.' && TakesPoint(*typing.slider) &&
+                                                                              typing.text.find('.') == std::string::npos)))
+                typing.text += c;
+        }
+
+        void MoveNumberKey(input::Press press)
+        {
+            const auto keys = NumberKeys(*typing.slider);
+            const size_t from = NumberKeyAt(keys, typing.keyColumn, typing.keyRow);
+            int column = typing.keyColumn, row = typing.keyRow;
+            do
+            {
+                column += (press.action == Action::Right) - (press.action == Action::Left);
+                row += (press.action == Action::Down) - (press.action == Action::Up);
+                if (press.repeat && (column < 0 || column > 3 || row < 0 || row > 3))
+                    return;
+                column = (column + 4) % 4;
+                row = (row + 4) % 4;
+            } while (NumberKeyAt(keys, column, row) == from);
+            typing.keyColumn = column;
+            typing.keyRow = row;
+        }
+
         void PressKey()
         {
+            if (typing.slider)
+            {
+                const auto keys = NumberKeys(*typing.slider);
+                const char key = keys[NumberKeyAt(keys, typing.keyColumn, typing.keyRow)].key;
+                if (key == '\r')
+                    StopTyping(true);
+                else if (key == '\b')
+                    Backspace();
+                else
+                    TypeNumber(key);
+                return;
+            }
             const auto& rows = Keys();
             const auto& row = rows[static_cast<size_t>(typing.keyRow)];
             const Key& key = row[static_cast<size_t>(typing.keyColumn)];
@@ -987,6 +1070,18 @@ namespace xt::novus::pad
             const int rowCount = static_cast<int>(rows.size());
             // A keyboard types straight into the line, so its Enter keeps it.
             const bool keyboard = input::LastDevice() == input::Device::Keyboard;
+            if (typing.slider)
+                switch (press.action)
+                {
+                case Action::Up:
+                case Action::Down:
+                case Action::Left:
+                case Action::Right: MoveNumberKey(press); return;
+                // A number has no space and no capitals.
+                case Action::Reset:
+                case Action::PrevTab: return;
+                default: break;
+                }
             switch (press.action)
             {
             case Action::Up:
@@ -1049,6 +1144,8 @@ namespace xt::novus::pad
             {
                 if (c == L'\b')
                     Backspace();
+                else if (typing.slider)
+                    TypeNumber(c == L',' ? '.' : c < 127 ? static_cast<char>(c) : ' ');
                 else if (c >= 32 && c < 127 && typing.text.size() < xt::TextField::Limit)
                     typing.text += static_cast<char>(c);
             }
@@ -1271,8 +1368,19 @@ namespace xt::novus::pad
             {
             case Action::Up:
             case Action::Down:
-                top.focus = Moved(top.focus, (press.action == Action::Up ? -1 : 1) * stride, count, press.repeat);
+            {
+                const int by = (press.action == Action::Up ? -1 : 1) * stride;
+                if (top.kind != Kind::Home)
+                {
+                    top.focus = Moved(top.focus, by, count, press.repeat);
+                    break;
+                }
+                // The search comes before the first page, in the same ring.
+                const int next = Moved(top.bar >= 0 ? 0 : top.focus + 1, by, count + 1, press.repeat);
+                top.bar = next == 0 ? 0 : -1;
+                top.focus = std::max(next - 1, 0);
                 break;
+            }
             case Action::Left:
             case Action::Right:
                 if (usable)
@@ -1281,10 +1389,10 @@ namespace xt::novus::pad
             case Action::Select:
                 if (press.repeat || at < 0)
                     break;
-                if (top.kind == Kind::Home)
+                if (top.kind == Kind::Home && top.bar >= 0)
+                    StartTyping(FindRow(), false);
+                else if (top.kind == Kind::Home)
                     PushPage(entries[static_cast<size_t>(at)].page);
-                else if (top.kind == Kind::Page)
-                    stack.push_back(TabLevel(top.page, entries[static_cast<size_t>(at)].tab));
                 else if (usable)
                     Activate(focused, inSub);
                 break;
@@ -1305,8 +1413,8 @@ namespace xt::novus::pad
                     StepRing(press.action == Action::PrevTab ? -1 : 1);
                 break;
             case Action::Reset:
-                // A list of pages or tabs has nothing to reset, so Y searches every row for a word.
-                if (top.kind == Kind::Home || top.kind == Kind::Page)
+                // The page list has nothing to reset, so Y searches every row for a word.
+                if (top.kind == Kind::Home)
                 {
                     if (!press.repeat)
                         StartTyping(FindRow(), false);
@@ -1554,8 +1662,153 @@ namespace xt::novus::pad
             return motion && !motion->On() ? 0.0f : seconds;
         }
 
-        // A press shows on what ran, for as long and in the same colours as in the other layout: a white wash and an
-        // edge, which is the warning colour when the job said it failed. A result that comes late shows it again.
+        // How bright a colour looks, from 0 to 1.
+        float Luma(ImU32 colour)
+        {
+            const ImVec4 c = ImGui::ColorConvertU32ToFloat4(colour);
+            return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+        }
+
+        // The accent for text, rings and arrows. The player can pick one too dark to read on the sheet, so that one is
+        // brought up.
+        ImU32 Lit()
+        {
+            constexpr float least = 0.55f;
+            const ImU32 accent = T().color.accent;
+            const float luma = Luma(accent);
+            return luma >= least ? accent : Col::Mix(accent, Col::White(), (least - luma) / (1.0f - luma));
+        }
+
+        // The soft fill behind a tab or a count, from the same colour.
+        ImU32 Wash()
+        {
+            return Lit() == T().color.accent ? T().color.accentWash : Col::Alpha(Lit(), 0.16f);
+        }
+
+        // Help and details on the plate, where the mute ink is too dim.
+        ImU32 PlateMute()
+        {
+            return Col::Mix(T().color.inkMute, Col::White(), 0.42f);
+        }
+
+        // What the focus is on. A filled plate, so it reads as an area from across the room. A locked one stays grey, since
+        // nothing on it can change.
+        void Plate(ImDrawList* dl, ImVec2 min, ImVec2 max, float radius, bool locked = false)
+        {
+            const float line = S(2);
+            if (locked)
+            {
+                dl->AddRectFilled(min, max, Col::White(0.06f), radius);
+                dl->AddRect(min, max, T().color.inkFaint, radius, 0, line);
+                return;
+            }
+            const ImU32 accent = Lit();
+            for (const auto& [out, glow] : {std::pair{2.0f, 0.07f}, {1.0f, 0.10f}})
+                dl->AddRect(min - ImVec2(line * out, line * out), max + ImVec2(line * out, line * out), Col::Alpha(accent, glow),
+                    radius + line * out, 0, line);
+            // A pale accent fills less, so the white text on it still stands out.
+            const float share = std::min(1.0f, 0.64f / Luma(accent));
+            const int first = dl->VtxBuffer.Size;
+            const ImU32 from = Col::Alpha(accent, 0.36f * share);
+            dl->AddRectFilled(min, max, from, radius);
+            GradientPaint(dl, first, min, ImVec2(max.x, min.y), from, Col::Alpha(accent, 0.20f * share));
+            dl->AddRect(min, max, accent, radius, 0, line);
+        }
+
+        // The focus on a button that's already filled, where the accent wouldn't show.
+        void ButtonRing(ImDrawList* dl, ImVec2 min, ImVec2 max, float radius)
+        {
+            const float out = S(3);
+            FocusRing(dl, min - ImVec2(out, out), max + ImVec2(out, out), radius + out, S(2), Col::White());
+        }
+
+        // Fades out the bottom of what was drawn since the vertex and the index given, when there's `more` under it. The
+        // fade goes by vertex and a card only has some at its corners, so a triangle across the fade's top is cut there
+        // first.
+        void FadeBottom(ImDrawList* dl, int firstVertex, int firstIndex, float bottom, float more)
+        {
+            if (more <= 1)
+                return;
+            const float fade = S(FadeHeight);
+            const float top = bottom - fade;
+            std::vector<ImDrawIdx> made;
+            made.reserve(static_cast<size_t>(dl->IdxBuffer.Size - firstIndex) * 5 / 4);
+            for (ImDrawCmd& cmd : dl->CmdBuffer)
+            {
+                const int end = static_cast<int>(cmd.IdxOffset + cmd.ElemCount);
+                const int start = std::max(static_cast<int>(cmd.IdxOffset), firstIndex);
+                if (end < firstIndex)
+                    continue;
+                const size_t had = made.size();
+                const auto vertex = [&](ImDrawIdx index) -> ImDrawVert& {
+                    return dl->VtxBuffer[static_cast<int>(cmd.VtxOffset + index)];
+                };
+                const auto cutAt = [&](ImDrawIdx a, ImDrawIdx b) {
+                    const ImDrawVert from = vertex(a), to = vertex(b);
+                    const float t = (top - from.pos.y) / (to.pos.y - from.pos.y);
+                    dl->VtxBuffer.push_back({from.pos + (to.pos - from.pos) * t, from.uv + (to.uv - from.uv) * t, Col::Mix(from.col, to.col, t)});
+                    ++dl->_VtxCurrentIdx;
+                    return static_cast<ImDrawIdx>(dl->VtxBuffer.Size - 1 - static_cast<int>(cmd.VtxOffset));
+                };
+                for (int i = start; i + 2 < end; i += 3)
+                {
+                    ImDrawIdx three[3] = {dl->IdxBuffer[i], dl->IdxBuffer[i + 1], dl->IdxBuffer[i + 2]};
+                    const auto over = [&](ImDrawIdx index) { return vertex(index).pos.y <= top; };
+                    const int count = over(three[0]) + over(three[1]) + over(three[2]);
+                    const bool room = dl->VtxBuffer.Size + 2 - static_cast<int>(cmd.VtxOffset) <= std::numeric_limits<ImDrawIdx>::max();
+                    if (count == 0 || count == 3 || !room)
+                    {
+                        made.insert(made.end(), three, three + 3);
+                        continue;
+                    }
+                    // The corner that's alone on its side goes first.
+                    while (over(three[0]) != (count == 1))
+                        std::rotate(three, three + 1, three + 3);
+                    const ImDrawIdx p = cutAt(three[0], three[1]), q = cutAt(three[0], three[2]);
+                    made.insert(made.end(), {three[0], p, q, p, three[1], three[2], p, three[2], q});
+                }
+                if (static_cast<int>(cmd.IdxOffset) >= firstIndex)
+                    cmd.IdxOffset = static_cast<unsigned>(firstIndex) + static_cast<unsigned>(had);
+                cmd.ElemCount = static_cast<unsigned>(firstIndex) + static_cast<unsigned>(made.size()) - cmd.IdxOffset;
+            }
+            dl->IdxBuffer.resize(firstIndex + static_cast<int>(made.size()));
+            std::ranges::copy(made, dl->IdxBuffer.Data + firstIndex);
+            // Near the end of the list it fades less, so the last row comes up whole.
+            FadeOut(dl, firstVertex, ImVec2(0, top), ImVec2(0, top + fade / std::min(1.0f, more / fade)));
+        }
+
+        // How far a line of tabs is slid, to keep the one that's on in the middle while there's more on either side.
+        float SlideTo(ImGuiID id, float middle, float total, float room)
+        {
+            return Anim::ToSnapFirst(id, std::clamp(middle - room * 0.5f, 0.0f, std::max(0.0f, total - room)), Motion(T().motion.fast));
+        }
+
+        // An end with more past it lets the tabs out softly, in place of through the middle of a word.
+        void FadeEnds(ImDrawList* dl, int firstVertex, float left, float right, float fade, float slide, float total)
+        {
+            const float after = total - (right - left) - slide;
+            if (slide > 0.5f)
+                FadeOut(dl, firstVertex, ImVec2(left + fade, 0), ImVec2(left + fade - fade / std::min(1.0f, slide / S(10)), 0));
+            if (after > 0.5f)
+                FadeOut(dl, firstVertex, ImVec2(right - fade, 0), ImVec2(right - fade + fade / std::min(1.0f, after / S(10)), 0));
+        }
+
+        // How much is on, like "2 on". Returns its width, and draws only when asked.
+        float OnPill(ImDrawList* dl, int on, float x, float y, float height, bool lit, bool draw)
+        {
+            const std::string text = std::format("{} on", on);
+            const float width = Measure(FontOf(Weight::SemiBold), S(14), text).x + S(18);
+            if (draw)
+            {
+                dl->AddRectFilled(ImVec2(x, y - height * 0.5f), ImVec2(x + width, y + height * 0.5f),
+                    lit ? Col::White(0.14f) : Wash(), height * 0.5f);
+                Text(dl, text, x + S(9), y, S(14), Col::Mix(Lit(), Col::White(), lit ? 0.75f : 0.4f), Weight::SemiBold);
+            }
+            return width;
+        }
+
+        // A press leaves a white wash and edge on what ran, so the accent ring always means the focus. The edge is the
+        // warning colour when the job said it failed. A result that comes late shows it again.
         void PressPulse(ImDrawList* dl, const xt::Feature* row, ImVec2 min, ImVec2 max, float alpha = 1.0f)
         {
             constexpr float lasts = 0.7f;
@@ -1564,8 +1817,8 @@ namespace xt::novus::pad
                 return;
             const Theme& t = T();
             const float left = (1.0f - Ease::OutCubic(since / lasts)) * alpha;
-            dl->AddRectFilled(min, max, Col::White(0.16f * left), S(12));
-            dl->AddRect(min, max, Col::Alpha(row->FlashFailed() ? t.color.warn : t.color.accent, 0.9f * left), S(12), 0, S(2));
+            dl->AddRectFilled(min, max, Col::White(0.10f * left), S(12));
+            dl->AddRect(min, max, row->FlashFailed() ? Col::Alpha(t.color.warn, 0.9f * left) : Col::White(0.26f * left), S(12), 0, S(2));
         }
 
         // ---------------------------------------------------------------- controls
@@ -1592,7 +1845,15 @@ namespace xt::novus::pad
                 Col::Alpha(Col::Mix(t.color.inkMute, Col::White(), knob), alpha), 0);
         }
 
-        void SliderBar(ImDrawList* dl, const xt::Slider* slider, ImVec2 right, float alpha)
+        // A value the player sets. One that's off its default is in the accent, or near white on the plate.
+        ImU32 SetInk(const xt::Feature* row, bool lit)
+        {
+            if (row->IsDefault())
+                return lit ? Col::White() : T().color.ink;
+            return lit ? Col::Mix(Lit(), Col::White(), 0.6f) : Lit();
+        }
+
+        void SliderBar(ImDrawList* dl, const xt::Slider* slider, ImVec2 right, float alpha, bool lit)
         {
             const Theme& t = T();
             const float valueWidth = S(64);
@@ -1616,34 +1877,36 @@ namespace xt::novus::pad
             if (!slider->Live())
             {
                 const float tick = x0 + width * fraction(slider->Default());
-                dl->AddLine(ImVec2(tick, right.y - S(8)), ImVec2(tick, right.y + S(8)), Col::White(0.35f * alpha), S(2));
+                dl->AddLine(ImVec2(tick, right.y - S(8)), ImVec2(tick, right.y + S(8)), Col::Alpha(t.color.ink, 0.62f * alpha), S(2));
             }
+            if (lit)
+                dl->AddCircleFilled(ImVec2(fillX, right.y), S(13), Col::Alpha(Lit(), 0.38f * alpha), 0);
             dl->AddCircleFilled(ImVec2(fillX, right.y), S(9), Col::Alpha(Col::White(), alpha), 0);
             // A slider's own wording can be empty for the values it doesn't name, and those show the number.
             std::string value = slider->ValueText();
             if (value.empty())
                 value = std::format("{:g}{}", slider->Value(), slider->Unit());
-            TextRight(dl, value, right.x, right.y, S(ValueSize), Col::Alpha(t.color.ink, alpha), Weight::Medium,
-                Face::Display);
+            TextRight(dl, value, right.x, right.y, S(ValueSize), Col::Alpha(SetInk(slider, lit), alpha), Weight::SemiBold);
         }
 
         // The value at the right of a row, between the chevrons for left and right. A long one takes two lines. Returns the
         // width used. Draws only when asked, so a row can be measured first.
-        float Value(ImDrawList* dl, const std::string& text, ImVec2 right, float alpha, float width, bool draw)
+        float Value(ImDrawList* dl, const xt::Choice* choice, const std::string& text, ImVec2 right, float alpha, float width,
+            bool lit, bool draw)
         {
-            const Theme& t = T();
             const float chevron = S(18);
-            const ImU32 mark = Col::Alpha(t.color.inkFaint, alpha);
-            const auto& lines = Wrap(Weight::Medium, S(ValueSize), text, width - (chevron + S(4)) * 2, 2);
-            const float used = Widest(Weight::Medium, S(ValueSize), lines);
+            const auto& lines = Wrap(Weight::SemiBold, S(ValueSize), text, width - (chevron + S(4)) * 2, 2);
+            const float used = Widest(Weight::SemiBold, S(ValueSize), lines);
             if (!draw)
                 return used + (chevron + S(4)) * 2;
+            const ImU32 mark = Col::Alpha(lit ? Lit() : T().color.inkFaint, alpha);
+            const ImU32 ink = Col::Alpha(SetInk(choice, lit), alpha);
             const float edge = right.x - chevron - S(4);
             DrawIconCentred(dl, Icon::ChevronRight, ImVec2(right.x - chevron * 0.5f, right.y), chevron, mark, 1.3f);
             float y = right.y - S(10) * static_cast<float>(lines.size() - 1);
             for (const std::string& line : lines)
             {
-                TextRight(dl, line, edge, y, S(ValueSize), Col::Alpha(t.color.ink, alpha), Weight::Medium);
+                TextRight(dl, line, edge, y, S(ValueSize), ink, Weight::SemiBold);
                 y += S(20);
             }
             DrawIconCentred(dl, Icon::ChevronLeft, ImVec2(edge - used - S(4) - chevron * 0.5f, right.y), chevron, mark, 1.3f);
@@ -1657,17 +1920,17 @@ namespace xt::novus::pad
             const float most = content - (bottom - top);
             if (most <= 1 || bottom - top < S(72))
                 return;
-            const Theme& t = T();
+            const ImU32 accent = Lit();
             const float end = S(14);
             const float track = bottom - top - end * 2;
             const float pill = std::min(std::max(track * (bottom - top) / content, S(28)), track);
             const float at = top + end + (track - pill) * std::clamp(scroll / most, 0.0f, 1.0f);
             const float half = S(2);
-            dl->AddRectFilled(ImVec2(x - half, at), ImVec2(x + half, at + pill), Col::Alpha(t.color.accent, 0.55f), half);
+            dl->AddRectFilled(ImVec2(x - half, at), ImVec2(x + half, at + pill), Col::Alpha(accent, 0.55f), half);
             DrawIconCentred(dl, Icon::ChevronUp, ImVec2(x, top + end * 0.5f), S(14),
-                Col::Alpha(t.color.accent, scroll > 1 ? 0.6f : 0.25f), 1.2f);
+                Col::Alpha(accent, scroll > 1 ? 0.6f : 0.25f), 1.2f);
             DrawIconCentred(dl, Icon::ChevronDown, ImVec2(x, bottom - end * 0.5f), S(14),
-                Col::Alpha(t.color.accent, scroll < most - 1 ? 0.6f : 0.25f), 1.2f);
+                Col::Alpha(accent, scroll < most - 1 ? 0.6f : 0.25f), 1.2f);
         }
 
         // ---------------------------------------------------------------- rows
@@ -1681,17 +1944,53 @@ namespace xt::novus::pad
             return row && !look::IconOf(*row).Empty();
         }
 
-        // The mark at the right edge of a row that A does something with: a chevron where it goes deeper, a pencil where
-        // it types, a play mark where it runs.
+        // The mark at the right edge of a row that A does something with: a chevron where it goes deeper, a round button
+        // where it runs.
         Icon TrailOf(const xt::Feature* row)
         {
             if (Opens(row))
                 return Icon::ChevronRight;
-            if (dynamic_cast<const xt::TextField*>(row))
-                return Icon::Pencil;
             const auto choice = dynamic_cast<const xt::Choice*>(row);
             return dynamic_cast<const xt::Button*>(row) || (choice && choice->run) ? Icon::Play : Icon::None;
         }
+
+        float TrailRoom(const xt::Feature* row)
+        {
+            const Icon trail = TrailOf(row);
+            return trail == Icon::Play ? S(RunSize + 12) : trail != Icon::None ? S(24) : 0.0f;
+        }
+
+        // As high as a switch, red all the time when it can't be undone. The focus fills it. A job that's still running
+        // spins inside.
+        void RunButton(ImDrawList* dl, const xt::Feature* row, ImVec2 centre, bool lit, float alpha)
+        {
+            const Theme& t = T();
+            const auto button = dynamic_cast<const xt::Button*>(row);
+            const bool danger = button && button->danger;
+            const float r = S(RunSize) * 0.5f;
+            const bool busy = Busy(row);
+            if (lit && !busy)
+            {
+                const ImU32 from = danger ? t.color.danger : t.color.accent;
+                const int first = dl->VtxBuffer.Size;
+                dl->AddCircleFilled(centre, r, from, 0);
+                GradientPaint(dl, first, centre - ImVec2(r, 0), centre + ImVec2(r, 0), from,
+                    danger ? Col::Darken(t.color.danger, 0.15f) : t.color.accentDeep);
+            }
+            else
+            {
+                dl->AddCircleFilled(centre, r, danger ? Col::Alpha(t.color.danger, 0.10f * alpha) : Col::White(0.07f * alpha), 0);
+                dl->AddCircle(centre, r - S(0.5f), danger ? Col::Alpha(t.color.danger, 0.50f * alpha) : Col::White(0.14f * alpha), 0, S(1));
+            }
+            if (busy)
+                DrawSpinner(dl, centre, S(8), Lit());
+            else
+                DrawIconCentred(dl, Icon::Play, centre, S(14),
+                    Col::Alpha(lit ? (danger ? Col::White() : t.color.onAccent) : danger ? t.color.danger : t.color.inkMute, alpha), 1.3f);
+        }
+
+        // What a line of text's well holds besides the text: the room at both ends, the gap and the pencil.
+        constexpr float WellPad = 48;
 
         // How a row shares its width and how tall that makes it. The list lays out with it and the row draws with it,
         // so the two always agree.
@@ -1720,7 +2019,7 @@ namespace xt::novus::pad
             if (const auto button = dynamic_cast<const xt::Button*>(row); button && button->primary)
                 return fit;
             const float inner = width - S(16) - (art ? S(12) + S(ArtColumn) + S(12) : S(16));
-            const float trail = TrailOf(row) != Icon::None ? S(24) : 0.0f;
+            const float trail = TrailRoom(row);
             ImFont* medium = FontOf(Weight::Medium);
             if (dynamic_cast<const xt::Toggle*>(row))
                 fit.control = S(52);
@@ -1733,7 +2032,7 @@ namespace xt::novus::pad
                 const std::string* widest = &SelectedOf(choice);
                 float most = 0;
                 for (const std::string& option : choice->Options())
-                    if (const float each = Measure(medium, S(ValueSize), option).x; each > most)
+                    if (const float each = Measure(FontOf(Weight::SemiBold), S(ValueSize), option).x; each > most)
                     {
                         most = each;
                         widest = &option;
@@ -1745,7 +2044,7 @@ namespace xt::novus::pad
                     label = S(2) + Widest(Weight::Medium, S(LabelSize),
                                        Wrap(Weight::Medium, S(LabelSize), row->Label(), room * 0.5f, 2));
                 fit.valueRoom = room - label;
-                fit.control = trail + Value(nullptr, *widest, {}, 0.0f, fit.valueRoom, false);
+                fit.control = trail + Value(nullptr, choice, *widest, {}, 0.0f, fit.valueRoom, false, false);
             }
             else
             {
@@ -1754,9 +2053,12 @@ namespace xt::novus::pad
                 const std::string text = row->ValueText();
                 const float labelNeeds = Measure(medium, S(LabelSize), row->Label()).x + S(24);
                 fit.valueRoom = std::max(S(170), inner - trail - labelNeeds);
-                if (!text.empty())
+                if (dynamic_cast<const xt::TextField*>(row))
+                    fit.control = std::clamp(Measure(FontOf(Weight::SemiBold), S(ValueSize), text).x + S(WellPad), S(120), fit.valueRoom);
+                else if (!text.empty())
                     fit.value = &Wrap(Weight::Medium, S(ValueSize), text, fit.valueRoom, 2);
-                fit.control = trail + (fit.value ? Widest(Weight::Medium, S(ValueSize), *fit.value) : 0.0f);
+                if (fit.control <= 0)
+                    fit.control = trail + (fit.value ? Widest(Weight::Medium, S(ValueSize), *fit.value) : 0.0f);
             }
 
             // The label, then the help or the reason the row is locked, each on up to two lines. The row grows to hold
@@ -1790,6 +2092,7 @@ namespace xt::novus::pad
             const float cy = (min.y + max.y) * 0.5f;
             const ImVec2 right(max.x - pad, cy);
             const float controlAlpha = alpha * (locked ? 0.45f : 1.0f);
+            const bool lit = focused && !locked;
 
             // The main action of a list is a filled accent button, so it can't be mistaken for a row to step into.
             if (const auto button = dynamic_cast<xt::Button*>(row); button && button->primary)
@@ -1806,6 +2109,8 @@ namespace xt::novus::pad
                 Text(dl, label, (a.x + b.x) * 0.5f - extent.x * 0.5f, cy, S(LabelSize), Col::Alpha(t.color.onAccent, alpha),
                     Weight::SemiBold);
                 PressPulse(dl, row, a, b, alpha);
+                if (focused)
+                    ButtonRing(dl, a, b, S(12));
                 // The button has no room for a second line, so the strip over the prompts says what it does or why it
                 // can't.
                 if (focused && (locked || !row->Help().empty()))
@@ -1815,37 +2120,41 @@ namespace xt::novus::pad
             const RowFit fit = FitRow(row, max.x - min.x, art);
             PressPulse(dl, row, ImVec2(min.x, min.y + S(3)), ImVec2(max.x, max.y - S(3)), alpha);
 
-            // What's on gets a small accent mark in the card's margin, so a list shows at a glance what's changed.
-            if (look::IsOn(row))
-                dl->AddRectFilled(ImVec2(min.x - S(8), cy - S(8)), ImVec2(min.x - S(5), cy + S(8)),
-                    Col::Alpha(t.color.accent, alpha), S(2));
-
-            // A chevron only where A goes deeper. What runs gets a play mark, in red when it can't be undone.
             float edge = right.x;
             if (const Icon trail = TrailOf(row); trail != Icon::None)
             {
-                const auto button = dynamic_cast<const xt::Button*>(row);
-                // A job that's still running spins where its play mark was.
-                if (Busy(row))
-                    DrawSpinner(dl, ImVec2(edge - S(9), cy), S(8));
+                if (trail == Icon::Play)
+                    RunButton(dl, row, ImVec2(edge - S(RunSize) * 0.5f, cy), lit, controlAlpha);
                 else
-                    DrawIconCentred(dl, trail, ImVec2(edge - S(9), cy), trail == Icon::Play ? S(14) : S(18),
-                        Col::Alpha(button && button->danger ? t.color.danger : t.color.inkFaint, controlAlpha), 1.3f);
-                edge -= S(24);
+                    DrawIconCentred(dl, trail, ImVec2(edge - S(9), cy), S(18), Col::Alpha(lit ? Lit() : t.color.inkFaint, controlAlpha),
+                        1.3f);
+                edge -= TrailRoom(row);
             }
             if (const auto toggle = dynamic_cast<xt::Toggle*>(row))
                 Switch(dl, row, toggle->On(), right, controlAlpha);
             else if (const auto slider = dynamic_cast<xt::Slider*>(row))
-                SliderBar(dl, slider, right, controlAlpha);
+                SliderBar(dl, slider, right, controlAlpha, lit);
             else if (const auto choice = dynamic_cast<xt::Choice*>(row))
-                Value(dl, SelectedOf(choice), ImVec2(edge, cy), controlAlpha, fit.valueRoom, true);
+                Value(dl, choice, SelectedOf(choice), ImVec2(edge, cy), controlAlpha, fit.valueRoom, lit, true);
+            else if (dynamic_cast<const xt::TextField*>(row))
+            {
+                const ImVec2 a(right.x - fit.control, cy - S(18)), b(right.x, cy + S(18));
+                dl->AddRectFilled(a, b, Col::Alpha(t.color.well, controlAlpha), S(8));
+                dl->AddRect(a, b, Col::Alpha(t.color.stroke, controlAlpha), S(8), 0, S(1));
+                const std::string text = row->ValueText();
+                Text(dl, text.empty() ? "Empty" : text, a.x + S(12), cy, S(ValueSize),
+                    Col::Alpha(text.empty() ? t.color.inkFaint : t.color.ink, controlAlpha), text.empty() ? Weight::Medium : Weight::SemiBold,
+                    Face::Body, fit.control - S(WellPad - 1));
+                DrawIconCentred(dl, Icon::Pencil, ImVec2(b.x - S(18), cy), S(15), Col::Alpha(lit ? Lit() : t.color.inkFaint, controlAlpha),
+                    1.3f);
+            }
             // A result shows as a toast, never here, since most don't fit a row.
             else if (fit.value)
             {
                 float y = cy - S(10) * static_cast<float>(fit.value->size() - 1);
                 for (const std::string& line : *fit.value)
                 {
-                    TextRight(dl, line, edge, y, S(ValueSize), Col::Alpha(t.color.inkMute, controlAlpha), Weight::Medium);
+                    TextRight(dl, line, edge, y, S(ValueSize), Col::Alpha(lit ? PlateMute() : t.color.inkMute, controlAlpha), Weight::Medium);
                     y += S(20);
                 }
             }
@@ -1858,7 +2167,7 @@ namespace xt::novus::pad
             // The strip over the prompts has the focused row's help or reason whole when two lines still cut it.
             if (fit.cut && focused)
                 cutFocus = row;
-            const ImU32 labelColour = Col::Alpha(locked ? t.color.inkFaint : t.color.ink, alpha);
+            const ImU32 labelColour = Col::Alpha(locked ? t.color.inkFaint : lit ? Col::White() : t.color.ink, alpha);
             if (!fit.under)
             {
                 TextLines(dl, *fit.label, left, cy, S(LabelSize), S(24), labelColour);
@@ -1880,86 +2189,47 @@ namespace xt::novus::pad
             }
             for (const std::string& line : *fit.under)
             {
-                Text(dl, line, x, y, S(HelpSize), Col::Alpha(t.color.inkMute, alpha));
+                Text(dl, line, x, y, S(HelpSize), Col::Alpha(lit ? PlateMute() : t.color.inkMute, alpha));
                 y += S(20);
             }
         }
 
-        // A page or a tab in a list: a tile for pages, the name, how much is on, and a chevron.
-        void DrawListItem(ImDrawList* dl, const Entry& entry, ImVec2 min, ImVec2 max, float alpha)
+        // A page's tile takes the hue of its first card.
+        void PageTile(ImDrawList* dl, const catalog::Page& page, ImVec2 min, float size, float radius)
+        {
+            const catalog::Section* first = nullptr;
+            for (const auto& tab : page.tabs)
+                if (!first && !tab.sections.empty())
+                    first = &tab.sections.front();
+            DrawIconTile(dl, min, min + ImVec2(size, size), first ? look::ToneOf(*first) : Tile::Blue, look::IconOf(page), radius);
+        }
+
+        // A page in the list: its tile, its name over its tabs, how much is on, and a chevron.
+        void DrawPageItem(ImDrawList* dl, const catalog::Page& page, ImVec2 min, ImVec2 max, bool focused)
         {
             const Theme& t = T();
-            const auto& page = catalog::Pages()[entry.page];
             const float cy = (min.y + max.y) * 0.5f;
+            const float tile = S(44);
             float x = min.x + S(14);
-            std::string name;
-            std::string detail;
-            int on = 0;
-            if (entry.tab < 0)
+            PageTile(dl, page, ImVec2(x, cy - tile * 0.5f), tile, S(12));
+            x += tile + S(14);
+            float right = max.x - S(16);
+            DrawIconCentred(dl, Icon::ChevronRight, ImVec2(right - S(9), cy), S(18), focused ? Lit() : t.color.inkFaint, 1.3f);
+            right -= S(18) + S(14);
+            if (const int on = OnIn(page); on > 0)
             {
-                const float tile = S(44);
-                const catalog::Section* first = nullptr;
+                right -= OnPill(dl, on, 0, cy, S(24), focused, false);
+                OnPill(dl, on, right, cy, S(24), focused, true);
+                right -= S(14);
+            }
+            std::string tabs;
+            if (page.tabs.size() > 1)
                 for (const auto& tab : page.tabs)
-                    if (!tab.sections.empty())
-                    {
-                        first = &tab.sections.front();
-                        break;
-                    }
-                DrawIconTile(dl, ImVec2(x, cy - tile * 0.5f), ImVec2(x + tile, cy + tile * 0.5f),
-                    first ? look::ToneOf(*first) : Tile::Blue, look::IconOf(page), S(12));
-                x += tile + S(14);
-                name = page.name;
-                on = OnIn(page);
-                const size_t tabs = page.tabs.size();
-                detail = tabs > 1 ? std::format("{} tabs", tabs) : std::string();
-            }
-            else
-            {
-                const auto& tab = page.tabs[entry.tab];
-                const float tile = S(36);
-                if (!tab.sections.empty())
-                {
-                    DrawIconTile(dl, ImVec2(x, cy - tile * 0.5f), ImVec2(x + tile, cy + tile * 0.5f),
-                        look::ToneOf(tab.sections.front()), look::IconOf(tab.sections.front()), S(10));
-                    x += tile + S(14);
-                }
-                // A browser tab has no cards, so it takes its first category's look.
-                else if (tab.browser && !tab.browser->categories.empty())
-                {
-                    const auto& category = tab.browser->categories.front();
-                    DrawIconTile(dl, ImVec2(x, cy - tile * 0.5f), ImVec2(x + tile, cy + tile * 0.5f),
-                        look::ToneNamed(category.tone, category.name), IconRef(look::Glyph(category.symbol)), S(10));
-                    x += tile + S(14);
-                }
-                // Cards made while the menu is open, or a browser without categories.
-                else
-                {
-                    DrawIconTile(dl, ImVec2(x, cy - tile * 0.5f), ImVec2(x + tile, cy + tile * 0.5f),
-                        look::ToneNamed({}, tab.name), look::IconOf(page), S(10));
-                    x += tile + S(14);
-                }
-                name = tab.name;
-                on = OnIn(tab);
-                // A browser tab says how much it lists, once the mod has set the list.
-                if (tab.browser)
-                    tab.browser->Sync();
-                if (tab.browser && !tab.browser->Entries().empty())
-                    detail = tab.browser->ValueText();
-            }
-            if (on > 0)
-                detail += (detail.empty() ? "" : "  \xC2\xB7  ") + std::format("{} on", on);
-            const float right = max.x - S(16);
-            DrawIconCentred(dl, Icon::ChevronRight, ImVec2(right - S(9), cy), S(18), Col::Alpha(t.color.inkFaint, alpha), 1.3f);
-            const float width = right - S(32) - x;
-            if (detail.empty())
-                Text(dl, name, x, cy, S(CardTitleSize), Col::Alpha(t.color.ink, alpha), Weight::Medium, Face::Display, width);
-            else
-            {
-                Text(dl, name, x, cy - S(10), S(CardTitleSize), Col::Alpha(t.color.ink, alpha), Weight::Medium, Face::Display,
-                    width);
-                Text(dl, detail, x, cy + S(13), S(HelpSize), Col::Alpha(on > 0 ? t.color.accent : t.color.inkFaint, alpha),
-                    Weight::Medium, Face::Body, width);
-            }
+                    tabs += (tabs.empty() ? "" : "  \xC2\xB7  ") + tab.name;
+            const ImU32 ink = focused ? Col::White() : t.color.ink;
+            Text(dl, page.name, x, tabs.empty() ? cy : cy - S(10), S(CardTitleSize), ink, Weight::Medium, Face::Display, right - x);
+            if (!tabs.empty())
+                Text(dl, tabs, x, cy + S(13), S(HelpSize), focused ? PlateMute() : t.color.inkFaint, Weight::Medium, Face::Body, right - x);
         }
 
         // ---------------------------------------------------------------- the sheet
@@ -1983,51 +2253,177 @@ namespace xt::novus::pad
             return {ImVec2(std::round(x), margin), ImVec2(std::round(x + width), screen.y - margin)};
         }
 
-        // Where the player is, like "Player › Basics". When it's too long the first parts go, so the level the
-        // player is on always shows.
-        std::string Crumb(ImFont* font, float size, float width)
+        // The levels past a tab, like "Basics › Saved Spot". When it's too long the first parts go, so the one the player
+        // is on always shows.
+        void DrawPath(ImDrawList* dl, float left, float right, float cy)
         {
+            const Theme& t = T();
             const auto& pages = catalog::Pages();
             std::vector<std::string> parts;
-            bool pageShown = false;
             for (const Level& level : stack)
             {
-                std::string part;
-                if (level.kind == Kind::Page)
-                {
-                    part = pages[level.page].name;
-                    pageShown = true;
-                }
-                else if (level.kind == Kind::Tab || level.kind == Kind::Browse)
-                {
-                    part = pageShown ? pages[level.page].tabs[level.tab].name : pages[level.page].name;
-                    if (const xt::Browser* browser = BrowserOf(level.page, level.tab);
-                        Categorised(browser) && browser->Category() >= 0)
-                        part += "  \xE2\x80\xBA  " + browser->categories[static_cast<size_t>(browser->Category())].name;
-                }
+                if (level.kind == Kind::Tab || level.kind == Kind::Browse)
+                    parts.push_back(pages[level.page].tabs.size() > 1 ? pages[level.page].tabs[level.tab].name : pages[level.page].name);
                 else if (level.kind == Kind::Find)
-                    part = "Search  \xE2\x80\xBA  " + findQuery;
+                    parts.insert(parts.end(), {"Search", findQuery});
                 else if (const auto browser = dynamic_cast<const xt::Browser*>(level.of))
-                    part = browser->SelectedEntry() ? browser->SelectedEntry()->name : "More";
-                else if (level.kind == Kind::Sub || level.kind == Kind::Pick)
-                    part = level.of->Label();
-                if (!part.empty())
-                    parts.push_back(part);
+                    parts.push_back(browser->SelectedEntry() ? browser->SelectedEntry()->name : "More");
+                else if (level.of)
+                    parts.push_back(level.of->Label());
             }
-            if (parts.empty())
-                return "Menu";
-            const auto join = [&](size_t from) {
-                std::string text = from > 0 ? "\xE2\x80\xA6" : "";
-                for (size_t i = from; i < parts.size(); ++i)
-                    text += (text.empty() ? "" : "  \xE2\x80\xBA  ") + parts[i];
-                return text;
+            const float size = S(CaptionSize + 1), arrow = S(14), gap = S(8);
+            ImFont* font = FontOf(Weight::SemiBold);
+            float x = left;
+            // The welcome has nothing to go back to.
+            if (stack.back().of != WelcomeRow())
+            {
+                DrawIconCentred(dl, Icon::ChevronLeft, ImVec2(x + arrow * 0.5f, cy), arrow, t.color.inkFaint, 1.3f);
+                x += arrow + gap;
+            }
+            const auto needs = [&] {
+                float width = -(arrow + gap * 2);
+                for (const std::string& part : parts)
+                    width += Measure(font, size, part).x + arrow + gap * 2;
+                return width;
             };
-            for (size_t from = 0; from + 1 < parts.size(); ++from)
-                if (Measure(font, size, join(from)).x <= width)
-                    return join(from);
-            return join(parts.size() - 1);
+            for (bool whole = true; parts.size() > 1 && needs() > right - x; whole = false)
+            {
+                if (!whole)
+                    parts.erase(parts.begin());
+                if (parts.size() > 1)
+                    parts.front() = "...";
+            }
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                const bool last = i + 1 == parts.size();
+                x += Text(dl, parts[i], x, cy, size, last ? t.color.ink : t.color.inkFaint, Weight::SemiBold, Face::Body,
+                         last ? right - x : 0.0f) +
+                     gap;
+                if (!last)
+                    DrawIconCentred(dl, Icon::ChevronRight, ImVec2(x + arrow * 0.5f, cy), arrow, t.color.inkFaint, 1.3f);
+                x += arrow + gap;
+            }
         }
 
+        // One of the bumpers at the end of what it steps through. It dims while a question or the keyboard is up, since it
+        // doesn't step then.
+        float DrawBumper(ImDrawList* dl, Hint hint, float x, float cy)
+        {
+            return prompts::DrawHint(dl, prompts::Device(), hint, ImVec2(x, cy), S(PromptHeight), typing.row || confirm.row ? 0.35f : 1.0f);
+        }
+
+        // The page and its tabs, with LB and RB at their ends. Past a tab it's the way back.
+        void DrawWhere(ImDrawList* dl, float left, float right, float cy)
+        {
+            const Theme& t = T();
+            const Level& top = stack.back();
+            if (top.kind != Kind::Tab && top.kind != Kind::Browse)
+            {
+                DrawPath(dl, left, right, cy);
+                return;
+            }
+            const auto& page = catalog::Pages()[top.page];
+            const float tile = S(24), nameSize = S(18), end = S(14), inset = S(10), gap = S(2);
+            PageTile(dl, page, ImVec2(left, cy - tile * 0.5f), tile, S(7));
+            const float x = left + tile + S(10);
+            const auto name = [&](float room) {
+                Text(dl, page.name, x, cy, nameSize, t.color.ink, Weight::Medium, Face::Display, room);
+            };
+            // In a browser they step the categories first, so they're at the ends of that row.
+            const bool caps = CanRing() && !Categorised(BrowserOf(top.page, top.tab));
+            if (page.tabs.size() < 2)
+            {
+                if (caps && !typing.row && !confirm.row)
+                    right -= prompts::DrawRow(dl, {{Hint::Tabs, "Page"}}, ImVec2(right, cy), S(PromptHeight), S(CaptionSize), true) + S(16);
+                name(right - x);
+                return;
+            }
+
+            ImFont* font = FontOf(Weight::SemiBold);
+            const float capW = caps ? prompts::HintWidth(prompts::Device(), Hint::NextTab, S(PromptHeight)) : 0.0f;
+            const float ends = caps ? capW + end : 0.0f;
+            const float avail = right - x - ends * 2 - S(16);
+            const float wanted = avail - Measure(FontOf(Weight::Medium, Face::Display), nameSize, page.name, Face::Display).x - S(1);
+            // The other tabs say how much is on in them, when there's room for that. The one that's open shows it itself.
+            std::vector<std::string> counts(page.tabs.size());
+            for (size_t i = 0; i < counts.size(); ++i)
+                if (const int on = static_cast<int>(i) == top.tab ? 0 : OnIn(page.tabs[i]))
+                    counts[i] = std::to_string(on);
+            const auto widthOf = [&](size_t i) {
+                return inset * 2 + Measure(font, S(CaptionSize), page.tabs[i].name).x +
+                       (counts[i].empty() ? 0.0f : S(6) + Measure(font, S(CaptionSize), counts[i]).x);
+            };
+            const auto widthOfAll = [&] {
+                float width = -gap;
+                for (size_t i = 0; i < counts.size(); ++i)
+                    width += widthOf(i) + gap;
+                return width;
+            };
+            float total = widthOfAll();
+            if (total > wanted)
+            {
+                std::ranges::fill(counts, std::string());
+                total = widthOfAll();
+            }
+            // A long page name gives way until the open tab and some of its neighbours show.
+            const float least = std::min({total, std::max(S(200), widthOf(static_cast<size_t>(top.tab)) + S(112)), avail - S(48)});
+            const float room = std::min(total, std::max(wanted, least));
+            name(avail - room);
+            const float x1 = right - ends, x0 = x1 - room;
+            if (caps)
+            {
+                DrawBumper(dl, Hint::PrevTab, x0 - ends, cy);
+                DrawBumper(dl, Hint::NextTab, right - capW, cy);
+            }
+
+            float middle = 0;
+            for (size_t i = 0; i <= static_cast<size_t>(top.tab); ++i)
+                middle += i == static_cast<size_t>(top.tab) ? widthOf(i) * 0.5f : widthOf(i) + gap;
+            const float slide = SlideTo(SubId(0x7A65D31Fu, static_cast<unsigned>(top.page)), middle, total, room);
+            const float half = S(TabHeight) * 0.5f;
+            const int first = dl->VtxBuffer.Size;
+            dl->PushClipRect(ImVec2(x0, cy - half), ImVec2(x1, cy + half), true);
+            float at = std::round(x0 - slide);
+            for (size_t i = 0; i < counts.size(); ++i)
+            {
+                const bool on = static_cast<int>(i) == top.tab;
+                const ImVec2 a(at, cy - half), b(at + widthOf(i), cy + half);
+                if (on)
+                {
+                    dl->AddRectFilled(a, b, Wash(), S(8));
+                    // The same shape cut down to its bottom edge, so the line follows the corners.
+                    dl->PushClipRect(ImVec2(a.x, b.y - S(2)), b, true);
+                    dl->AddRectFilled(a, b, Lit(), S(8));
+                    dl->PopClipRect();
+                }
+                const float used = Text(dl, page.tabs[i].name, at + inset, cy, S(CaptionSize), on ? t.color.ink : t.color.inkFaint,
+                    Weight::SemiBold);
+                if (!counts[i].empty())
+                    Text(dl, counts[i], at + inset + used + S(6), cy, S(CaptionSize), Lit(), Weight::SemiBold);
+                at = b.x + gap;
+            }
+            dl->PopClipRect();
+            FadeEnds(dl, first, x0, x1, S(56), slide, total);
+        }
+
+        // The menu search, over the page list. The plate is drawn before it.
+        void DrawFind(ImDrawList* dl, ImVec2 min, ImVec2 max, bool focused)
+        {
+            const Theme& t = T();
+            const float cy = (min.y + max.y) * 0.5f;
+            dl->AddRectFilled(min, max, Col::White(0.04f), S(12));
+            if (!focused)
+                dl->AddRect(min, max, t.color.strokeSoft, S(12), 0, S(1));
+            const ImU32 ink = focused ? PlateMute() : t.color.inkFaint;
+            DrawIconCentred(dl, Icon::Search, ImVec2(min.x + S(25), cy), S(18), ink, 1.2f);
+            const float cap = prompts::HintWidth(prompts::Device(), Hint::Reset, S(PromptHeight));
+            prompts::DrawHint(dl, prompts::Device(), Hint::Reset, ImVec2(max.x - S(12) - cap, cy), S(PromptHeight));
+            Text(dl, "Search every page", min.x + S(46), cy, S(ValueSize), ink, Weight::Medium, Face::Body, max.x - S(24) - cap - min.x - S(46));
+        }
+
+        std::vector<Prompt> saidPrompts;
+
+        // What A does, what the D-pad changes, X, Y, then B. Moving the focus goes without saying.
         std::vector<Prompt> PromptsFor(xt::Feature* focused)
         {
             const Level& top = stack.back();
@@ -2037,19 +2433,17 @@ namespace xt::novus::pad
             {
                 if (keyboard)
                     return {{Hint::Enter, "Keep"}, {Hint::Escape, "Cancel"}};
-                // Space is last before Cancel, since it's the first to go when the line is too long and it has a key.
-                return {{Hint::Move, "Move"}, {Hint::Select, "Type"}, {Hint::Options, "Delete"}, {Hint::PrevTab, "Shift"},
-                    {Hint::NextTab, "Done"}, {Hint::Reset, "Space"}, {Hint::Back, "Cancel"}};
+                // The other buttons are on the keys they press.
+                return {{Hint::Select, "Type"}, {Hint::Back, "Cancel"}};
             }
             if (confirm.row)
-                return {{Hint::Change, "Choose"}, {Hint::Select, "Select"}, {Hint::Back, "Cancel"}};
+                return {{Hint::Select, "Select"}, {Hint::Change, "Choose"}, {Hint::Back, "Cancel"}};
             if (top.kind == Kind::Pick)
             {
                 const auto choice = dynamic_cast<const xt::Choice*>(top.of);
-                list.push_back({Hint::Move, "Move"});
+                list.push_back({Hint::Select, "Pick"});
                 if (choice && choice->Count() > PickJump * 2)
                     list.push_back({Hint::Change, "Jump"});
-                list.push_back({Hint::Select, "Pick"});
                 list.push_back({Hint::Back, "Back"});
                 return list;
             }
@@ -2062,17 +2456,16 @@ namespace xt::novus::pad
                 {
                     const auto bar = BarOf(*browser);
                     const xt::Feature* cell = bar[static_cast<size_t>(std::min(top.bar, static_cast<int>(bar.size()) - 1))];
-                    list = {{Hint::Change, "Move"},
-                        {Hint::Select, cell == browser->search ? "Search" : cell == browser->view ? "Switch" : cell->Label()}};
+                    list.push_back(
+                        {Hint::Select, cell == browser->search ? "Search" : cell == browser->view ? "Switch" : cell->Label()});
                 }
                 else
                 {
-                    list.push_back({Hint::Move, "Move"});
+                    if (browser->SelectedEntry() && browser->run->Blocked().empty() && !Busy(browser->run))
+                        list.push_back({Hint::Select, browser->run->Label()});
                     if (!browser->Grid() && CountsHere(*browser))
                         list.push_back({Hint::Change, browser->amount->Label()});
                 }
-                if (browser->SelectedEntry() && browser->run->Blocked().empty() && !Busy(browser->run))
-                    list.push_back({Hint::Select, browser->run->Label()});
                 if (HasMore(browser))
                     list.push_back({Hint::Options, "More"});
                 // An empty list has room for the same words its line and the other layout's button use.
@@ -2083,23 +2476,18 @@ namespace xt::novus::pad
                 return list;
             }
 
-            list.push_back({Hint::Move, "Move"});
-            if (top.kind == Kind::Home || top.kind == Kind::Page)
-            {
-                list.push_back({Hint::Select, "Open"});
-                list.push_back({Hint::Reset, "Search"});
-            }
+            // Y is on the search itself.
+            if (top.kind == Kind::Home)
+                list.push_back({Hint::Select, top.bar >= 0 ? "Search" : "Open"});
             else if (focused)
             {
                 const bool usable = Usable(focused);
-                const bool button = dynamic_cast<xt::Button*>(focused);
+                const auto button = dynamic_cast<xt::Button*>(focused);
                 const auto choice = dynamic_cast<xt::Choice*>(focused);
-                // A toggle only has the one thing to do, so it gets the one prompt.
-                if (usable && (dynamic_cast<xt::Slider*>(focused) || choice))
-                    list.push_back({Hint::Change, "Change"});
                 if (usable && !Busy(focused))
                 {
-                    const char* select = button || (choice && choice->run) ? "Run"
+                    const char* select = button && !button->link.empty()   ? "Open"
+                                       : button || (choice && choice->run) ? "Run"
                                        : Opens(focused)                    ? "Open"
                                        : dynamic_cast<xt::TextField*>(focused) ? "Edit"
                                        : dynamic_cast<xt::Toggle*>(focused)    ? "Toggle"
@@ -2107,54 +2495,59 @@ namespace xt::novus::pad
                                                                            : "List";
                     list.push_back({Hint::Select, select});
                 }
-                if (const char* word = ResetWord(focused))
-                    list.push_back({Hint::Reset, word});
+                // A toggle only has the one thing to do, so it gets the one prompt.
+                if (usable && (dynamic_cast<xt::Slider*>(focused) || choice))
+                    list.push_back({Hint::Change, "Change"});
                 if (look::HasOptions(focused) && !Opens(focused))
                     list.push_back({Hint::Options, "Options"});
                 else if (ListsOnOptions(focused))
                     list.push_back({Hint::Options, "List"});
+                if (const char* word = ResetWord(focused))
+                    list.push_back({Hint::Reset, word});
             }
-            // The welcome stays until Done, so there's no going back from it.
-            if (top.of != WelcomeRow())
+            // The welcome stays until Done, so there's no going back from it. It's also where a new player learns to move.
+            if (top.of == WelcomeRow())
+                list.push_back({Hint::Move, "Move"});
+            else
                 list.push_back({Hint::Back, stack.size() > 1 ? "Back" : "Close"});
             // LB and RB show on the line under the title, beside the tab they change.
             return list;
         }
 
-        // Lays the prompts out on one line at the bottom, never two, so the list keeps its height. A line that doesn't fit
-        // closes its gaps, then leaves out Move, since the D-pad is plain, then shrinks a little, then drops prompts from
-        // the middle. Back always stays. Returns the height used.
+        // Lays the prompts out on one line at the bottom, never two, so the list keeps its height. What A does is bright, and
+        // Back keeps its place at the right end. A line that doesn't fit closes its gaps, then shrinks a little, then drops
+        // prompts from before Back. Returns the height used.
         float DrawPrompts(ImDrawList* dl, const std::vector<Prompt>& list, ImVec2 bottomLeft, float width, bool draw)
         {
             std::vector<Prompt> line;
-            for (const Prompt& prompt : list)
-                if (prompts::RowWidth({prompt}, S(PromptHeight), S(PromptLabelSize)) > 0)
-                    line.push_back(prompt);
+            for (Prompt prompt : list)
+                if (prompts::HintWidth(prompts::Device(), prompt.hint, S(PromptHeight)) > 0)
+                {
+                    prompt.strong = prompt.hint == Hint::Select || prompt.hint == Hint::Enter;
+                    line.push_back(std::move(prompt));
+                }
 
             float scale = 1.0f;
-            const auto fits = [&](float gapShare) {
-                const float h = S(PromptHeight) * scale;
-                float used = 0;
-                for (const Prompt& prompt : line)
-                    used += (used > 0 ? h * gapShare : 0) + prompts::RowWidth({prompt}, h, S(PromptLabelSize) * scale);
-                return used <= width;
+            float gap = 0;
+            const auto widthOf = [&](const Prompt& prompt) {
+                return prompts::RowWidth({prompt}, S(PromptHeight) * scale, S(PromptLabelSize) * scale);
             };
-            float gapShare = 0.9f;
-            const auto settle = [&](float least) {
+            const auto fits = [&](float least) {
                 for (scale = 1.0f; scale > least - 0.01f; scale -= 0.05f)
-                    for (gapShare = 0.9f; gapShare > 0.49f; gapShare -= 0.2f)
-                        if (fits(gapShare))
+                    for (gap = 22; gap >= 12; gap -= 5)
+                    {
+                        float used = -S(gap);
+                        for (const Prompt& prompt : line)
+                            used += S(gap) + widthOf(prompt);
+                        if (used <= width)
                             return true;
+                    }
                 scale = least;
-                gapShare = 0.5f;
+                gap = 12;
                 return false;
             };
-            if (!settle(1.0f))
-            {
-                std::erase_if(line, [](const Prompt& prompt) { return prompt.label == "Move"; });
-                while (!settle(0.85f) && line.size() > 1)
-                    line.erase(line.end() - 2);
-            }
+            while (!fits(0.85f) && line.size() > 2)
+                line.erase(line.end() - 2);
 
             const float h = S(PromptHeight) * scale;
             const float height = h + S(10);
@@ -2162,9 +2555,11 @@ namespace xt::novus::pad
             {
                 float x = bottomLeft.x;
                 for (const Prompt& prompt : line)
-                    x += prompts::DrawRow(dl, {prompt}, ImVec2(x, bottomLeft.y - height * 0.5f), h,
-                             S(PromptLabelSize) * scale) +
-                         h * gapShare;
+                {
+                    if (prompt.hint == Hint::Back || prompt.hint == Hint::Escape)
+                        x = bottomLeft.x + width - widthOf(prompt);
+                    x += prompts::DrawRow(dl, {prompt}, ImVec2(x, bottomLeft.y - height * 0.5f), h, S(PromptLabelSize) * scale) + S(gap);
+                }
             }
             return height;
         }
@@ -2232,8 +2627,10 @@ namespace xt::novus::pad
                 }
                 else
                     dl->AddRectFilled(a, b, Col::White(0.07f), S(12));
-                if (focusedButton)
-                    FocusRing(dl, a, b, S(12), S(2));
+                if (focusedButton && sure)
+                    ButtonRing(dl, a, b, S(12));
+                else if (focusedButton)
+                    Plate(dl, a, b, S(12));
                 // The button says what it does, like the other layout's.
                 const std::string label = sure ? confirm.row->Label() : "Cancel";
                 const float inside = widths[i] - S(32);
@@ -2245,15 +2642,88 @@ namespace xt::novus::pad
                     extent = Measure(labelFont, size, label);
                 }
                 Text(dl, label, std::max(a.x + S(16), (a.x + b.x) * 0.5f - extent.x * 0.5f), (a.y + b.y) * 0.5f, size,
-                    sure ? Col::White() : t.color.ink, Weight::SemiBold, Face::Body, inside);
+                    sure && !confirm.row->danger ? t.color.onAccent : sure || focusedButton ? Col::White() : t.color.ink,
+                    Weight::SemiBold, Face::Body, inside);
             }
+        }
+
+        constexpr float KeyHeight = 48;
+        constexpr float NumberKeyHeight = 56;
+
+        // One key of the keyboard or the number pad. A key that a button also presses shows that button.
+        struct KeyLook
+        {
+            std::string label;
+            float size = 0;
+            Face face = Face::Body;
+            Hint hint = Hint::Move;
+            bool focused = false;
+            bool done = false;
+            bool on = false;
+        };
+
+        void DrawKey(ImDrawList* dl, ImVec2 a, ImVec2 b, const KeyLook& key)
+        {
+            const Theme& t = T();
+            const bool special = key.done || key.hint != Hint::Move;
+            if (key.done)
+            {
+                const int first = dl->VtxBuffer.Size;
+                dl->AddRectFilled(a, b, t.color.accent, S(8));
+                GradientPaint(dl, first, a, ImVec2(b.x, a.y), t.color.accent, t.color.accentDeep);
+            }
+            else
+                dl->AddRectFilled(a, b, key.on ? Wash() : Col::White(special ? 0.05f : 0.07f), S(8));
+            if (key.focused && key.done)
+                ButtonRing(dl, a, b, S(8));
+            else if (key.focused)
+                Plate(dl, a, b, S(8));
+
+            // A keyboard types straight into the line, so it has no buttons for these.
+            const input::Device device = prompts::Device();
+            const bool hinted = special && device != input::Device::Keyboard;
+            const Weight weight = special ? Weight::SemiBold : Weight::Medium;
+            float hintH = hinted ? S(23) : 0.0f, gap = hinted ? S(7) : 0.0f, size = key.size;
+            const auto needs = [&] {
+                const float cap = hinted ? prompts::HintWidth(device, key.hint, hintH) + gap : 0.0f;
+                return cap + Measure(FontOf(weight, key.face), size, key.label, key.face).x;
+            };
+            if (const float share = (b.x - a.x - S(8)) / needs(); share < 1)
+            {
+                hintH *= share;
+                gap *= share;
+                size *= share;
+            }
+            float x = (a.x + b.x - needs()) * 0.5f;
+            const float cy = (a.y + b.y) * 0.5f;
+            if (hinted)
+            {
+                const int first = dl->VtxBuffer.Size;
+                const float used = prompts::DrawHint(dl, device, key.hint, ImVec2(x, cy), hintH);
+                // The button is drawn light, which is lost on Done under a pale accent.
+                if (key.done)
+                    GradientPaint(dl, first, ImVec2(x, cy), ImVec2(x + used, cy), t.color.onAccent, t.color.onAccent);
+                x += used + gap;
+            }
+            Text(dl, key.label, x, cy, size, key.done ? t.color.onAccent : key.focused ? Col::White() : t.color.ink, weight, key.face);
+        }
+
+        // What the number pad takes, like "50 to 300", with the default after it.
+        std::string RangeOf(const xt::Slider& slider)
+        {
+            const auto named = [&](float value) {
+                const std::string text = slider.text ? slider.text(value) : std::string();
+                return text.empty() ? std::format("{:g}", value) : text;
+            };
+            const std::string range = std::format("{} to {}", named(slider.Min()), named(slider.Max()));
+            return slider.Live() ? range : std::format("{}  \xC2\xB7  Default {}", range, named(slider.Default()));
         }
 
         // How tall the on-screen keyboard's box is.
         float KeyboardHeight()
         {
-            const auto& rows = Keys();
-            const float gridH = S(48) * static_cast<float>(rows.size()) + S(8) * static_cast<float>(rows.size() - 1);
+            const auto rows = static_cast<float>(typing.slider ? 4 : Keys().size());
+            const float gridH = S(typing.slider ? NumberKeyHeight : KeyHeight) * rows + S(8) * (rows - 1);
             return S(20) * 2 + S(30) + S(10) + S(56) + S(16) + gridH;
         }
 
@@ -2262,10 +2732,8 @@ namespace xt::novus::pad
             const Theme& t = T();
             const float pad = S(20);
             const float width = sheet.max.x - sheet.min.x - S(Gutter) * 2;
-            const auto& rows = Keys();
+            const xt::Slider* slider = typing.slider;
             const float keyGap = S(8);
-            const float key = std::floor((width - pad * 2 - keyGap * 9) / 10);
-            const float keyH = S(48);
             const float fieldH = S(56);
             const float height = KeyboardHeight();
             const ImVec2 min(sheet.min.x + S(Gutter), std::max(sheet.min.y + S(HeaderHeight), listBottom - S(16) - height));
@@ -2276,10 +2744,16 @@ namespace xt::novus::pad
             dl->AddRect(min, max, t.color.stroke, S(16), 0, S(1));
 
             float y = min.y + pad + S(15);
-            Text(dl, typing.row->Label(), min.x + pad, y, S(CardTitleSize), t.color.ink, Weight::Medium, Face::Display,
-                width * 0.6f);
-            TextRight(dl, std::format("{} / {}", typing.text.size(), xt::TextField::Limit), max.x - pad, y, S(CaptionSize),
-                t.color.inkFaint);
+            const std::string limit = slider ? RangeOf(*slider) : std::format("{} / {}", typing.text.size(), xt::TextField::Limit);
+            // A number past an end of the range is kept at that end, so the range lights up. One that's still too small may
+            // only be half typed.
+            float typed = 0;
+            const bool read = std::from_chars(typing.text.data(), typing.text.data() + typing.text.size(), typed).ec == std::errc();
+            const bool outside = slider && read && (typed > slider->Max() || (typed < 0 && typed < slider->Min()));
+            const float limitW =
+                TextRight(dl, limit, max.x - pad, y, S(CaptionSize), outside ? t.color.warn : slider ? t.color.inkMute : t.color.inkFaint);
+            Text(dl, slider ? slider->Label() : typing.row->Label(), min.x + pad, y, S(CardTitleSize), t.color.ink, Weight::Medium,
+                Face::Display, width - pad * 2 - limitW - S(16));
             y += S(15) + S(10);
             const ImVec2 fieldMin(min.x + pad, y);
             const ImVec2 fieldMax(max.x - pad, y + fieldH);
@@ -2291,8 +2765,43 @@ namespace xt::novus::pad
             if (std::fmod(clock, 1.0) < 0.6)
                 dl->AddLine(ImVec2(textX + used + S(2), fieldMin.y + S(14)), ImVec2(textX + used + S(2), fieldMax.y - S(14)),
                     t.color.accent, S(2));
+            // The unit after the number, or what the slider is at until there is one.
+            if (slider)
+            {
+                std::string after = typing.text.empty() ? slider->ValueText() : slider->Unit();
+                after.erase(0, after.find_first_not_of(' '));
+                Text(dl, after, textX + used + S(10), (fieldMin.y + fieldMax.y) * 0.5f, S(LabelSize), t.color.inkFaint, Weight::Medium);
+            }
             y = fieldMax.y + S(16);
 
+            if (slider)
+            {
+                const float w = std::floor((width - pad * 2 - keyGap * 3) / 4), h = S(NumberKeyHeight);
+                const auto keys = NumberKeys(*slider);
+                const size_t focused = NumberKeyAt(keys, typing.keyColumn, typing.keyRow);
+                for (size_t i = 0; i < keys.size(); ++i)
+                {
+                    const NumberKey& key = keys[i];
+                    const auto span = [&](float each, int count) {
+                        return each * static_cast<float>(count) + keyGap * static_cast<float>(count - 1);
+                    };
+                    const ImVec2 a(min.x + pad + (w + keyGap) * static_cast<float>(key.column), y + (h + keyGap) * static_cast<float>(key.row));
+                    KeyLook look{std::string(1, key.key), S(22), Face::Display};
+                    if (key.key == '\b')
+                        look = {"Delete", S(CaptionSize), Face::Body, Hint::Options};
+                    if (key.key == '\r')
+                        look = {"Done", S(CaptionSize), Face::Body, Hint::NextTab};
+                    look.done = key.key == '\r';
+                    look.focused = i == focused;
+                    DrawKey(dl, a, a + ImVec2(span(w, key.columns), span(h, key.rows)), look);
+                }
+                return;
+            }
+
+            const auto& rows = Keys();
+            const float key = std::floor((width - pad * 2 - keyGap * 9) / 10);
+            const float keyH = S(KeyHeight);
+            constexpr Hint shortcuts[] = {Hint::PrevTab, Hint::Reset, Hint::Options, Hint::NextTab};
             for (size_t r = 0; r < rows.size(); ++r)
             {
                 float x = min.x + pad;
@@ -2300,27 +2809,14 @@ namespace xt::novus::pad
                 {
                     const Key& each = rows[r][c];
                     const float w = key * static_cast<float>(each.span) + keyGap * static_cast<float>(each.span - 1);
-                    const ImVec2 a(x, y), b(x + w, y + keyH);
-                    const bool focused = static_cast<int>(r) == typing.keyRow && static_cast<int>(c) == typing.keyColumn;
                     const bool special = r + 1 == rows.size();
-                    const bool done = special && c + 1 == rows[r].size();
-                    const bool shiftOn = special && c == 0 && typing.shift;
-                    if (done)
-                    {
-                        const int first = dl->VtxBuffer.Size;
-                        dl->AddRectFilled(a, b, t.color.accent, S(8));
-                        GradientPaint(dl, first, a, ImVec2(b.x, a.y), t.color.accent, t.color.accentDeep);
-                    }
-                    else
-                        dl->AddRectFilled(a, b, shiftOn ? t.color.accentWash : Col::White(special ? 0.05f : 0.07f),
-                            S(8));
-                    if (focused)
-                        FocusRing(dl, a, b, S(8), S(2), done ? Col::White() : 0);
-                    const std::string label = typing.shift ? each.upper : each.lower;
-                    const float size = special ? S(CaptionSize) : S(LabelSize);
-                    const ImVec2 extent = Measure(FontOf(Weight::Medium), size, label);
-                    Text(dl, label, (a.x + b.x) * 0.5f - extent.x * 0.5f, (a.y + b.y) * 0.5f, size,
-                        done ? Col::White() : t.color.ink, Weight::Medium);
+                    KeyLook look{typing.shift ? each.upper : each.lower, special ? S(CaptionSize) : S(LabelSize)};
+                    if (special)
+                        look.hint = shortcuts[c];
+                    look.done = special && c + 1 == rows[r].size();
+                    look.on = special && c == 0 && typing.shift;
+                    look.focused = static_cast<int>(r) == typing.keyRow && static_cast<int>(c) == typing.keyColumn;
+                    DrawKey(dl, ImVec2(x, y), ImVec2(x + w, y + keyH), look);
                     x += w + keyGap;
                 }
                 y += keyH + keyGap;
@@ -2469,8 +2965,9 @@ namespace xt::novus::pad
                     const float cy = (a.y + b.y) * 0.5f;
                     dl->AddRectFilled(a, b, Col::White(0.05f), S(12));
                     dl->AddRect(a, b, t.color.strokeSoft, S(12), 0, 1.0f);
-                    if (top.bar == static_cast<int>(i))
-                        FocusRing(dl, a, b, S(12), S(2));
+                    const bool focused = top.bar == static_cast<int>(i);
+                    if (focused)
+                        Plate(dl, a, b, S(12));
                     const Icon glyph = isSearch ? Icon::Search
                                      : isShow   ? Icon::Filter
                                      : isView   ? (browser->Grid() ? Icon::Grid : Icon::List)
@@ -2481,18 +2978,19 @@ namespace xt::novus::pad
                     const bool lit = isShow && browser->State() >= 0;
                     const bool bare = isView && four;
                     DrawIconCentred(dl, glyph, ImVec2(bare ? (a.x + b.x) * 0.5f : a.x + S(20), cy), S(18),
-                        lit ? t.color.accent : bare ? t.color.ink : t.color.inkMute, 1.2f);
+                        lit ? Lit() : focused ? Col::White() : bare ? t.color.ink : t.color.inkMute, 1.2f);
                     if (!bare)
                         Text(dl, isSearch ? search : isShow ? browser->show->Selected() : isView ? browser->view->Selected() : sorted,
-                            a.x + S(36), cy, S(HelpSize), isSearch && query.empty() ? t.color.inkFaint : t.color.ink, Weight::Medium,
+                            a.x + S(36), cy, S(HelpSize),
+                            focused ? Col::White() : isSearch && query.empty() ? t.color.inkFaint : t.color.ink, Weight::Medium,
                             Face::Body, w - S(44));
                     x += w + gap;
                 }
                 y += h + S(12);
             }
 
-            // The categories under the toolbar, each with how many it holds, so LB and RB aren't pressed blind. The
-            // picked one sits in the middle while there's more to either side of it.
+            // The categories under the toolbar between LB and RB, each with how many it holds. The picked one sits in the
+            // middle while there's more to either side of it.
             if (Categorised(browser))
             {
                 struct Pill
@@ -2506,6 +3004,10 @@ namespace xt::novus::pad
                 };
                 const float h = S(32);
                 const float inset = S(12);
+                const float capW = prompts::HintWidth(prompts::Device(), Hint::NextTab, S(PromptHeight));
+                const float x0 = left + capW + S(8), x1 = max.x - capW - S(8);
+                DrawBumper(dl, Hint::PrevTab, left, y + h * 0.5f);
+                DrawBumper(dl, Hint::NextTab, max.x - capW, y + h * 0.5f);
                 ImFont* font = FontOf(Weight::Medium);
                 std::vector<Pill> pills;
                 float total = 0;
@@ -2525,26 +3027,21 @@ namespace xt::novus::pad
                     pills.push_back(std::move(pill));
                 }
                 total -= S(4);
-                const float slide = Anim::ToSnapFirst(LevelId(top, 4),
-                    std::clamp(middle - width * 0.5f, 0.0f, std::max(0.0f, total - width)), Motion(t.motion.fast));
+                const float slide = SlideTo(LevelId(top, 4), middle, total, x1 - x0);
                 const float cy = y + h * 0.5f;
                 const int first = dl->VtxBuffer.Size;
-                dl->PushClipRect(ImVec2(left, y), ImVec2(max.x, y + h), true);
+                dl->PushClipRect(ImVec2(x0, y), ImVec2(x1, y + h), true);
                 for (const Pill& pill : pills)
                 {
-                    const float x = std::round(left + pill.x - slide);
+                    const float x = std::round(x0 + pill.x - slide);
                     if (pill.on)
-                        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + pill.w, y + h), t.color.accentWash, h * 0.5f);
+                        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + pill.w, y + h), Wash(), h * 0.5f);
                     Text(dl, pill.name, x + inset, cy, S(CaptionSize), pill.on ? t.color.ink : t.color.inkMute, Weight::Medium);
                     Text(dl, pill.count, x + inset + pill.nameW + S(6), cy, S(CaptionSize),
-                        pill.on ? t.color.accent : t.color.inkFaint, Weight::Medium);
+                        pill.on ? Lit() : t.color.inkFaint, Weight::Medium);
                 }
                 dl->PopClipRect();
-                // An edge with more past it lets the pills out softly, in place of through the middle of a word.
-                if (slide > 0.5f)
-                    FadeOut(dl, first, ImVec2(left + S(32), y), ImVec2(left, y));
-                if (slide < total - width - 0.5f)
-                    FadeOut(dl, first, ImVec2(max.x - S(32), y), ImVec2(max.x, y));
+                FadeEnds(dl, first, x0, x1, S(32), slide, total);
                 y += h + S(10);
             }
 
@@ -2625,8 +3122,8 @@ namespace xt::novus::pad
                     {
                         const auto wideOf = [&](size_t i) {
                             return std::max(Measure(FontOf(Weight::Medium), S(14), browser->columns[i].name).x,
-                                       Measure(FontOf(Weight::SemiBold), S(ValueSize),
-                                           browser->Format(static_cast<int>(i), entry->values[i])).x) +
+                                       Measure(FontOf(Weight::Medium, Face::Display), S(ValueSize),
+                                           browser->Format(static_cast<int>(i), entry->values[i]), Face::Display).x) +
                                    S(20);
                         };
                         const float room = right - x - S(150);
@@ -2643,7 +3140,7 @@ namespace xt::novus::pad
                             const float at = right - wide + S(20);
                             Text(dl, browser->columns[i].name, at, cy - S(11), S(14), t.color.inkFaint, Weight::Medium);
                             Text(dl, browser->Format(static_cast<int>(i), entry->values[i]), at, cy + S(10), S(ValueSize), t.color.ink,
-                                Weight::SemiBold);
+                                Weight::Medium, Face::Display);
                             right -= wide;
                         }
                     }
@@ -2678,7 +3175,7 @@ namespace xt::novus::pad
                     if (busy > 0)
                         DrawSpinner(dl, ImVec2(right - S(10), lineY + nameLine * 0.5f), S(9));
                     if (!times.empty())
-                        TextRight(dl, times, right - busy, lineY + nameLine * 0.5f, S(LabelSize), t.color.accent, Weight::SemiBold,
+                        TextRight(dl, times, right - busy, lineY + nameLine * 0.5f, S(LabelSize), Lit(), Weight::SemiBold,
                             Face::Display);
                     for (const std::string& part : name)
                     {
@@ -2749,7 +3246,7 @@ namespace xt::novus::pad
                             Text(dl, browser->columns[i].name, at, mid - S(11), S(14), t.color.inkFaint, Weight::Medium, Face::Body,
                                 cell - S(10));
                             Text(dl, browser->Format(static_cast<int>(i), entry->values[i]), at, mid + S(10), S(ValueSize), t.color.ink,
-                                Weight::SemiBold, Face::Body, cell - S(10));
+                                Weight::Medium, Face::Display, cell - S(10));
                         }
                     }
                     if (storyLines && !entry->about.empty())
@@ -2837,7 +3334,7 @@ namespace xt::novus::pad
                 const int row = rows.RowOf(top.focus);
                 const float rowTop = rowTops[static_cast<size_t>(row)];
                 const float cellH = rowHeights[static_cast<size_t>(row)];
-                const float margin = std::min((cellH + gap) * 0.5f, std::max(0.0f, viewHeight - cellH) * 0.5f);
+                const float margin = std::min(std::max((cellH + gap) * 0.5f, S(FadeHeight)), std::max(0.0f, viewHeight - cellH) * 0.5f);
                 // A group's first row brings its heading into view too, as far as the room allows.
                 const float above =
                     rows.headed[static_cast<size_t>(row)] ? std::clamp(viewHeight - cellH - margin * 2, 0.0f, headH) : 0.0f;
@@ -2847,6 +3344,7 @@ namespace xt::novus::pad
             const float contentHeight = cursor;
             wanted = std::clamp(wanted, 0.0f, std::max(0.0f, contentHeight - viewHeight));
             const float scroll = Anim::To(LevelId(top, 3) + static_cast<ImGuiID>(across), wanted, Motion(t.motion.base));
+            const int firstVertex = dl->VtxBuffer.Size, firstIndex = dl->IdxBuffer.Size;
             dl->PushClipRect(ImVec2(min.x - S(8), viewTop), ImVec2(max.x + S(8), listBottom), true);
             // One row before the first that starts in view, since it can reach into it.
             const auto firstRow =
@@ -2877,7 +3375,7 @@ namespace xt::novus::pad
                     dl->AddRect(a, b, t.color.strokeSoft, S(12), 0, 1.0f);
                     if (focused)
                     {
-                        FocusRing(dl, a, b, S(12), S(2));
+                        Plate(dl, a, b, S(12), !browser->run->Blocked().empty());
                         PressPulse(dl, browser->run, a, b);
                     }
                     const bool locked = browser->lock && !browser->lock(entry).empty();
@@ -2897,7 +3395,7 @@ namespace xt::novus::pad
                         for (const std::string& part : name)
                         {
                             const ImVec2 extent = Measure(FontOf(Weight::Medium), nameSize, part);
-                            Text(dl, part, (a.x + b.x - extent.x) * 0.5f, nameY, nameSize, focused ? t.color.ink : t.color.inkMute,
+                            Text(dl, part, (a.x + b.x - extent.x) * 0.5f, nameY, nameSize, focused ? Col::White() : t.color.inkMute,
                                 Weight::Medium);
                             nameY += namePitch;
                         }
@@ -2911,17 +3409,18 @@ namespace xt::novus::pad
                         EntryArt(dl, *browser, entry, ImVec2(a.x + S(12), cy - art * 0.5f), ImVec2(a.x + S(12) + art, cy + art * 0.5f));
                         if (column >= 0)
                             TextRight(dl, browser->Format(column, entry.values[static_cast<size_t>(column)]), b.x - S(16), cy,
-                                S(HelpSize), focused ? t.color.ink : t.color.inkMute, Weight::Medium, Face::Body, valueW);
-                        TextLines(dl, name, x, cy - under * 0.5f, nameSize, namePitch, t.color.ink);
+                                S(HelpSize), focused ? Col::White() : t.color.inkMute, Weight::Medium, Face::Body, valueW);
+                        TextLines(dl, name, x, cy - under * 0.5f, nameSize, namePitch, focused ? Col::White() : t.color.ink);
                         if (under > 0)
                             Text(dl, note, x, cy + namePitch * 0.5f * static_cast<float>(name.size()), S(HelpSize - 2),
-                                t.color.inkFaint, Weight::Regular, Face::Body, nameW);
+                                focused ? PlateMute() : t.color.inkFaint, Weight::Regular, Face::Body, nameW);
                         if (locked)
                             DrawIconCentred(dl, Icon::Lock, ImVec2(b.x - S(16) - valueW - S(16), cy), S(16), t.color.warn);
                     }
                 }
             }
             dl->PopClipRect();
+            FadeBottom(dl, firstVertex, firstIndex, listBottom, contentHeight - viewHeight - scroll);
             if (count == 0)
             {
                 // A browser the mod locked says why, since that's why it's empty. The same words as in the other layout.
@@ -3041,33 +3540,28 @@ namespace xt::novus::pad
                 dl->AddLine(ImVec2(sheet.min.x, y), ImVec2(sheet.max.x, y), t.color.strokeSoft, S(1));
             }
 
-            // Where the player is, and LB and RB when they step through tabs.
+            // Where the player is. The page list has the search in its place, drawn with the list so the plate glides under both.
+            float findTop = 0;
+            if (stack.back().kind == Kind::Home)
             {
-                const float cy = y + S(CrumbHeight) * 0.5f;
-                float right = sheet.max.x - gutter;
-                const Kind kind = stack.back().kind;
-                const bool categorised = kind == Kind::Browse && Categorised(BrowserOf(stack.back().page, stack.back().tab));
-                if (CanRing() && !typing.row && !confirm.row)
-                    right -= prompts::DrawRow(dl, {{Hint::Tabs, kind == Kind::Page ? "Page" : categorised ? "Category" : "Tab"}},
-                                 ImVec2(right, cy), S(28), S(CaptionSize), true) +
-                             S(12);
-                if (stack.size() > 1)
-                    DrawIconCentred(dl, Icon::ChevronLeft, ImVec2(sheet.min.x + gutter + S(8), cy), S(18), t.color.inkMute, 1.3f);
-                const float x = sheet.min.x + gutter + (stack.size() > 1 ? S(24) : 0);
-                Text(dl, Crumb(FontOf(Weight::SemiBold), S(CaptionSize + 1), right - x), x, cy, S(CaptionSize + 1), t.color.inkMute,
-                    Weight::SemiBold, Face::Body, right - x);
+                findTop = y + S(12);
+                y = findTop + S(SearchHeight);
+            }
+            else
+            {
+                DrawWhere(dl, sheet.min.x + gutter, sheet.max.x - gutter, y + S(CrumbHeight) * 0.5f);
                 y += S(CrumbHeight);
             }
 
             // The prompts at the bottom, laid out first so the list knows its room.
             Level& top = stack.back();
             const auto entries = EntriesOf(top);
-            const int at = EntryOfFocus(entries, top.focus);
+            const int at = top.bar >= 0 ? -1 : EntryOfFocus(entries, top.focus);
             xt::Feature* focused = at >= 0 ? entries[static_cast<size_t>(at)].row : nullptr;
             if (xt::Feature* about = top.kind == Kind::Sub || top.kind == Kind::Pick ? top.of : focused;
                 about && about->onFocus)
                 about->onFocus();
-            const auto promptList = PromptsFor(focused);
+            const auto& promptList = saidPrompts = PromptsFor(focused);
             const float promptWidth = sheet.max.x - sheet.min.x - gutter * 2;
             float footer = DrawPrompts(dl, promptList, ImVec2(0, 0), promptWidth, false) + S(28);
             // The focused row's whole help, or why it's locked, wrapped between the list and the prompts.
@@ -3121,7 +3615,7 @@ namespace xt::novus::pad
                 };
                 std::vector<Placed> placed(entries.size());
                 std::vector<std::pair<float, float>> cards;
-                const bool lists = top.kind == Kind::Home || top.kind == Kind::Page;
+                const bool lists = top.kind == Kind::Home;
                 const bool picking = top.kind == Kind::Pick;
                 const float itemHeight = S(lists ? ListRowHeight : RowHeight);
                 // The welcome's card sits at the top of the list and scrolls with it, so the choices under it always fit.
@@ -3180,7 +3674,7 @@ namespace xt::novus::pad
                 // A question or the keyboard draws over the list, so the sheet grows only as far as its box needs.
                 neededHeight = (listTop - sheet.min.y) + S(24) + contentHeight + footer;
                 if (typing.row)
-                    neededHeight = std::max(neededHeight, S(HeaderHeight) + KeyboardHeight() + S(16) + footer);
+                    neededHeight = std::max(neededHeight, (listTop - sheet.min.y) + S(8) + KeyboardHeight() + S(16) + footer);
                 if (confirm.row)
                     neededHeight = std::max(neededHeight, ConfirmHeight(sheet.max.x - sheet.min.x) + S(48) + footer);
 
@@ -3200,7 +3694,9 @@ namespace xt::novus::pad
                     else if (top.focus == FocusCount(entries) - 1)
                         wanted = most;
                 }
-                // Up from the first row shows the welcome's card again.
+                // Up from the first row shows the welcome's card again, and the search the first page.
+                if (top.bar >= 0)
+                    wanted = 0;
                 if (welcome && at == EntryOfFocus(entries, 0))
                     wanted = 0;
                 wanted = std::clamp(wanted, 0.0f, std::max(0.0f, contentHeight - settledView));
@@ -3208,6 +3704,7 @@ namespace xt::novus::pad
 
                 if (scroll > 1)
                     dl->AddLine(ImVec2(sheet.min.x, listTop), ImVec2(sheet.max.x, listTop), t.color.strokeSoft, S(1));
+                const int listVertex = dl->VtxBuffer.Size, firstIndex = dl->IdxBuffer.Size;
                 dl->PushClipRect(ImVec2(sheet.min.x, listTop + S(1)), ImVec2(sheet.max.x, listBottom - S(1)), true);
                 // Stepping in slides the list from the right and stepping out from the left, so the move has a direction.
                 static size_t lastDepth = 0;
@@ -3234,14 +3731,34 @@ namespace xt::novus::pad
                     GlassRect(dl, a, b, S(16));
                 }
 
-                // The focus ring glides between rows.
-                if (at >= 0)
+                // The focus glides between rows, and to and from the search. A filled button has a ring of its own.
+                const auto main = dynamic_cast<const xt::Button*>(focused);
+                const bool finding = lists && top.bar >= 0;
+                if (at >= 0 || finding)
                 {
-                    const Placed& p = placed[static_cast<size_t>(at)];
-                    const float ringTop = Anim::To(LevelId(top, 2), p.top, Motion(t.motion.fast));
-                    const ImVec2 a(left + S(CardPad), viewTop + ringTop - scroll + S(3));
-                    const ImVec2 b(rightEdge - S(CardPad), viewTop + ringTop - scroll + p.height - S(3));
-                    FocusRing(dl, a, b, S(12), S(2));
+                    const auto glide = [&](int salt, float to) { return Anim::ToSnapFirst(LevelId(top, salt), to, Motion(t.motion.fast)); };
+                    const Placed p = finding ? Placed{findTop - viewTop + scroll, S(SearchHeight)}
+                                             : Placed{placed[static_cast<size_t>(at)].top + S(3), placed[static_cast<size_t>(at)].height - S(6)};
+                    const float plateTop = viewTop + glide(2, p.top) - scroll;
+                    const float height = glide(5, p.height);
+                    // 1 on the search, which is as wide as the cards and doesn't slide with them.
+                    const float onFind = glide(6, finding ? 1.0f : 0.0f);
+                    const float inset = S(CardPad) * (1.0f - onFind), still = slide * onFind;
+                    const ImVec2 a(left - still + inset, plateTop), b(rightEdge - still - inset, plateTop + height);
+                    // Between the two it's over the list's top edge.
+                    const bool crossing = onFind > 0.01f;
+                    if (crossing)
+                        dl->PushClipRect(sheet.min, sheet.max);
+                    if (!main || !main->primary)
+                        Plate(dl, a, b, S(12), focused && !focused->Blocked().empty());
+                    if (crossing)
+                        dl->PopClipRect();
+                }
+                if (lists)
+                {
+                    dl->PushClipRect(sheet.min, sheet.max);
+                    DrawFind(dl, ImVec2(sheet.min.x + gutter, findTop), ImVec2(sheet.max.x - gutter, findTop + S(SearchHeight)), finding);
+                    dl->PopClipRect();
                 }
 
                 for (size_t i = 0; i < entries.size(); ++i)
@@ -3252,25 +3769,27 @@ namespace xt::novus::pad
                         continue;
                     const ImVec2 a(left + S(CardPad), rowTop);
                     const ImVec2 b(rightEdge - S(CardPad), rowTop + placed[i].height);
-                    // A hairline between rows in the same card, and under a card's heading.
-                    if (i > 0 && !entry.cardStart)
+                    const bool onIt = static_cast<int>(i) == at;
+                    // A hairline between rows in the same card, and under a card's heading. None along the plate's edges.
+                    if (i > 0 && !entry.cardStart && !onIt && (at < 0 || static_cast<int>(i) != at + 1))
                         dl->AddLine(ImVec2(a.x + S(12), a.y), ImVec2(b.x - S(12), a.y), t.color.strokeSoft, S(1));
                     if (lists)
-                        DrawListItem(dl, entry, a, b, 1.0f);
+                        DrawPageItem(dl, catalog::Pages()[entry.page], a, b, onIt);
                     else if (picking)
                     {
                         const auto choice = dynamic_cast<const xt::Choice*>(top.of);
                         const float cy = (a.y + b.y) * 0.5f;
                         const bool current = choice && choice->Index() == entry.option;
                         if (current)
-                            DrawIconCentred(dl, Icon::Check, ImVec2(b.x - S(16) - S(9), cy), S(18), t.color.accent, 1.4f);
+                            DrawIconCentred(dl, Icon::Check, ImVec2(b.x - S(16) - S(9), cy), S(18), onIt ? Col::White() : Lit(), 1.4f);
                         if (choice)
                             TextLines(dl, Wrap(Weight::Medium, S(LabelSize), choice->Options()[static_cast<size_t>(entry.option)],
                                               b.x - a.x - S(64), 2),
-                                a.x + S(16), cy, S(LabelSize), S(24), current ? t.color.ink : t.color.inkMute);
+                                a.x + S(16), cy, S(LabelSize), S(24),
+                                onIt ? Col::White() : current ? Lit() : t.color.inkMute);
                     }
                     else if (entry.row)
-                        DrawFeature(dl, entry.row, a, b, static_cast<int>(i) == at, 1.0f, pictured[i] != 0);
+                        DrawFeature(dl, entry.row, a, b, onIt, 1.0f, pictured[i] != 0);
                     else if (entry.heading)
                         Text(dl, entry.heading, a.x + S(16), (a.y + b.y) * 0.5f, S(CaptionSize), t.color.inkMute, Weight::SemiBold);
                     else
@@ -3297,18 +3816,10 @@ namespace xt::novus::pad
                                             S(12);
                         const float x = a.x + S(12) + tile + S(12);
                         const float used = Text(dl, entry.section->heading, x, cy, S(CardTitleSize), t.color.ink, Weight::Medium,
-                            Face::Display, headingRight - x - S(40));
-                        // How many rows the card holds, in its own hue, like the other layout's chip.
-                        int rows = 0;
-                        for (size_t j = i + 1; j < entries.size() && !entries[j].cardStart; ++j)
-                            rows += entries[j].row != nullptr;
-                        const ThemeTile& tone = Tone(look::ToneOf(*entry.section));
-                        const std::string count = std::to_string(rows);
-                        const ImVec2 extent = Measure(FontOf(Weight::SemiBold), S(14), count);
-                        const ImVec2 chipMin(x + used + S(8), cy - S(11));
-                        const ImVec2 chipMax(chipMin.x + std::max(S(22), extent.x + S(12)), cy + S(11));
-                        dl->AddRectFilled(chipMin, chipMax, tone.soft, S(8));
-                        Text(dl, count, (chipMin.x + chipMax.x) * 0.5f - extent.x * 0.5f, cy, S(14), tone.text, Weight::SemiBold);
+                            Face::Display, headingRight - x - S(64));
+                        const auto on = static_cast<int>(std::ranges::count_if(entry.section->rows, look::IsOn));
+                        if (on > 0)
+                            OnPill(dl, on, x + used + S(10), cy, S(22), false, true);
                     }
                 }
                 if (entries.empty())
@@ -3324,6 +3835,7 @@ namespace xt::novus::pad
                         Weight::Medium);
                 }
                 dl->PopClipRect();
+                FadeBottom(dl, listVertex, firstIndex, listBottom, contentHeight - settledView - scroll);
 
                 if (!confirm.row && !typing.row)
                     ScrollMark(dl, sheet.max.x - gutter * 0.5f, viewTop, viewTop + viewHeight, scroll, contentHeight);
@@ -3349,10 +3861,10 @@ namespace xt::novus::pad
     bool Where(int& page, int& tab)
     {
         for (auto level = stack.rbegin(); level != stack.rend(); ++level)
-            if (level->kind == Kind::Tab || level->kind == Kind::Browse || level->kind == Kind::Page)
+            if (level->kind == Kind::Tab || level->kind == Kind::Browse)
             {
                 page = level->page;
-                tab = level->kind == Kind::Page ? -1 : level->tab;
+                tab = level->tab;
                 return true;
             }
         return false;
@@ -3367,7 +3879,12 @@ namespace xt::novus::pad
         confirm = {};
         if (typing.row)
             StopTyping(false);
-        RebuildTo(page, tab, true);
+        RebuildTo(page, tab);
+    }
+
+    const std::vector<Prompt>& Prompts()
+    {
+        return saidPrompts;
     }
 
     float Scale()

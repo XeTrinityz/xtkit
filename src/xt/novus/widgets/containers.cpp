@@ -151,28 +151,36 @@ float CountChipHeight() {
 
 // Placed by left edge and centre line. A measured text height is the font's full
 // ascent-to-descent box, taller than the type size, so anything hung on a midline uses
-// the type token. See primitives.cpp.
-void DrawCountChip(ImDrawList* dl, float x, float cy, const ThemeTile& hue, int count,
-                   float* outWidth) {
+// the type token. See primitives.cpp. Returns its width.
+float DrawHeadingChip(ImDrawList* dl, float x, float cy, float height, const char* text, ImU32 fill, ImU32 edge,
+                      ImU32 ink) {
     const Theme& t = T();
+    const float size = t.type.micro;
+    const float width = MeasureText(size, text, nullptr, TextWeight::Semibold).x + t.space.sm * 2.f;
+    const float radius = t.radius.sm * 0.75f;
+    const ImVec2 min(x, cy - height * 0.5f);
+    const ImVec2 max(x + width, min.y + height);
+    dl->AddRectFilled(min, max, fill, radius);
+    dl->AddRect(min, max, edge, radius, 0, 1.f);
+    DrawString(dl, size, ImVec2(min.x + t.space.sm, TextTopForCentre(size, cy, TextWeight::Semibold)), ink, text,
+               nullptr, TextWeight::Semibold);
+    return width;
+}
+
+// How much a section holds, in its own hue.
+float DrawCountChip(ImDrawList* dl, float x, float cy, const ThemeTile& hue, int count) {
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%d", count);
+    return DrawHeadingChip(dl, x, cy, CountChipHeight(), buf, hue.soft, Col::Alpha(hue.from, 0.28f), hue.text);
+}
 
-    const float size = t.type.micro;
-    const ImVec2 pad(t.space.sm, Px(2.f));
-    const float textW = MeasureText(size, buf, nullptr, TextWeight::Semibold).x;
-    const ImVec2 box(textW + pad.x * 2.f, CountChipHeight());
-    const float radius = t.radius.sm * 0.75f;
-
-    const ImVec2 min(x, cy - box.y * 0.5f);
-    const ImVec2 max = min + box;
-
-    dl->AddRectFilled(min, max, hue.soft, radius);
-    dl->AddRect(min, max, Col::Alpha(hue.from, 0.28f), radius, 0, 1.f);
-    DrawString(dl, size, ImVec2(min.x + pad.x, TextTopForCentre(size, cy, TextWeight::Semibold)),
-               hue.text, buf, nullptr, TextWeight::Semibold);
-
-    if (outWidth) *outWidth = box.x;
+// How many of a card's rows are on, in the accent, like the rows themselves.
+float DrawOnChip(ImDrawList* dl, float x, float cy, int count) {
+    const Theme& t = T();
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%d on", count);
+    return DrawHeadingChip(dl, x, cy, Px(18.f), buf, t.color.accentWash, Col::Alpha(t.color.accent, 0.45f),
+                           Col::Lighten(t.color.accent, 0.6f));
 }
 
 }  // namespace
@@ -226,7 +234,7 @@ constexpr float kCardScrollOutsetRef = 16.f;
 // one row.
 constexpr float kCardMinBodyRef = 64.f;
 
-void CardBegin(const char* title, IconRef icon, Tile tone, int count, float fixedHeight,
+void CardBegin(const char* title, IconRef icon, Tile tone, int on, float fixedHeight,
                CardHeader header, const std::function<void()>& topSlot) {
     const Theme& t = T();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -334,11 +342,9 @@ void CardBegin(const char* title, IconRef icon, Tile tone, int count, float fixe
             }
 
             float titleRight = x + used;
-            if (count >= 0) {
+            if (on > 0) {
                 // The chip shares the title's midline.
-                float chipW = 0.f;
-                DrawCountChip(dl, x + used + t.space.sm, cy, Tone(tone), count, &chipW);
-                titleRight += t.space.sm + chipW;
+                titleRight += t.space.sm + DrawOnChip(dl, x + used + t.space.sm, cy, on);
             }
             g_cardStack.back().titleRight = titleRight;
         }
@@ -473,6 +479,7 @@ void CardEnd() {
         // Read before this card draws its own bar. Live only, since latching last frame's
         // answer would let one stray bar stick for the session.
         const bool innerBar = g_barDrawnInBody;
+        ScrollFade();
         // Drawn last, over the body, and outset into the right padding like lists in cards.
         OverlayScrollbar(Px(kCardScrollOutsetRef));
         if (innerBar) {
@@ -1032,8 +1039,7 @@ void SectionHeading(IconRef icon, const char* title, const char* description, in
 
     if (count >= 0) {
         // Half a body height down from textTop. Half of titleH would include line padding.
-        DrawCountChip(dl, x + used + t.space.sm, textTop + t.type.body * 0.5f, Tone(tone), count,
-                      nullptr);
+        DrawCountChip(dl, x + used + t.space.sm, textTop + t.type.body * 0.5f, Tone(tone), count);
     }
 
     if (description) {
@@ -1932,33 +1938,91 @@ void KeyValue(const char* key, const char* value, ImU32 valueColor) {
     // room and loses its last glyph at a scrolling body's clip edge.
     const float valueW =
         value ? MeasureText(t.type.small, value, nullptr, TextWeight::Medium).x : 0.f;
-    const float iconRoom = RowIconRoom(t.type.small);
-    const float textRoom = width - valueW - t.space.md - iconRoom;
+    const float textRoom = width - valueW - t.space.md;
 
-    // The row's help goes on a second line under the key when it fits whole. The key then steps
-    // up one ink so the two lines don't read as one sentence.
-    const char* help = RowHelpText();
-    if (help && MeasureText(t.type.small, help).x > textRoom) help = nullptr;
-    if (help) RowHelpDrawn();
-    const float height = lineH + (help ? t.type.small + Px(2.f) : 0.f);
-    const ImVec2 size(width, height);
-    const float keyY = pos.y + lineH * 0.5f - t.type.small * 0.5f;
-    const float cy = pos.y + height * 0.5f - t.type.small * 0.5f;
+    const float y = pos.y + lineH * 0.5f - t.type.small * 0.5f;
 
-    DrawRowIcon(dl, ImVec2(pos.x, pos.y + height * 0.5f), t.type.small, t.color.inkFaint);
-    DrawStringClipped(dl, t.type.small, ImVec2(pos.x + iconRoom, keyY),
-                      help ? t.color.inkMute : t.color.inkFaint, key, textRoom);
-    if (help) {
-        DrawString(dl, t.type.small, ImVec2(pos.x + iconRoom, pos.y + lineH - Px(3.f)),
-                   t.color.inkFaint, help);
-    }
-
+    DrawStringClipped(dl, t.type.small, ImVec2(pos.x, y), t.color.inkFaint, key, textRoom);
     if (value) {
-        DrawString(dl, t.type.small, ImVec2(pos.x + size.x - valueW, cy),
+        DrawString(dl, t.type.small, ImVec2(pos.x + width - valueW, y),
                    valueColor ? valueColor : t.color.inkMute, value, nullptr, TextWeight::Medium);
     }
 
-    ImGui::Dummy(size);
+    ImGui::Dummy(ImVec2(width, lineH));
+}
+
+void ReadoutPlate(const ReadoutLine* lines, int count, bool pictures) {
+    const Theme& t = T();
+    ImGuiWindow* w = ImGui::GetCurrentWindow();
+    if (w->SkipItems || !lines || count <= 0) return;
+
+    ImDrawList* dl = w->DrawList;
+    const ImVec2 origin = w->DC.CursorPos;
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float pad = t.space.lg;
+    const float iconRoom = pictures ? Px(18.f) + t.space.sm : 0.f;
+
+    // The value takes what the name leaves, and never less than half, so both show where they start.
+    struct Fit {
+        float height;
+        float valueW;
+        float textW;
+        bool helped;
+        bool cut;
+    };
+    std::vector<Fit> fits;
+    float total = 0.f;
+    for (int i = 0; i < count; ++i) {
+        const ReadoutLine line{Tr(lines[i].name), Tr(lines[i].value), lines[i].help ? Tr(lines[i].help) : nullptr, lines[i].icon};
+        const float room = std::max(width - pad * 2.f - iconRoom, Px(24.f));
+        const float nameW = MeasureText(t.type.body, line.name).x;
+        const float valueFull = std::ceil(MeasureText(t.type.body, line.value, nullptr, TextWeight::Medium).x);
+        Fit fit{};
+        fit.valueW = std::min(valueFull, std::max(room - nameW - t.space.md, room * 0.5f));
+        fit.textW = std::max(room - fit.valueW - t.space.md, 0.f);
+        const bool help = line.help && *line.help;
+        fit.helped = help && MeasureText(t.type.small, line.help).x <= fit.textW;
+        fit.cut = valueFull > fit.valueW || nameW > fit.textW + 1.f || (help && !fit.helped);
+        fit.height = Px(fit.helped ? 58.f : 40.f);
+        total += fit.height;
+        fits.push_back(fit);
+    }
+
+    dl->AddRectFilled(origin, origin + ImVec2(width, total), Col::White(0.035f), t.radius.md);
+    dl->AddRect(origin, origin + ImVec2(width, total), t.color.strokeSoft, t.radius.md, 0, 1.f);
+    float y = origin.y;
+    for (int i = 0; i < count; ++i) {
+        const ReadoutLine line{Tr(lines[i].name), Tr(lines[i].value), lines[i].help ? Tr(lines[i].help) : nullptr, lines[i].icon};
+        const Fit& fit = fits[static_cast<size_t>(i)];
+        const float cy = y + fit.height * 0.5f;
+        const float x = origin.x + pad + iconRoom;
+        if (i > 0)
+            dl->AddRectFilled(ImVec2(origin.x + 1.f, y), ImVec2(origin.x + width - 1.f, y + 1.f), t.color.strokeSoft);
+        if (pictures)
+            DrawIconRef(dl, line.icon, ImVec2(origin.x + pad + Px(9.f), cy), Px(18.f), t.color.inkMute);
+        const ImU32 ink = Col::Mix(t.color.inkMute, t.color.ink, 0.55f);
+        const float nameY = fit.helped ? cy - Px(9.5f) : cy;
+        DrawStringClipped(dl, t.type.body, ImVec2(x, TextTopForCentre(t.type.body, nameY)), ink, line.name, fit.textW);
+        if (fit.helped)
+            DrawString(dl, t.type.small, ImVec2(x, TextTopForCentre(t.type.small, cy + Px(9.5f))), t.color.inkFaint,
+                       line.help);
+        DrawStringClipped(dl, t.type.body,
+                          ImVec2(origin.x + width - pad - fit.valueW, TextTopForCentre(t.type.body, cy, TextWeight::Medium)),
+                          t.color.inkMute, line.value, fit.valueW + 1.f, TextWeight::Medium);
+        if (fit.cut && ImGui::IsWindowHovered() && !ImGui::IsAnyItemActive() &&
+            ImGui::IsMouseHoveringRect(ImVec2(origin.x, y), ImVec2(origin.x + width, y + fit.height)) &&
+            ImGui::GetCurrentContext()->MouseStationaryTimer >= ImGui::GetStyle().HoverStationaryDelay) {
+            std::string whole = std::string(line.name) + "  " + line.value;
+            if (line.help && *line.help) whole += std::string("\n") + line.help;
+            Tooltip(whole.c_str());
+        }
+        y += fit.height;
+    }
+
+    // The same gap under it as a settings row.
+    ImGui::ItemSize(ImVec2(width, total + std::max(t.space.md - ImGui::GetStyle().ItemSpacing.y, 0.f)));
+    ImGui::ItemAdd(ImRect(origin, origin + ImVec2(width, total)), 0);
+    NoteTrailingGap(t.space.md);
 }
 
 bool ActionCard(const char* id, IconRef icon, const char* title, const char* description,
@@ -2195,6 +2259,19 @@ int g_wheelOwnerFrame = -1;
 // Three device pixels is a floor. It covers two truncations plus the stroke overhang, and
 // Px() goes under that at the smallest scale.
 float ScrollTail() { return std::max(Px(kScrollTailRef), 3.f); }
+
+void ScrollFade() {
+    ImGuiWindow* body = ImGui::GetCurrentWindow();
+    const float more = body->ScrollMax.y - body->Scroll.y;
+    if (more <= 0.5f) return;
+    const float edge = body->InnerRect.Max.y;
+    // Shorter near the end, so it goes as the last row comes in and not in one step.
+    const float band = std::min({Px(30.f), more, body->InnerRect.GetHeight() * 0.5f});
+    // What scrolls inside it draws to lists of its own, like an open row's options.
+    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && ImGui::IsWindowChildOf(window, body, false))
+            FadeBelow(window->DrawList, edge - band, edge);
+}
 
 void OverlayScrollbar(float outset) {
     const Theme& t = T();

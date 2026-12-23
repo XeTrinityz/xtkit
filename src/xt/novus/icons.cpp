@@ -10,1299 +10,1587 @@
 
 #include "xt/novus/color.h"
 #include "xt/novus/icons.h"
+#include "xt/novus/stroke.h"
 #include "xt/novus/widgets/widgets.h"
 
 namespace xt::novus {
 namespace {
 
 constexpr float kGrid = 24.f;
-constexpr float kPi = 3.14159265f;
+constexpr float kTurn = 6.28318531f;
+
+using stroke::Cap;
+using stroke::End;
+
+// A corner of a path. `r` rounds it off.
+struct Pt {
+    float x, y, r = 0.f;
+};
 
 // A pen over a 24x24 grid mapped into the caller's box. Icon bodies are written in grid units, so
-// none of them carry a scale factor.
+// none of them carry a scale factor. Angles are in turns, clockwise from three o'clock.
 struct Pen {
     ImDrawList* dl;
     ImVec2 origin;
     float unit;     // pixels per grid unit
     ImU32 col;
     float stroke;   // pixels
+    // Where the grid's x axis points, for a glyph drawn straight and then tilted about the middle.
+    ImVec2 axis{1.f, 0.f};
+    bool flipped = false;
 
     [[nodiscard]] ImVec2 At(float x, float y) const noexcept {
-        return ImVec2(origin.x + x * unit, origin.y + y * unit);
+        const float dx = flipped ? 12.f - x : x - 12.f, dy = y - 12.f;
+        return ImVec2(origin.x + (12.f + dx * axis.x - dy * axis.y) * unit,
+                      origin.y + (12.f + dx * axis.y + dy * axis.x) * unit);
     }
 
-    void Line(float x1, float y1, float x2, float y2) const {
-        dl->AddLine(At(x1, y1), At(x2, y2), col, stroke);
+    [[nodiscard]] Pen Tilted(float turns) const {
+        Pen p = *this;
+        p.axis = ImVec2(std::cos(turns * kTurn), std::sin(turns * kTurn));
+        return p;
     }
 
-    // Open polyline with round caps. ImGui has no cap style, so the caps are two dots, which keeps
-    // strokes from looking chopped.
-    void Path(std::initializer_list<ImVec2> pts, bool closed = false) const {
+    // The other half of a pair, left for right.
+    [[nodiscard]] Pen Flipped() const {
+        Pen p = *this;
+        p.flipped = !flipped;
+        return p;
+    }
+
+    // For touches inside the outline that only have room when the glyph is big, like on a 4K screen.
+    [[nodiscard]] bool Fine(float from = 27.f) const { return unit * kGrid >= from; }
+    [[nodiscard]] Pen Thin() const {
+        Pen p = *this;
+        p.stroke = std::max(1.f, stroke * 0.65f);
+        return p;
+    }
+
+    [[nodiscard]] float Half() const { return stroke * 0.5f / unit; }
+
+    void To(float x, float y) const { dl->PathLineTo(At(x, y)); }
+
+    void Move(float x, float y) const {
         dl->PathClear();
-        for (const ImVec2& p : pts) dl->PathLineTo(At(p.x, p.y));
-        dl->PathStroke(col, closed ? ImDrawFlags_Closed : 0, stroke);
-        if (!closed && pts.size() > 1 && stroke > 1.6f) {
-            const float r = stroke * 0.5f;
-            const ImVec2 a = *pts.begin();
-            const ImVec2 b = *(pts.end() - 1);
-            dl->AddCircleFilled(At(a.x, a.y), r, col, 8);
-            dl->AddCircleFilled(At(b.x, b.y), r, col, 8);
+        To(x, y);
+    }
+
+    void Curve(float x1, float y1, float x2, float y2, float x, float y) const {
+        dl->PathBezierCubicCurveTo(At(x1, y1), At(x2, y2), At(x, y), std::min(6 + static_cast<int>(unit * 2.f), 16));
+    }
+
+    void ArcTo(float cx, float cy, float r, float from, float to) const { ArcTo(cx, cy, r, r, from, to); }
+
+    void ArcTo(float cx, float cy, float rx, float ry, float from, float to) const {
+        const int steps = stroke::Steps(std::max(rx, ry) * unit + stroke * 0.5f, (to - from) * kTurn);
+        for (int i = 0; i <= steps; ++i) {
+            const float a = (from + (to - from) * static_cast<float>(i) / static_cast<float>(steps)) * kTurn;
+            To(cx + std::cos(a) * rx, cy + std::sin(a) * ry);
         }
     }
 
-    void Poly(std::initializer_list<ImVec2> pts) const {
-        dl->PathClear();
-        for (const ImVec2& p : pts) dl->PathLineTo(At(p.x, p.y));
-        dl->PathFillConvex(col);
-    }
-
-    void Circle(float cx, float cy, float r, bool filled = false) const {
-        if (filled) {
-            dl->AddCircleFilled(At(cx, cy), r * unit, col, 0);
-        } else {
-            dl->AddCircle(At(cx, cy), r * unit, col, 0, stroke);
+    void Stroke(End start = {}, End end = {}) const {
+        for (End* each : {&start, &end}) {
+            for (ImVec2* way : {&each->along, &each->other}) {
+                const float x = flipped ? -way->x : way->x, y = way->y;
+                *way = ImVec2(x * axis.x - y * axis.y, x * axis.y + y * axis.x);
+            }
         }
+        xt::novus::stroke::Line(dl, col, stroke, false, start, end);
     }
+    void Close() const { xt::novus::stroke::Line(dl, col, stroke, true); }
+    void Fill() const { xt::novus::stroke::Fill(dl, col); }
 
-    // Angles in turns (0..1) clockwise from three o'clock, which is easier to author than radians.
-    void Arc(float cx, float cy, float r, float from, float to) const {
-        dl->PathClear();
-        dl->PathArcTo(At(cx, cy), r * unit, from * 2.f * kPi, to * 2.f * kPi, 0);
-        dl->PathStroke(col, 0, stroke);
-    }
-
-    void Rect(float x, float y, float w, float h, float rounding, bool filled = false) const {
-        const ImVec2 a = At(x, y);
-        const ImVec2 b = At(x + w, y + h);
-        if (filled) {
-            dl->AddRectFilled(a, b, col, rounding * unit);
-            return;
-        }
-        // Corners with a set number of segments. ImGui's own picks too few when the corner is about as wide as the
-        // stroke, and the outline folds over itself.
-        const float r = std::min(rounding * unit, std::min(b.x - a.x, b.y - a.y) * 0.5f);
-        dl->PathClear();
-        dl->PathArcTo(ImVec2(a.x + r, a.y + r), r, kPi, kPi * 1.5f, 6);
-        dl->PathArcTo(ImVec2(b.x - r, a.y + r), r, kPi * 1.5f, kPi * 2.f, 6);
-        dl->PathArcTo(ImVec2(b.x - r, b.y - r), r, 0.f, kPi * 0.5f, 6);
-        dl->PathArcTo(ImVec2(a.x + r, b.y - r), r, kPi * 0.5f, kPi, 6);
-        dl->PathStroke(col, ImDrawFlags_Closed, stroke);
-    }
-
-    void Dot(float cx, float cy, float r) const { Circle(cx, cy, r, true); }
-
-    void Oval(float cx, float cy, float rx, float ry) const {
-        dl->AddEllipseFilled(At(cx, cy), ImVec2(rx * unit, ry * unit), col);
-    }
-
-    // A stadium from one end centre to the other, r wide either side.
-    void Capsule(float x1, float y1, float x2, float y2, float r) const {
-        const float a = std::atan2(y2 - y1, x2 - x1);
-        dl->PathClear();
-        dl->PathArcTo(At(x2, y2), r * unit, a - kPi * 0.5f, a + kPi * 0.5f, 10);
-        dl->PathArcTo(At(x1, y1), r * unit, a + kPi * 0.5f, a + kPi * 1.5f, 10);
-        dl->PathStroke(col, ImDrawFlags_Closed, stroke);
-    }
-
-    // A closed ring of points from angle 0 round to 2 pi, for ellipses and the like.
-    template <class F>
-    void Loop(int count, F&& point) const {
+    // A corner tighter than half the line folds over on its inside, so `least` leaves those to the line's round join.
+    void Trace(const Pt* pts, int count, bool closed, float least = 0.f) const {
         dl->PathClear();
         for (int i = 0; i < count; ++i) {
-            const ImVec2 v = point(static_cast<float>(i) / static_cast<float>(count) * 2.f * kPi);
-            dl->PathLineTo(At(v.x, v.y));
+            const Pt& p = pts[i];
+            if (p.r <= least || (!closed && (i == 0 || i == count - 1))) {
+                To(p.x, p.y);
+                continue;
+            }
+            const Pt& a = pts[(i + count - 1) % count];
+            const Pt& b = pts[(i + 1) % count];
+            const float la = std::hypot(a.x - p.x, a.y - p.y), lb = std::hypot(b.x - p.x, b.y - p.y);
+            const ImVec2 u((a.x - p.x) / la, (a.y - p.y) / la), v((b.x - p.x) / lb, (b.y - p.y) / lb);
+            const float turn = std::acos(std::clamp(-(u.x * v.x + u.y * v.y), -1.f, 1.f));
+            // A corner never takes more than half of a line the next corner needs too.
+            const float reach = std::min({p.r * std::tan(turn * 0.5f), la * (a.r > least ? 0.5f : 1.f), lb * (b.r > least ? 0.5f : 1.f)});
+            const float r = reach / std::max(std::tan(turn * 0.5f), 1e-4f);
+            const float pull = reach - r * 4.f / 3.f * std::tan(turn * 0.25f);
+            To(p.x + u.x * reach, p.y + u.y * reach);
+            dl->PathBezierCubicCurveTo(At(p.x + u.x * pull, p.y + u.y * pull), At(p.x + v.x * pull, p.y + v.y * pull),
+                                       At(p.x + v.x * reach, p.y + v.y * reach),
+                                       stroke::Steps(r * unit + stroke * 0.5f, turn));
         }
-        dl->PathStroke(col, ImDrawFlags_Closed, stroke);
+    }
+
+    void Path(std::initializer_list<Pt> pts, End start = {}, End end = {}) const {
+        Trace(pts.begin(), static_cast<int>(pts.size()), false, Half());
+        Stroke(start, end);
+    }
+    void Shape(std::initializer_list<Pt> pts) const {
+        Trace(pts.begin(), static_cast<int>(pts.size()), true, Half());
+        Close();
+    }
+    void Solid(std::initializer_list<Pt> pts) const {
+        Trace(pts.begin(), static_cast<int>(pts.size()), true);
+        Fill();
+    }
+
+    void Line(float x1, float y1, float x2, float y2, End start = {}, End end = {}) const {
+        Path({{x1, y1}, {x2, y2}}, start, end);
+    }
+    void Rect(float x, float y, float w, float h, float r) const {
+        Shape({{x, y, r}, {x + w, y, r}, {x + w, y + h, r}, {x, y + h, r}});
+    }
+    void Block(float x, float y, float w, float h, float r) const {
+        Solid({{x, y, r}, {x + w, y, r}, {x + w, y + h, r}, {x, y + h, r}});
+    }
+    void Arc(float cx, float cy, float r, float from, float to, End start = {}, End end = {}) const {
+        dl->PathClear();
+        ArcTo(cx, cy, r, from, to);
+        Stroke(start, end);
+    }
+    void Circle(float cx, float cy, float r) const {
+        dl->PathClear();
+        ArcTo(cx, cy, r, 0.f, 1.f);
+        Close();
+    }
+    void Dot(float cx, float cy, float r) const { dl->AddCircleFilled(At(cx, cy), r * unit, col, 0); }
+    // `turns` leans it over.
+    void Oval(float cx, float cy, float rx, float ry, float turns = 0.f) const {
+        const float c = std::cos(turns * kTurn), s = std::sin(turns * kTurn);
+        const int steps = stroke::Steps(std::max(rx, ry) * unit, kTurn);
+        dl->PathClear();
+        for (int i = 0; i < steps; ++i) {
+            const float a = static_cast<float>(i) / static_cast<float>(steps) * kTurn;
+            const float x = std::cos(a) * rx, y = std::sin(a) * ry;
+            To(cx + x * c - y * s, cy + x * s + y * c);
+        }
+        Fill();
+    }
+
+    // One bar whole and the other in two, so the middle isn't drawn twice. `x` and `y` are where the first one ends.
+    void Cross(float cx, float cy, float x, float y) const {
+        Line(cx - x, cy - y, cx + x, cy + y);
+        Line(cx + y, cy - x, cx, cy, Cap::Round, Cap::Join);
+        Line(cx, cy, cx - y, cy + x, Cap::Join, Cap::Round);
+    }
+
+    // The two strokes of an arrow's head, with its tip at x, y. The shaft goes into it with Cap::Point.
+    void Head(float x, float y, float dx, float dy, float size) const {
+        Path({{x - (dx - dy) * size, y - (dy + dx) * size}, {x, y}, {x - (dx + dy) * size, y - (dy - dx) * size}});
+    }
+    void Arrow(float x1, float y1, float x2, float y2, float size) const {
+        const float length = std::hypot(x2 - x1, y2 - y1);
+        Head(x2, y2, (x2 - x1) / length, (y2 - y1) / length, size);
+        Line(x1, y1, x2, y2, Cap::Round, Cap::Point);
     }
 };
 
-// A four-pointed sparkle, alone and as decoration on other icons. It is concave, so it is drawn as
-// four triangles from the centre, since PathFillConvex leaves artefacts on concave paths.
-void Sparkle(const Pen& p, float cx, float cy, float r) {
-    const float w = r * 0.30f;
-    const ImVec2 c = p.At(cx, cy);
-    const ImVec2 up = p.At(cx, cy - r), down = p.At(cx, cy + r);
-    const ImVec2 left = p.At(cx - r, cy), right = p.At(cx + r, cy);
-    const ImVec2 lw = p.At(cx - w, cy), rw = p.At(cx + w, cy);
-    const ImVec2 uw = p.At(cx, cy - w), dw = p.At(cx, cy + w);
-
-    p.dl->AddTriangleFilled(up, lw, rw, p.col);
-    p.dl->AddTriangleFilled(down, lw, rw, p.col);
-    p.dl->AddTriangleFilled(left, uw, dw, p.col);
-    p.dl->AddTriangleFilled(right, uw, dw, p.col);
-    p.dl->AddCircleFilled(c, w * p.unit, p.col, 12);
+void Star(const Pen& p, float cx, float cy, float r) {
+    // Its points are thinner than a pixel.
+    if (r * p.unit < 3.f) {
+        p.Dot(cx, cy, r * 0.7f);
+        return;
+    }
+    Pt pts[10];
+    for (int i = 0; i < 10; ++i) {
+        const float a = (static_cast<float>(i) * 0.1f - 0.25f) * kTurn;
+        const float to = i % 2 == 0 ? r : r * 0.46f;
+        pts[i] = {cx + std::cos(a) * to, cy + std::sin(a) * to, i % 2 == 0 ? r * 0.08f : 0.f};
+    }
+    p.Trace(pts, 10, true);
+    p.Fill();
 }
 
-// Three puffs on a flat base, moved down by dy.
-void CloudOutline(const Pen& p, float dy) {
+// A four-pointed sparkle with hollow sides.
+void Sparkle(const Pen& p, float cx, float cy, float r) {
+    if (r * p.unit < 4.f) {
+        p.Cross(cx, cy, r * 0.6f, 0.f);
+        return;
+    }
+    const float w = r * 0.18f;
+    p.Move(cx, cy - r);
+    p.Curve(cx + w, cy - w * 2.f, cx + w * 2.f, cy - w, cx + r, cy);
+    p.Curve(cx + w * 2.f, cy + w, cx + w, cy + w * 2.f, cx, cy + r);
+    p.Curve(cx - w, cy + w * 2.f, cx - w * 2.f, cy + w, cx - r, cy);
+    p.Curve(cx - w * 2.f, cy - w, cx - w, cy - w * 2.f, cx, cy - r);
+    p.Fill();
+}
+
+// The bolt of the glyph by that name, `s` times its size.
+void Zap(const Pen& p, float cx, float cy, float s) {
+    const auto at = [&](float x, float y) { return Pt{cx + x * s, cy + y * s, 0.8f * s}; };
+    p.Solid({at(1.75f, -10.f), at(-7.5f, 1.75f), at(-1.f, 1.75f), at(-1.75f, 10.f), at(7.5f, -1.75f), at(1.f, -1.75f)});
+}
+
+// A tongue of fire with a smaller one off its left side, centred on cx and standing on y.
+void Fire(const Pen& p, float cx, float y, float s) {
+    p.Move(cx + 0.75f * s, y - 18.5f * s);
+    p.Curve(cx + 1.f * s, y - 14.25f * s, cx + 6.75f * s, y - 12.5f * s, cx + 6.75f * s, y - 6.75f * s);
+    p.Curve(cx + 6.75f * s, y - 2.75f * s, cx + 3.75f * s, y, cx, y);
+    p.Curve(cx - 3.75f * s, y, cx - 6.75f * s, y - 2.75f * s, cx - 6.75f * s, y - 6.75f * s);
+    p.Curve(cx - 6.75f * s, y - 9.25f * s, cx - 5.5f * s, y - 11.f * s, cx - 4.5f * s, y - 12.25f * s);
+    p.Curve(cx - 4.5f * s, y - 10.75f * s, cx - 3.6f * s, y - 9.6f * s, cx - 2.1f * s, y - 9.6f * s);
+    p.Curve(cx + 0.7f * s, y - 9.6f * s, cx - 1.75f * s, y - 15.5f * s, cx + 0.75f * s, y - 18.5f * s);
+    p.Close();
+}
+
+// Three puffs, moved down by dy. An open one leaves a gap in its base.
+void Clouds(const Pen& p, float dy, bool open) {
     p.dl->PathClear();
-    p.dl->PathArcTo(p.At(6.5f, 15.f + dy), 3.5f * p.unit, kPi * 0.5f, kPi * 1.4f, 12);
-    p.dl->PathArcTo(p.At(11.5f, 11.5f + dy), 5.f * p.unit, kPi * 1.1f, kPi * 1.85f, 16);
-    p.dl->PathArcTo(p.At(17.f, 15.f + dy), 3.5f * p.unit, kPi * 1.6f, kPi * 2.5f, 12);
-    p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
+    p.ArcTo(6.75f, 15.25f + dy, 4.f, open ? 0.3f : 0.25f, 0.7323f);
+    p.ArcTo(11.75f, 10.5f + dy, 5.5f, 0.4775f, 1.0218f);
+    p.ArcTo(17.25f, 15.25f + dy, 4.f, 0.748f, open ? 1.2f : 1.25f);
+    if (open)
+        p.Stroke();
+    else
+        p.Close();
+}
+
+void Ticks(const Pen& p) {
+    const Pen thin = p.Thin();
+    thin.Line(12.f, 5.25f, 12.f, 6.f);
+    thin.Line(12.f, 18.f, 12.f, 18.75f);
+    thin.Line(5.25f, 12.f, 6.f, 12.f);
+    thin.Line(18.f, 12.f, 18.75f, 12.f);
 }
 
 void Body(Icon icon, const Pen& p) {
+    const Cap round = Cap::Round, join = Cap::Join, cut = Cap::Cut;
     switch (icon) {
         // Nav
-        case Icon::Home:
-            p.Path({{3.5f, 10.f}, {12.f, 3.5f}, {20.5f, 10.f}});
-            p.Path({{5.5f, 9.f}, {5.5f, 20.f}, {18.5f, 20.f}, {18.5f, 9.f}});
-            p.Path({{9.75f, 20.f}, {9.75f, 14.f}, {14.25f, 14.f}, {14.25f, 20.f}});
+        case Icon::Home: {
+            const End left(join, {9.25f, -8.f}), right(join, {9.25f, 8.f});
+            p.Path({{2.75f, 11.5f}, {12.f, 3.5f, 1.25f}, {21.25f, 11.5f}});
+            p.Path({{5.f, 9.55f}, {5.f, 20.5f, 2.f}, {19.f, 20.5f, 2.f}, {19.f, 9.55f}}, left, right);
+            p.Path({{9.5f, 20.5f}, {9.5f, 14.f, 1.25f}, {14.5f, 14.f, 1.25f}, {14.5f, 20.5f}}, join, join);
             break;
+        }
 
         case Icon::Sparkles:
-            Sparkle(p, 10.f, 10.f, 6.5f);
-            Sparkle(p, 18.f, 17.5f, 3.6f);
+            Sparkle(p, 9.75f, 12.75f, 8.5f);
+            Sparkle(p, 18.75f, 5.25f, 3.75f);
+            p.Dot(19.25f, 19.25f, 1.4f);
             break;
 
-        case Icon::Sliders:
-            p.Line(3.5f, 7.f, 20.5f, 7.f);
-            p.Line(3.5f, 12.f, 20.5f, 12.f);
-            p.Line(3.5f, 17.f, 20.5f, 17.f);
-            p.Circle(8.f, 7.f, 2.4f, true);
-            p.Circle(16.f, 12.f, 2.4f, true);
-            p.Circle(10.5f, 17.f, 2.4f, true);
+        case Icon::Sliders: {
+            const ImVec2 knobs[] = {{15.5f, 6.f}, {8.5f, 12.f}, {14.f, 18.f}};
+            for (const ImVec2& at : knobs) {
+                p.Line(3.f, at.y, at.x - 2.5f, at.y, round, join);
+                if (p.Fine(13.f))
+                    p.Circle(at.x, at.y, 2.5f);
+                else
+                    p.Dot(at.x, at.y, 3.f);
+                p.Line(at.x + 2.5f, at.y, 21.f, at.y, join, round);
+            }
             break;
+        }
 
-        case Icon::Gallery:
-            p.Rect(3.5f, 5.f, 17.f, 14.f, 2.5f);
-            // A horizon and a sun, which reads at 14px where a mountain doesn't.
-            p.Circle(9.f, 10.f, 1.7f, true);
-            p.Path({{4.5f, 17.5f}, {9.5f, 12.5f}, {13.f, 16.f}, {16.f, 13.5f}, {19.5f, 17.f}});
+        case Icon::Gallery: {
+            const End side(join, {0.f, 1.f});
+            p.Rect(3.f, 4.f, 18.f, 16.f, 2.5f);
+            p.Dot(8.5f, 9.f, 1.75f);
+            p.Path({{3.f, 17.5f}, {7.75f, 13.5f, 1.25f}, {11.25f, 16.5f, 1.25f}, {15.75f, 11.f, 1.25f}, {21.f, 16.5f}}, side, side);
             break;
+        }
 
         case Icon::Terminal:
-            p.Rect(3.f, 4.5f, 18.f, 15.f, 2.5f);
-            p.Path({{7.f, 10.f}, {10.f, 12.5f}, {7.f, 15.f}});
-            p.Line(12.5f, 15.f, 17.f, 15.f);
+            p.Rect(3.f, 4.f, 18.f, 16.f, 2.5f);
+            p.Path({{7.f, 9.f}, {10.25f, 12.f}, {7.f, 15.f}});
+            p.Line(12.75f, 15.25f, 17.f, 15.25f);
             break;
 
         case Icon::Pulse:
-            p.Path({{2.5f, 12.f},
-                    {7.f, 12.f},
-                    {9.5f, 5.5f},
-                    {13.f, 18.5f},
-                    {15.5f, 12.f},
-                    {21.5f, 12.f}});
+            p.Path({{2.5f, 12.f}, {6.5f, 12.f, 0.5f}, {9.5f, 4.f, 0.4f}, {14.5f, 20.f, 0.4f}, {17.5f, 12.f, 0.5f}, {21.5f, 12.f}});
             break;
 
         // Chrome
         case Icon::Close:
-            p.Line(6.5f, 6.5f, 17.5f, 17.5f);
-            p.Line(17.5f, 6.5f, 6.5f, 17.5f);
+            p.Cross(12.f, 12.f, 6.f, 6.f);
             break;
 
         case Icon::Minus:
-            p.Line(6.f, 12.f, 18.f, 12.f);
+            p.Line(5.f, 12.f, 19.f, 12.f);
             break;
 
         case Icon::Search:
-            p.Circle(10.5f, 10.5f, 6.f);
-            p.Line(15.f, 15.f, 20.f, 20.f);
+            p.Circle(10.5f, 10.5f, 7.f);
+            p.Line(15.45f, 15.45f, 21.f, 21.f, join, round);
+            if (p.Fine()) p.Thin().Arc(10.5f, 10.5f, 3.75f, 0.53f, 0.72f);
             break;
 
         case Icon::ChevronUp:
-            p.Path({{6.5f, 14.5f}, {12.f, 9.f}, {17.5f, 14.5f}});
+            p.Path({{6.f, 15.f}, {12.f, 9.f}, {18.f, 15.f}});
             break;
 
         case Icon::ChevronDown:
-            p.Path({{6.5f, 9.5f}, {12.f, 15.f}, {17.5f, 9.5f}});
+            p.Path({{6.f, 9.f}, {12.f, 15.f}, {18.f, 9.f}});
             break;
 
         case Icon::ChevronRight:
-            p.Path({{9.5f, 6.5f}, {15.f, 12.f}, {9.5f, 17.5f}});
+            p.Path({{9.f, 6.f}, {15.f, 12.f}, {9.f, 18.f}});
             break;
 
-        // The exact mirror of the one above, so the pair reads as one control.
         case Icon::ChevronLeft:
-            p.Path({{14.5f, 6.5f}, {9.f, 12.f}, {14.5f, 17.5f}});
+            p.Path({{15.f, 6.f}, {9.f, 12.f}, {15.f, 18.f}});
             break;
 
         case Icon::Check:
-            p.Path({{5.f, 12.5f}, {10.f, 17.f}, {19.f, 7.f}});
+            p.Path({{4.f, 12.5f}, {9.f, 17.5f}, {20.f, 6.5f}});
             break;
 
         // Status
         case Icon::Info:
-            p.Circle(12.f, 12.f, 8.5f);
-            p.Dot(12.f, 7.75f, 1.15f);
-            p.Line(12.f, 11.f, 12.f, 16.5f);
+            p.Circle(12.f, 12.f, 9.f);
+            p.Dot(12.f, 7.75f, 1.3f);
+            p.Line(12.f, 11.75f, 12.f, 16.5f);
             break;
 
         case Icon::CheckCircle:
-            p.Circle(12.f, 12.f, 8.5f);
-            p.Path({{8.f, 12.25f}, {11.f, 15.25f}, {16.f, 9.f}});
+            p.Circle(12.f, 12.f, 9.f);
+            p.Path({{7.75f, 12.25f}, {10.75f, 15.25f}, {16.25f, 9.75f}});
             break;
 
         case Icon::Warning:
-            p.Path({{12.f, 3.5f}, {21.5f, 19.5f}, {2.5f, 19.5f}}, true);
-            p.Line(12.f, 9.5f, 12.f, 14.f);
-            p.Dot(12.f, 16.75f, 1.15f);
+            p.Shape({{12.f, 2.75f, 1.75f}, {22.25f, 20.25f, 1.75f}, {1.75f, 20.25f, 1.75f}});
+            p.Line(12.f, 9.25f, 12.f, 13.25f);
+            p.Dot(12.f, 16.75f, 1.3f);
             break;
 
         case Icon::XCircle:
-            p.Circle(12.f, 12.f, 8.5f);
-            p.Line(9.f, 9.f, 15.f, 15.f);
-            p.Line(15.f, 9.f, 9.f, 15.f);
+            p.Circle(12.f, 12.f, 9.f);
+            p.Cross(12.f, 12.f, 3.f, 3.f);
             break;
 
         case Icon::Shield:
-            p.Path({{12.f, 2.75f},
-                    {19.5f, 6.f},
-                    {19.5f, 12.f},
-                    {12.f, 21.25f},
-                    {4.5f, 12.f},
-                    {4.5f, 6.f}},
-                   true);
-            p.Path({{8.75f, 12.f}, {11.f, 14.25f}, {15.25f, 9.5f}});
+            p.Move(12.f, 3.f);
+            p.Curve(14.f, 4.75f, 17.f, 5.5f, 20.f, 5.5f);
+            p.To(20.f, 12.f);
+            p.Curve(20.f, 16.75f, 16.5f, 19.75f, 12.f, 21.25f);
+            p.Curve(7.5f, 19.75f, 4.f, 16.75f, 4.f, 12.f);
+            p.To(4.f, 5.5f);
+            p.Curve(7.f, 5.5f, 10.f, 4.75f, 12.f, 3.f);
+            p.Close();
+            p.Path({{8.25f, 12.f}, {11.f, 14.75f}, {15.75f, 10.f}});
             break;
 
         case Icon::Lock:
+        case Icon::Unlock:
             // Body and shackle together centred in the box, so it lines up with the text beside it.
-            p.Rect(5.f, 9.f, 14.f, 10.f, 2.5f);
-            p.Arc(12.f, 9.f, 4.f, 0.5f, 1.f);
-            p.Dot(12.f, 13.5f, 1.3f);
+            p.Rect(4.5f, 10.5f, 15.f, 10.f, 2.5f);
+            p.Move(8.f, 10.5f);
+            p.ArcTo(12.f, 7.5f, 4.f, 0.5f, icon == Icon::Lock ? 1.f : 0.93f);
+            if (icon == Icon::Lock) p.To(16.f, 10.5f);
+            p.Stroke(join, icon == Icon::Lock ? join : round);
+            p.Line(12.f, 14.5f, 12.f, 16.5f);
             break;
 
         // Actions
         case Icon::User:
-            p.Circle(12.f, 8.5f, 3.75f);
-            p.Arc(12.f, 20.f, 6.5f, 0.5f, 1.f);
+            p.Circle(12.f, 7.f, 3.75f);
+            p.Move(4.5f, 20.75f);
+            p.Curve(4.5f, 16.5f, 7.75f, 14.75f, 12.f, 14.75f);
+            p.Curve(16.25f, 14.75f, 19.5f, 16.5f, 19.5f, 20.75f);
+            p.Stroke();
             break;
 
         case Icon::SignOut:
-            p.Path({{13.f, 4.5f}, {5.f, 4.5f}, {5.f, 19.5f}, {13.f, 19.5f}});
-            p.Line(10.f, 12.f, 20.5f, 12.f);
-            p.Path({{16.5f, 8.f}, {20.5f, 12.f}, {16.5f, 16.f}});
+            p.Path({{9.5f, 3.5f}, {3.5f, 3.5f, 2.f}, {3.5f, 20.5f, 2.f}, {9.5f, 20.5f}});
+            p.Arrow(9.f, 12.f, 21.f, 12.f, 4.75f);
             break;
 
         case Icon::Refresh:
-            // Three quarters of a ring turning anticlockwise, with the break at the bottom left and the
-            // head at nine o'clock pointing down into it. The head sits on the arc's endpoint along its
-            // tangent, so turn both together or the head ends up beside the curve.
-            p.Arc(12.f, 12.f, 7.5f, 0.5f, 1.25f);
-            p.Poly({{1.6f, 11.6f}, {7.4f, 11.6f}, {4.5f, 15.8f}});
+            // Most of a turn anticlockwise, running straight into the corner of the head.
+            p.dl->PathClear();
+            p.ArcTo(12.f, 12.f, 8.5f, 0.5f, -0.385f);
+            p.To(3.5f, 8.5f);
+            p.Stroke(round, Cap::Point);
+            p.Path({{3.5f, 3.25f}, {3.5f, 8.5f}, {8.75f, 8.5f}});
             break;
 
         case Icon::Save:
-            p.Path({{5.f, 4.5f}, {16.f, 4.5f}, {19.5f, 8.f}, {19.5f, 19.5f}, {5.f, 19.5f}}, true);
-            p.Line(8.5f, 4.5f, 8.5f, 9.5f);
-            p.Line(8.5f, 9.5f, 15.f, 9.5f);
-            p.Rect(8.f, 13.f, 8.f, 6.5f, 1.f);
+            p.Shape({{3.5f, 3.5f, 2.f}, {16.f, 3.5f, 1.f}, {20.5f, 8.f, 1.f}, {20.5f, 20.5f, 2.f}, {3.5f, 20.5f, 2.f}});
+            p.Path({{7.5f, 3.5f}, {7.5f, 8.f, 1.f}, {14.5f, 8.f, 1.f}, {14.5f, 3.5f}}, join, join);
+            p.Path({{7.f, 20.5f}, {7.f, 13.5f, 1.f}, {17.f, 13.5f, 1.f}, {17.f, 20.5f}}, join, join);
             break;
 
         case Icon::Download:
             // An arrow into a tray that is open at the top. Closed, it reads as a box with a line in it.
-            p.Path({{4.5f, 15.f}, {4.5f, 19.5f}, {19.5f, 19.5f}, {19.5f, 15.f}});
-            p.Line(12.f, 3.5f, 12.f, 14.5f);
-            p.Path({{7.5f, 10.f}, {12.f, 14.5f}, {16.5f, 10.f}});
+            p.Path({{3.5f, 15.f}, {3.5f, 20.5f, 2.f}, {20.5f, 20.5f, 2.f}, {20.5f, 15.f}});
+            p.Arrow(12.f, 3.f, 12.f, 15.5f, 4.75f);
             break;
 
         case Icon::Pencil:
-            // Nib, barrel and the line it writes on. Without the line it looks like a cursor at 13px.
-            p.Path({{4.f, 20.f}, {4.75f, 16.25f}, {16.f, 5.f}, {19.f, 8.f}, {7.75f, 19.25f}}, true);
-            p.Line(14.f, 7.f, 17.f, 10.f);
-            p.Line(12.f, 20.f, 20.f, 20.f);
+            // The line it writes on stays. Without it the glyph looks like a cursor at 13px.
+            p.Shape({{3.5f, 20.5f, 0.5f}, {4.75f, 15.5f, 0.5f}, {16.25f, 4.f, 1.75f}, {20.f, 7.75f, 1.75f}, {8.5f, 19.25f, 0.5f}});
+            p.Line(13.75f, 6.5f, 17.5f, 10.25f, join, join);
+            p.Line(13.5f, 20.5f, 20.5f, 20.5f);
             break;
 
         case Icon::Trash:
-            p.Line(4.f, 6.5f, 20.f, 6.5f);
-            p.Path({{9.f, 6.5f}, {9.f, 4.f}, {15.f, 4.f}, {15.f, 6.5f}});
-            p.Path({{6.f, 6.5f}, {7.f, 20.f}, {17.f, 20.f}, {18.f, 6.5f}});
-            p.Line(10.f, 10.f, 10.f, 16.5f);
-            p.Line(14.f, 10.f, 14.f, 16.5f);
+            p.Line(3.5f, 6.f, 20.5f, 6.f);
+            p.Path({{8.5f, 6.f}, {8.5f, 3.f, 1.5f}, {15.5f, 3.f, 1.5f}, {15.5f, 6.f}}, join, join);
+            p.Path({{5.5f, 6.f}, {6.5f, 21.f, 2.f}, {17.5f, 21.f, 2.f}, {18.5f, 6.f}}, End(join, {1.f, 0.f}), End(join, {1.f, 0.f}));
+            p.Line(10.f, 10.5f, 10.f, 16.5f);
+            p.Line(14.f, 10.5f, 14.f, 16.5f);
             break;
 
         case Icon::Bolt:
-            p.Poly({{13.5f, 2.5f}, {5.f, 13.5f}, {10.5f, 13.5f}, {9.5f, 21.5f}, {19.f, 10.f},
-                    {13.f, 10.f}});
+            Zap(p, 12.f, 12.f, 1.08f);
             break;
 
-        case Icon::Star: {
-            // Ten alternating radii.
-            ImVec2 pts[10];
-            for (int i = 0; i < 10; ++i) {
-                const float a = -kPi * 0.5f + static_cast<float>(i) * kPi / 5.f;
-                const float r = (i % 2 == 0) ? 9.f : 3.9f;
-                pts[i] = p.At(12.f + std::cos(a) * r, 12.f + std::sin(a) * r);
-            }
-            p.dl->PathClear();
-            for (const ImVec2& v : pts) p.dl->PathLineTo(v);
-            p.dl->PathFillConcave(p.col);
+        case Icon::Star:
+            Star(p, 12.f, 12.75f, 10.5f);
             break;
-        }
 
         case Icon::Flame:
-            p.Path({{12.f, 2.5f},
-                    {17.5f, 8.5f},
-                    {19.f, 14.f},
-                    {16.f, 20.f},
-                    {8.f, 20.f},
-                    {5.f, 14.f},
-                    {7.5f, 9.f},
-                    {9.f, 12.f},
-                    {10.f, 6.f}},
-                   true);
+            Fire(p, 12.f, 21.25f, 1.f);
+            // The hotter core.
+            p.Move(12.5f, 12.75f);
+            p.Curve(12.75f, 14.5f, 14.5f, 15.f, 14.5f, 16.75f);
+            p.Curve(14.5f, 18.f, 13.5f, 18.75f, 12.25f, 18.75f);
+            p.Curve(10.75f, 18.75f, 9.75f, 18.f, 9.75f, 16.75f);
+            p.Curve(9.75f, 15.f, 12.25f, 15.f, 12.5f, 12.75f);
+            p.Fill();
             break;
 
         case Icon::Cog: {
-            // Square teeth, so it reads as a gear and not the sun.
-            p.Circle(12.f, 12.f, 3.f);
-            p.Circle(12.f, 12.f, 6.5f);
-            for (int i = 0; i < 8; ++i) {
-                const float a = static_cast<float>(i) * kPi * 0.25f;
-                const float c = std::cos(a), sn = std::sin(a);
-                const float half = 1.6f;
-                p.Poly({{12.f + c * 6.f - sn * half, 12.f + sn * 6.f + c * half},
-                        {12.f + c * 9.4f - sn * half, 12.f + sn * 9.4f + c * half},
-                        {12.f + c * 9.4f + sn * half, 12.f + sn * 9.4f - c * half},
-                        {12.f + c * 6.f + sn * half, 12.f + sn * 6.f - c * half}});
+            // The gaps in an outline this busy close up at text size, so there it's solid.
+            if (!p.Fine(20.f)) {
+                Pen thick = p;
+                thick.stroke = p.stroke * 1.9f;
+                thick.Circle(12.f, 12.f, 5.5f);
+                for (int i = 0; i < 8; ++i) p.Tilted(static_cast<float>(i) * 0.125f).Block(19.25f, 10.35f, 2.75f, 3.3f, 0.3f);
+                break;
             }
+            Pt pts[32];
+            for (int i = 0; i < 8; ++i) {
+                const float tooth = static_cast<float>(i) * 0.125f;
+                const float corners[4][2] = {{-0.034f, 6.6f}, {-0.023f, 9.6f}, {0.023f, 9.6f}, {0.034f, 6.6f}};
+                for (int k = 0; k < 4; ++k) {
+                    const float a = (tooth + corners[k][0]) * kTurn;
+                    pts[i * 4 + k] = {12.f + std::cos(a) * corners[k][1], 12.f + std::sin(a) * corners[k][1], 0.4f};
+                }
+            }
+            p.Trace(pts, 32, true, p.Half());
+            p.Close();
+            p.Circle(12.f, 12.f, 2.75f);
             break;
         }
 
         case Icon::Grid:
-            p.Rect(3.5f, 3.5f, 7.f, 7.f, 1.5f);
-            p.Rect(13.5f, 3.5f, 7.f, 7.f, 1.5f);
-            p.Rect(3.5f, 13.5f, 7.f, 7.f, 1.5f);
-            p.Rect(13.5f, 13.5f, 7.f, 7.f, 1.5f);
+            for (const float x : {3.f, 14.f})
+                for (const float y : {3.f, 14.f}) p.Rect(x, y, 7.f, 7.f, 1.5f);
             break;
 
         case Icon::List:
             for (const float y : {6.f, 12.f, 18.f}) {
-                p.Dot(4.5f, y, 1.2f);
-                p.Line(9.f, y, 20.f, y);
+                p.Dot(4.f, y, 1.4f);
+                p.Line(9.f, y, 21.f, y);
             }
             break;
 
         case Icon::Menu:
-            p.Line(4.f, 6.5f, 20.f, 6.5f);
-            p.Line(4.f, 12.f, 20.f, 12.f);
-            p.Line(4.f, 17.5f, 20.f, 17.5f);
+            for (const float y : {6.f, 12.f, 18.f}) p.Line(3.5f, y, 20.5f, y);
             break;
 
         case Icon::Plus:
-            p.Line(12.f, 5.f, 12.f, 19.f);
-            p.Line(5.f, 12.f, 19.f, 12.f);
+            p.Cross(12.f, 12.f, 7.f, 0.f);
             break;
 
         case Icon::ArrowLeft:
-            p.Line(19.f, 12.f, 5.5f, 12.f);
-            p.Path({{11.f, 6.f}, {5.f, 12.f}, {11.f, 18.f}});
+            p.Arrow(19.5f, 12.f, 4.5f, 12.f, 6.f);
             break;
 
         case Icon::ArrowRight:
-            p.Line(5.f, 12.f, 18.5f, 12.f);
-            p.Path({{13.f, 6.f}, {19.f, 12.f}, {13.f, 18.f}});
+            p.Arrow(4.5f, 12.f, 19.5f, 12.f, 6.f);
             break;
 
         case Icon::ArrowUp:
-            p.Line(12.f, 19.f, 12.f, 5.5f);
-            p.Path({{6.f, 11.f}, {12.f, 5.f}, {18.f, 11.f}});
+            p.Arrow(12.f, 19.5f, 12.f, 4.5f, 6.f);
             break;
 
         case Icon::ArrowDown:
-            p.Line(12.f, 5.f, 12.f, 18.5f);
-            p.Path({{6.f, 13.f}, {12.f, 19.f}, {18.f, 13.f}});
+            p.Arrow(12.f, 4.5f, 12.f, 19.5f, 6.f);
             break;
 
         case Icon::Filter:
-            p.Path({{3.5f, 5.f}, {20.5f, 5.f}, {14.f, 12.5f}, {14.f, 19.f}, {10.f, 17.f}, {10.f, 12.5f}}, true);
+            p.Shape({{2.75f, 4.f, 1.f}, {21.25f, 4.f, 1.f}, {14.25f, 12.25f, 0.5f}, {14.25f, 18.5f, 0.5f}, {9.75f, 20.75f, 0.5f},
+                     {9.75f, 12.25f, 0.5f}});
             break;
 
         case Icon::Sort:
-            p.Line(8.f, 19.f, 8.f, 5.f);
-            p.Path({{4.5f, 8.5f}, {8.f, 5.f}, {11.5f, 8.5f}});
-            p.Line(16.f, 5.f, 16.f, 19.f);
-            p.Path({{12.5f, 15.5f}, {16.f, 19.f}, {19.5f, 15.5f}});
-            break;
-
-        case Icon::Unlock:
-            p.Rect(5.f, 9.f, 14.f, 10.f, 2.5f);
-            p.Arc(12.f, 6.f, 4.f, 0.5f, 1.f);
-            p.Line(8.f, 6.f, 8.f, 9.f);
-            p.Dot(12.f, 13.5f, 1.3f);
+            p.Arrow(7.f, 20.f, 7.f, 4.f, 4.f);
+            p.Arrow(17.f, 4.f, 17.f, 20.f, 4.f);
             break;
 
         case Icon::Eye:
-        case Icon::EyeOff:
-            p.Path({{2.5f, 12.f}, {6.f, 7.5f}, {12.f, 5.5f}, {18.f, 7.5f}, {21.5f, 12.f}, {18.f, 16.5f},
-                    {12.f, 18.5f}, {6.f, 16.5f}},
-                   true);
+            p.dl->PathClear();
+            p.ArcTo(12.f, 15.69f, 10.19f, 0.5589f, 0.9411f);
+            p.ArcTo(12.f, 8.31f, 10.19f, 0.0589f, 0.4411f);
+            p.Close();
             p.Circle(12.f, 12.f, 3.f);
-            if (icon == Icon::EyeOff) p.Line(4.f, 4.f, 20.f, 20.f);
+            break;
+
+        case Icon::EyeOff:
+            // Each half of the eye stops short of the line through it.
+            p.Line(3.5f, 3.5f, 20.5f, 20.5f);
+            for (const Pen& half : {p, p.Tilted(0.5f)}) {
+                half.dl->PathClear();
+                half.ArcTo(12.f, 15.69f, 10.19f, 0.7225f, 0.9411f);
+                half.ArcTo(12.f, 8.31f, 10.19f, 0.0589f, 0.115f);
+                half.Stroke();
+            }
             break;
 
         case Icon::Bell:
-            p.Path({{5.f, 17.f}, {6.5f, 15.f}, {6.5f, 10.5f}, {8.f, 7.f}, {12.f, 5.5f}, {16.f, 7.f},
-                    {17.5f, 10.5f}, {17.5f, 15.f}, {19.f, 17.f}},
-                   true);
-            p.Arc(12.f, 18.5f, 2.f, 0.f, 0.5f);
-            p.Line(12.f, 3.5f, 12.f, 5.5f);
+            p.Move(4.f, 17.5f);
+            p.Curve(5.5f, 15.75f, 6.f, 14.f, 6.f, 9.75f);
+            p.ArcTo(12.f, 9.75f, 6.f, 0.5f, 1.f);
+            p.Curve(18.f, 14.f, 18.5f, 15.75f, 20.f, 17.5f);
+            p.Close();
+            p.Line(12.f, 2.25f, 12.f, 3.75f, round, join);
+            p.Arc(12.f, 18.25f, 3.25f, 0.13f, 0.37f);
             break;
 
         case Icon::Users:
-            p.Circle(9.f, 8.5f, 3.25f);
-            p.Arc(9.f, 20.f, 6.f, 0.5f, 1.f);
-            p.Circle(16.5f, 9.f, 2.5f);
-            p.Arc(16.5f, 19.5f, 5.f, 0.72f, 1.f);
+            p.Circle(9.f, 7.f, 3.5f);
+            p.Move(2.5f, 20.5f);
+            p.Curve(2.5f, 16.5f, 5.25f, 14.75f, 9.f, 14.75f);
+            p.Curve(12.75f, 14.75f, 15.5f, 16.5f, 15.5f, 20.5f);
+            p.Stroke();
+            p.Arc(15.5f, 7.f, 3.5f, -0.2f, 0.2f);
+            p.Move(18.f, 15.f);
+            p.Curve(20.25f, 15.75f, 21.5f, 17.5f, 21.5f, 20.5f);
+            p.Stroke();
             break;
 
         case Icon::Copy:
-            p.Rect(8.f, 8.f, 12.f, 12.f, 2.f);
-            p.Path({{16.f, 5.5f}, {16.f, 4.f}, {4.f, 4.f}, {4.f, 16.f}, {5.5f, 16.f}});
+            p.Rect(8.5f, 8.5f, 12.f, 12.f, 2.5f);
+            p.Path({{15.5f, 5.f}, {15.5f, 3.5f, 1.5f}, {3.5f, 3.5f, 2.5f}, {3.5f, 15.5f, 1.5f}, {5.f, 15.5f}});
             break;
 
         case Icon::Play:
-            p.Poly({{7.f, 4.5f}, {19.f, 12.f}, {7.f, 19.5f}});
+            p.Solid({{6.5f, 3.f, 1.5f}, {21.f, 12.f, 1.5f}, {6.5f, 21.f, 1.5f}});
             break;
 
         case Icon::Pause:
-            p.Rect(6.5f, 5.f, 3.5f, 14.f, 1.f, true);
-            p.Rect(14.f, 5.f, 3.5f, 14.f, 1.f, true);
+            p.Block(5.5f, 4.f, 4.5f, 16.f, 1.25f);
+            p.Block(14.f, 4.f, 4.5f, 16.f, 1.25f);
             break;
 
         case Icon::Power:
-            p.Arc(12.f, 13.f, 7.5f, 0.85f, 1.65f);
-            p.Line(12.f, 3.5f, 12.f, 11.f);
+            p.Arc(12.f, 12.75f, 8.25f, 0.87f, 1.63f);
+            p.Line(12.f, 3.f, 12.f, 11.5f);
             break;
 
-        case Icon::Link:
-            p.Capsule(5.5f, 18.5f, 11.f, 13.f, 3.f);
-            p.Capsule(13.f, 11.f, 18.5f, 5.5f, 3.f);
-            p.Line(9.5f, 14.5f, 14.5f, 9.5f);
+        case Icon::Link: {
+            const Pen t = p.Tilted(-0.125f);
+            for (const Pen& half : {t, t.Flipped()}) {
+                half.Move(9.25f, 16.5f);
+                half.ArcTo(6.f, 12.f, 4.5f, 0.25f, 0.75f);
+                half.To(9.25f, 7.5f);
+                half.Stroke();
+            }
+            t.Line(8.f, 12.f, 16.f, 12.f);
             break;
+        }
 
         case Icon::Folder:
-            p.Path({{3.5f, 6.f}, {9.f, 6.f}, {11.f, 8.f}, {20.5f, 8.f}, {20.5f, 19.f}, {3.5f, 19.f}}, true);
+            p.Shape({{3.f, 4.5f, 2.f}, {9.f, 4.5f, 1.f}, {11.5f, 7.5f, 1.f}, {21.f, 7.5f, 2.f}, {21.f, 19.5f, 2.f}, {3.f, 19.5f, 2.f}});
             break;
 
         case Icon::Heart:
-            p.Loop(48, [](float t) {
-                // The classic heart curve, squashed onto the grid.
-                const float x = 16.f * std::pow(std::sin(t), 3.f);
-                const float y = 13.f * std::cos(t) - 5.f * std::cos(2.f * t) - 2.f * std::cos(3.f * t) - std::cos(4.f * t);
-                return ImVec2(12.f + x * 0.55f, 11.5f - y * 0.55f);
-            });
+            p.dl->PathClear();
+            p.ArcTo(7.75f, 8.75f, 4.75f, 0.375f, 0.9264f);
+            p.ArcTo(16.25f, 8.75f, 4.75f, 0.5736f, 1.125f);
+            p.To(12.f, 20.f);
+            p.Close();
+            if (p.Fine()) p.Thin().Arc(7.75f, 8.75f, 1.75f, 0.5f, 0.75f);
             break;
 
         case Icon::Crosshair:
-            p.Circle(12.f, 12.f, 7.5f);
-            p.Line(12.f, 2.5f, 12.f, 7.f);
-            p.Line(12.f, 17.f, 12.f, 21.5f);
-            p.Line(2.5f, 12.f, 7.f, 12.f);
-            p.Line(17.f, 12.f, 21.5f, 12.f);
-            p.Dot(12.f, 12.f, 1.1f);
+            p.Circle(12.f, 12.f, 7.f);
+            for (const float turn : {0.f, 0.25f, 0.5f, 0.75f}) {
+                const Pen t = p.Tilted(turn);
+                t.Line(2.f, 12.f, 5.f, 12.f, round, join);
+                if (p.Fine(17.f)) t.Line(5.08f, 12.f, 8.f, 12.f, join, round);
+            }
+            p.Dot(12.f, 12.f, 1.25f);
             break;
 
-        case Icon::Package:
-            p.Path({{12.f, 3.f}, {20.5f, 7.5f}, {20.5f, 16.5f}, {12.f, 21.f}, {3.5f, 16.5f}, {3.5f, 7.5f}}, true);
-            p.Path({{3.5f, 7.5f}, {12.f, 12.f}, {20.5f, 7.5f}});
-            p.Line(12.f, 12.f, 12.f, 21.f);
-            p.Line(7.75f, 5.25f, 16.25f, 9.75f);
+        case Icon::Package: {
+            const End rim(Cap::Point, {8.5f, -4.5f}), slope(join, {8.5f, -4.5f});
+            p.Shape({{12.f, 2.75f}, {20.5f, 7.25f}, {20.5f, 16.75f}, {12.f, 21.25f}, {3.5f, 16.75f}, {3.5f, 7.25f}});
+            p.Path({{3.5f, 7.25f}, {12.f, 11.75f}, {20.5f, 7.25f}}, End(Cap::Point, {0.f, 1.f}, {8.5f, -4.5f}),
+                   End(Cap::Point, {0.f, 1.f}, {-8.5f, -4.5f}));
+            p.Line(12.f, 11.75f, 12.f, 21.25f, rim, rim);
+            p.Line(7.75f, 5.f, 16.25f, 9.5f, slope, slope);
             break;
+        }
 
         case Icon::Map:
-            p.Path({{3.5f, 6.f}, {9.f, 4.f}, {15.f, 6.f}, {20.5f, 4.f}, {20.5f, 18.f}, {15.f, 20.f}, {9.f, 18.f},
-                    {3.5f, 20.f}},
-                   true);
-            p.Line(9.f, 4.f, 9.f, 18.f);
-            p.Line(15.f, 6.f, 15.f, 20.f);
+            p.Shape({{3.f, 6.25f}, {9.f, 3.5f}, {15.f, 6.25f}, {21.f, 3.5f}, {21.f, 17.75f}, {15.f, 20.5f}, {9.f, 17.75f}, {3.f, 20.5f}});
+            p.Line(9.f, 3.5f, 9.f, 17.75f, End(Cap::Point, {6.f, 2.75f}), End(Cap::Point, {6.f, 2.75f}));
+            p.Line(15.f, 6.25f, 15.f, 20.5f, End(Cap::Point, {6.f, -2.75f}), End(Cap::Point, {6.f, -2.75f}));
             break;
 
         case Icon::MapPin:
-            p.Loop(40, [](float t) {
-                // A drop, round at the top and pointed at the bottom.
-                const float r = 6.5f;
-                const float x = r * std::cos(t);
-                float y = r * std::sin(t);
-                if (y > 0.f) y *= 1.f + 0.9f * (1.f - std::abs(x) / r);
-                return ImVec2(12.f + x, 9.5f + y);
-            });
-            p.Circle(12.f, 9.5f, 2.5f);
+            p.dl->PathClear();
+            p.ArcTo(12.f, 10.f, 7.5f, 0.5f, 1.f);
+            p.Curve(19.5f, 14.5f, 15.5f, 18.5f, 12.f, 21.5f);
+            p.Curve(8.5f, 18.5f, 4.5f, 14.5f, 4.5f, 10.f);
+            p.Close();
+            p.Circle(12.f, 10.f, 2.75f);
             break;
 
-        case Icon::Globe:
+        case Icon::Globe: {
             // The meridian is a lens, two arcs that meet in points at the poles. A rounded ellipse there reads as a
-            // theta. Each arc has a radius of 12.3 and bows 3.4 out from the axis.
-            p.Circle(12.f, 12.f, 8.5f);
-            p.Loop(48, [](float t) {
-                constexpr float radius = 12.3f, offset = 8.9f;
-                const float half = std::asin(8.5f / radius);
-                if (t < kPi) {
-                    const float a = kPi - half + 2.f * half * (t / kPi);
-                    return ImVec2(12.f + offset + radius * std::cos(a), 12.f + radius * std::sin(a));
-                }
-                const float a = -half + 2.f * half * ((t - kPi) / kPi);
-                return ImVec2(12.f - offset + radius * std::cos(a), 12.f + radius * std::sin(a));
-            });
-            p.Line(3.5f, 12.f, 20.5f, 12.f);
+            // theta.
+            const End north(Cap::Point, {-1.f, 0.15f}, {0.f, 1.f}, true), south(Cap::Point, {-1.f, -0.15f}, {0.f, -1.f}, true);
+            p.Circle(12.f, 12.f, 9.f);
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Arc(20.125f, 12.f, 12.125f, 0.367f, 0.633f, south, north);
+                half.Line(3.f, 12.f, 8.f, 12.f, join, join);
+            }
+            p.Line(8.f, 12.f, 16.f, 12.f, join, join);
             break;
+        }
 
         case Icon::Clock:
-            p.Circle(12.f, 12.f, 8.5f);
+            p.Circle(12.f, 12.f, 9.f);
             p.Path({{12.f, 7.f}, {12.f, 12.f}, {15.5f, 14.f}});
             break;
 
         case Icon::Sun:
             p.Circle(12.f, 12.f, 4.f);
-            for (int i = 0; i < 8; ++i) {
-                const float a = static_cast<float>(i) * kPi * 0.25f;
-                p.Line(12.f + std::cos(a) * 6.75f, 12.f + std::sin(a) * 6.75f, 12.f + std::cos(a) * 9.25f,
-                       12.f + std::sin(a) * 9.25f);
-            }
+            for (int i = 0; i < 8; ++i) p.Tilted(static_cast<float>(i) * 0.125f).Line(19.f, 12.f, 21.25f, 12.f);
             break;
 
-        case Icon::Moon: {
+        case Icon::Moon:
             // A disc with a second one taken out of its upper right. The arcs meet where the two circles cross.
-            const ImVec2 c(12.f, 12.f), o(15.5f, 8.5f);
-            const float r = 8.5f, ro = 7.f;
-            const float d = std::hypot(o.x - c.x, o.y - c.y);
-            const float along = (d * d + r * r - ro * ro) / (2.f * d);
-            const float half = std::sqrt(std::max(0.f, r * r - along * along));
-            const float base = std::atan2(o.y - c.y, o.x - c.x);
-            const float spread = std::atan2(half, along);
-            const ImVec2 m1(c.x + std::cos(base + spread) * r, c.y + std::sin(base + spread) * r);
-            const ImVec2 m2(c.x + std::cos(base - spread) * r, c.y + std::sin(base - spread) * r);
-            const float i1 = std::atan2(m1.y - o.y, m1.x - o.x);
-            float i2 = std::atan2(m2.y - o.y, m2.x - o.x);
-            if (i2 > i1) i2 -= 2.f * kPi;
             p.dl->PathClear();
-            p.dl->PathArcTo(p.At(c.x, c.y), r * p.unit, base + spread, base - spread + 2.f * kPi, 32);
-            p.dl->PathArcTo(p.At(o.x, o.y), ro * p.unit, i2 + 2.f * kPi, i1, 24);
-            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
+            p.ArcTo(12.f, 12.f, 9.f, 0.0113f, 0.7387f);
+            p.ArcTo(16.2f, 7.8f, 6.8f, 0.624f, 0.126f);
+            p.Close();
+            Sparkle(p, 18.f, 6.f, 3.f);
             break;
-        }
 
         case Icon::Cloud:
-            CloudOutline(p, 0.f);
+            Clouds(p, 0.f, false);
             break;
 
         case Icon::Wind:
-            p.Line(3.f, 9.f, 14.f, 9.f);
-            p.Arc(14.f, 6.25f, 2.75f, 0.25f, 1.f);
-            p.Line(3.f, 13.f, 18.f, 13.f);
-            p.Arc(18.f, 15.75f, 2.75f, 0.75f, 1.5f);
-            p.Line(3.f, 17.f, 9.f, 17.f);
+            p.Move(3.5f, 9.f);
+            p.ArcTo(12.75f, 6.25f, 2.75f, 0.25f, -0.4f);
+            p.Stroke();
+            p.Move(2.5f, 13.f);
+            p.ArcTo(18.f, 16.f, 3.f, -0.25f, 0.4f);
+            p.Stroke();
+            p.Line(5.f, 17.f, 10.5f, 17.f);
             break;
 
         case Icon::Car:
-            p.Path({{3.f, 16.f}, {3.f, 12.5f}, {5.5f, 11.5f}, {7.5f, 7.f}, {16.5f, 7.f}, {18.5f, 11.5f}, {21.f, 12.5f},
-                    {21.f, 16.f}},
-                   true);
-            p.Line(5.5f, 11.5f, 18.5f, 11.5f);
-            p.Circle(7.5f, 17.f, 2.f);
-            p.Circle(16.5f, 17.f, 2.f);
+            // From the side, facing right.
+            p.Path({{2.5f, 16.5f}, {2.5f, 12.25f, 1.75f}, {5.25f, 11.25f}, {7.5f, 6.5f, 1.5f}, {14.f, 6.5f, 1.5f},
+                    {17.25f, 11.25f}, {21.5f, 12.5f, 1.75f}, {21.5f, 16.5f}});
+            p.Line(9.5f, 17.f, 14.5f, 17.f, join, join);
+            p.Line(5.25f, 11.25f, 17.25f, 11.25f, End(Cap::Point, {-2.75f, 1.f}, {2.25f, -4.75f}),
+                   End(Cap::Point, {4.25f, 1.25f}, {-3.25f, -4.75f}));
+            if (p.Fine(20.f)) p.Line(11.f, 6.5f, 11.f, 11.25f, join, join);
+            p.Circle(7.f, 17.f, 2.5f);
+            p.Circle(17.f, 17.f, 2.5f);
             break;
 
         case Icon::Fuel:
-            p.Rect(4.5f, 4.f, 9.f, 16.5f, 1.5f);
-            p.Line(4.5f, 10.f, 13.5f, 10.f);
-            p.Path({{13.5f, 8.f}, {17.f, 8.f}, {19.f, 10.f}, {19.f, 17.f}, {17.5f, 18.5f}, {16.f, 17.f}, {16.f, 13.f},
-                    {13.5f, 13.f}});
+            p.Path({{4.f, 20.5f}, {4.f, 3.5f, 2.f}, {13.f, 3.5f, 2.f}, {13.f, 20.5f}}, join, join);
+            p.Line(2.5f, 20.5f, 14.5f, 20.5f);
+            p.Line(4.f, 9.5f, 13.f, 9.5f, join, join);
+            p.Path({{13.f, 13.f}, {16.75f, 13.f, 1.5f}, {16.75f, 19.f, 1.9f}, {20.75f, 19.f, 1.9f}, {20.75f, 9.f, 1.f}, {17.f, 5.25f}},
+                   join, round);
             break;
 
         case Icon::Wrench: {
-            // One outline round the head, down the handle and back, with the jaw cut out of the upper right.
-            const ImVec2 head(15.5f, 8.5f);
-            const auto at = [&](float t, float s) {
-                return p.At(head.x + (t + s) * 0.7071f, head.y + (s - t) * 0.7071f);
-            };
-            constexpr float r = 5.75f, jaw = 2.2f, handle = 2.1f;
-            const float open = std::asin(jaw / r), join = std::asin(handle / r);
-            p.dl->PathClear();
-            p.dl->PathLineTo(at(0.5f, jaw));
-            p.dl->PathArcTo(p.At(head.x, head.y), r * p.unit, -kPi * 0.25f + open, kPi * 0.75f - join, 16);
-            p.dl->PathArcTo(at(-14.f, 0.f), handle * p.unit, kPi * 0.25f, kPi * 1.25f, 10);
-            p.dl->PathArcTo(p.At(head.x, head.y), r * p.unit, kPi * 0.75f + join, kPi * 1.75f - open, 16);
-            p.dl->PathLineTo(at(0.5f, -jaw));
-            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
+            // One outline round the head, down the handle and back, with the jaw cut out of the far end.
+            const Pen t = p.Tilted(-0.125f);
+            t.Move(17.75f, 14.2f);
+            t.ArcTo(17.f, 12.f, 5.75f, 0.0625f, 0.4405f);
+            t.ArcTo(2.75f, 12.f, 2.1f, 0.25f, 0.75f);
+            t.ArcTo(17.f, 12.f, 5.75f, 0.5595f, 0.9375f);
+            t.To(17.75f, 9.8f);
+            t.Close();
             break;
         }
 
-        case Icon::Key:
-            p.Circle(7.5f, 16.5f, 4.f);
-            p.Line(10.5f, 13.5f, 19.5f, 4.5f);
-            p.Line(16.5f, 7.5f, 19.f, 10.f);
-            p.Line(14.f, 10.f, 16.f, 12.f);
+        case Icon::Key: {
+            const Pen t = p.Tilted(-0.125f);
+            t.Circle(4.75f, 12.f, 4.5f);
+            t.Path({{9.2f, 12.f}, {22.5f, 12.f, 0.5f}, {22.5f, 16.f}}, join, round);
+            t.Line(18.f, 12.f, 18.f, 15.5f, join, round);
             break;
+        }
 
-        case Icon::Flag:
-            p.Line(5.f, 21.f, 5.f, 3.5f);
-            p.Path({{5.f, 4.f}, {19.f, 4.f}, {15.5f, 8.5f}, {19.f, 13.f}, {5.f, 13.f}});
+        case Icon::Flag: {
+            const End pole(join, {0.f, 1.f});
+            p.Line(5.f, 21.5f, 5.f, 3.f);
+            p.Move(5.f, 4.5f);
+            p.Curve(9.f, 2.25f, 14.f, 7.f, 20.f, 4.5f);
+            p.To(20.f, 14.25f);
+            p.Curve(14.f, 16.75f, 9.f, 12.f, 5.f, 14.25f);
+            p.Stroke(pole, pole);
             break;
+        }
 
         case Icon::Coin:
-            p.Circle(12.f, 12.f, 8.5f);
-            p.Circle(12.f, 12.f, 5.f);
+            // One in front of another. A ring in a ring reads as a target.
+            p.Circle(9.5f, 9.5f, 6.5f);
+            p.Line(9.5f, 7.5f, 9.5f, 11.5f);
+            p.Arc(14.5f, 14.5f, 6.5f, -0.115f, 0.365f);
             break;
 
-        case Icon::Gift:
-            p.Rect(4.f, 9.f, 16.f, 4.f, 1.f);
-            p.Rect(5.5f, 13.f, 13.f, 7.5f, 1.f);
-            p.Line(12.f, 9.f, 12.f, 20.5f);
-            p.Path({{12.f, 9.f}, {9.f, 5.5f}, {6.75f, 6.25f}, {7.5f, 9.f}});
-            p.Path({{12.f, 9.f}, {15.f, 5.5f}, {17.25f, 6.25f}, {16.5f, 9.f}});
+        case Icon::Gift: {
+            const End lid(join, {1.f, 0.f});
+            p.Rect(3.f, 8.f, 18.f, 4.5f, 1.25f);
+            p.Path({{4.75f, 12.5f}, {4.75f, 21.f, 1.5f}, {19.25f, 21.f, 1.5f}, {19.25f, 12.5f}}, join, join);
+            p.Line(12.f, 8.f, 12.f, 12.5f, join, join);
+            p.Line(12.f, 12.5f, 12.f, 21.f, join, join);
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Move(12.f, 8.f);
+                half.Curve(11.f, 3.75f, 9.f, 2.5f, 7.75f, 2.75f);
+                half.Curve(5.75f, 3.f, 5.5f, 6.f, 7.25f, 8.f);
+                half.Stroke(End(Cap::Point, {-1.f, 0.f}, {0.f, -1.f}, true), lid);
+            }
             break;
+        }
 
         case Icon::Compass:
-            p.Circle(12.f, 12.f, 8.5f);
-            p.Poly({{15.75f, 8.25f}, {13.25f, 13.25f}, {8.25f, 15.75f}, {10.75f, 10.75f}});
+            p.Circle(12.f, 12.f, 9.f);
+            p.Solid({{16.75f, 7.25f, 0.5f}, {13.75f, 13.75f, 0.5f}, {7.25f, 16.75f, 0.5f}, {10.25f, 10.25f, 0.5f}});
+            if (p.Fine()) Ticks(p);
             break;
 
         case Icon::Camera:
-            p.Path({{3.5f, 8.f}, {7.5f, 8.f}, {9.f, 5.5f}, {15.f, 5.5f}, {16.5f, 8.f}, {20.5f, 8.f}, {20.5f, 19.f},
-                    {3.5f, 19.f}},
-                   true);
+            p.Shape({{2.75f, 7.f, 2.f}, {7.f, 7.f, 1.f}, {9.f, 4.f, 1.f}, {15.f, 4.f, 1.f}, {17.f, 7.f, 1.f}, {21.25f, 7.f, 2.f},
+                     {21.25f, 19.75f, 2.f}, {2.75f, 19.75f, 2.f}});
             p.Circle(12.f, 13.f, 3.75f);
+            if (p.Fine()) p.Dot(18.25f, 10.f, 0.8f);
             break;
 
         case Icon::Move:
-            p.Line(12.f, 3.f, 12.f, 21.f);
-            p.Line(3.f, 12.f, 21.f, 12.f);
-            p.Path({{9.5f, 5.5f}, {12.f, 3.f}, {14.5f, 5.5f}});
-            p.Path({{9.5f, 18.5f}, {12.f, 21.f}, {14.5f, 18.5f}});
-            p.Path({{5.5f, 9.5f}, {3.f, 12.f}, {5.5f, 14.5f}});
-            p.Path({{18.5f, 9.5f}, {21.f, 12.f}, {18.5f, 14.5f}});
+            p.Line(2.5f, 12.f, 21.5f, 12.f, Cap::Point, Cap::Point);
+            p.Line(12.f, 2.5f, 12.f, 12.f, Cap::Point, join);
+            p.Line(12.f, 12.f, 12.f, 21.5f, join, Cap::Point);
+            for (const float turn : {0.f, 0.25f, 0.5f, 0.75f}) p.Tilted(turn).Head(21.5f, 12.f, 1.f, 0.f, 2.75f);
             break;
 
         case Icon::Gauge:
-            p.Arc(12.f, 15.f, 8.5f, 0.5f, 1.f);
-            p.Line(3.5f, 15.f, 6.f, 15.f);
-            p.Line(18.f, 15.f, 20.5f, 15.f);
-            p.Line(12.f, 15.f, 16.f, 9.5f);
-            p.Dot(12.f, 15.f, 1.5f);
+            p.Arc(12.f, 13.f, 9.f, 0.375f, 1.125f);
+            p.Move(16.75f, 8.25f);
+            p.ArcTo(12.f, 13.f, 1.9f, 0.075f, 0.675f);
+            p.Fill();
+            if (p.Fine())
+                for (const float turn : {0.5f, 0.625f, 0.75f, 1.f}) {
+                    const float c = std::cos(turn * kTurn), s = std::sin(turn * kTurn);
+                    p.Thin().Line(12.f + c * 6.f, 13.f + s * 6.f, 12.f + c * 6.5f, 13.f + s * 6.5f);
+                }
             break;
 
         case Icon::Battery:
-            p.Rect(3.f, 7.5f, 16.f, 9.f, 2.f);
-            p.Rect(19.f, 10.f, 2.f, 4.f, 0.8f, true);
-            p.Rect(5.f, 9.5f, 8.f, 5.f, 1.f, true);
+            p.Rect(2.5f, 6.5f, 16.5f, 11.f, 2.5f);
+            p.Line(22.f, 10.5f, 22.f, 13.5f);
+            p.Block(5.f, 9.f, 4.f, 6.f, 0.75f);
+            p.Block(10.25f, 9.f, 4.f, 6.f, 0.75f);
             break;
 
         case Icon::Skull:
-            p.Arc(12.f, 10.5f, 7.5f, 0.5f, 1.f);
-            p.Path({{4.5f, 10.5f}, {4.5f, 14.f}, {8.f, 16.f}, {8.f, 20.f}, {16.f, 20.f}, {16.f, 16.f}, {19.5f, 14.f},
-                    {19.5f, 10.5f}});
-            p.Dot(9.f, 12.f, 1.8f);
-            p.Dot(15.f, 12.f, 1.8f);
+            p.dl->PathClear();
+            p.ArcTo(12.f, 11.f, 8.5f, 0.435f, 1.065f);
+            p.Curve(19.f, 15.75f, 17.f, 15.5f, 17.f, 17.f);
+            p.To(17.f, 19.5f);
+            p.Curve(17.f, 20.5f, 16.5f, 21.f, 15.5f, 21.f);
+            p.To(8.5f, 21.f);
+            p.Curve(7.5f, 21.f, 7.f, 20.5f, 7.f, 19.5f);
+            p.To(7.f, 17.f);
+            p.Curve(7.f, 15.5f, 5.f, 15.75f, 4.18f, 14.37f);
+            p.Close();
+            p.Dot(8.75f, 11.25f, 2.f);
+            p.Dot(15.25f, 11.25f, 2.f);
+            p.Line(12.f, 17.75f, 12.f, 21.f, round, join);
+            if (p.Fine()) p.Solid({{12.f, 13.25f, 0.3f}, {13.1f, 15.25f, 0.3f}, {10.9f, 15.25f, 0.3f}});
             break;
 
         case Icon::Bike:
             // The tank, seat and engine are one solid shape, which is what sets a motorbike apart at rail size.
-            p.Circle(5.25f, 16.75f, 3.75f);
-            p.Circle(18.75f, 16.75f, 3.75f);
-            p.Path({{11.5f, 4.5f}, {14.75f, 4.5f}, {17.5f, 13.f}});
-            p.Poly({{2.f, 7.f}, {8.5f, 8.5f}, {8.5f, 11.f}, {5.f, 10.25f}});
-            p.Poly({{8.f, 8.5f}, {10.5f, 7.f}, {14.5f, 7.f}, {15.75f, 10.25f}, {13.5f, 12.f}, {8.f, 11.f}});
-            p.Poly({{9.75f, 11.f}, {14.f, 11.5f}, {13.5f, 17.f}, {10.75f, 17.f}});
-            p.Dot(18.f, 7.f, 1.6f);
+            p.Circle(5.25f, 17.25f, 3.75f);
+            p.Circle(18.75f, 17.25f, 3.75f);
+            p.Path({{12.f, 4.25f}, {14.75f, 4.25f}, {17.65f, 13.67f}}, round, End(join, {1.f, -0.31f}));
+            p.Solid({{1.75f, 8.f, 0.6f}, {8.5f, 9.25f, 0.8f}, {10.25f, 7.f, 1.2f}, {14.f, 7.f, 0.5f}, {15.f, 10.75f, 1.f},
+                     {13.25f, 12.75f, 0.5f}, {13.f, 18.25f, 1.f}, {10.75f, 18.25f, 0.8f}, {9.25f, 12.75f, 1.f}, {4.f, 10.75f, 0.8f}});
+            p.Dot(18.5f, 7.25f, 1.6f);
             break;
 
-        case Icon::Boat:
-            p.Path({{3.f, 14.5f}, {21.f, 14.5f}, {18.f, 19.5f}, {6.f, 19.5f}}, true);
-            p.Line(12.f, 3.5f, 12.f, 14.5f);
-            p.Path({{12.f, 4.f}, {18.5f, 12.f}, {12.f, 12.f}});
+        case Icon::Boat: {
+            const End mast(join, {0.f, 1.f});
+            p.Shape({{2.25f, 16.f}, {21.75f, 16.f}, {18.75f, 21.f, 2.f}, {5.25f, 21.f, 2.f}});
+            p.Line(11.f, 2.75f, 11.f, 16.f, round, join);
+            p.Path({{11.f, 4.f}, {19.25f, 12.5f}, {11.f, 12.5f}}, mast, mast);
+            p.Path({{11.f, 6.5f}, {5.f, 12.5f}, {11.f, 12.5f}}, mast, mast);
             break;
+        }
 
-        case Icon::Tent:
-            p.Path({{4.f, 20.f}, {12.f, 6.f}, {20.f, 20.f}});
-            p.Line(2.5f, 20.f, 21.5f, 20.f);
-            p.Path({{10.f, 3.f}, {12.f, 6.f}, {14.f, 3.f}});
-            p.Path({{9.f, 20.f}, {12.f, 14.f}, {15.f, 20.f}});
+        case Icon::Tent: {
+            // The poles cross at the top.
+            const End ground(join, {1.f, 0.f}), pole(join, {-10.f, 17.5f});
+            p.Line(13.75f, 3.f, 3.75f, 20.5f, round, ground);
+            p.Line(10.25f, 3.f, 12.f, 6.06f, round, pole);
+            p.Line(12.f, 6.06f, 20.25f, 20.5f, pole, ground);
+            p.Line(2.f, 20.5f, 22.f, 20.5f);
+            p.Path({{8.75f, 20.5f}, {12.f, 14.75f}, {15.25f, 20.5f}}, ground, ground);
             break;
+        }
 
-        case Icon::Cabin:
-            p.Path({{2.5f, 11.f}, {12.f, 4.5f}, {21.5f, 11.f}}, true);
-            p.Path({{4.5f, 11.f}, {4.5f, 20.f}, {19.5f, 20.f}, {19.5f, 11.f}});
-            p.Path({{10.f, 20.f}, {10.f, 14.5f}, {14.f, 14.5f}, {14.f, 20.f}});
-            p.Line(4.5f, 14.5f, 7.5f, 14.5f);
-            p.Line(4.5f, 17.5f, 7.5f, 17.5f);
-            p.Line(16.5f, 14.5f, 19.5f, 14.5f);
-            p.Line(16.5f, 17.5f, 19.5f, 17.5f);
+        case Icon::Cabin: {
+            // The ends of its logs stick out at the corners, and it has a chimney.
+            const End left(join, {9.75f, -7.25f}), right(join, {9.75f, 7.25f});
+            p.Path({{2.25f, 11.f}, {12.f, 3.75f, 1.25f}, {21.75f, 11.f}});
+            p.Line(17.5f, 3.25f, 17.5f, 7.85f, round, right);
+            p.Line(2.75f, 20.75f, 21.25f, 20.75f);
+            p.Line(5.75f, 8.4f, 5.75f, 20.75f, left, join);
+            p.Line(18.25f, 8.4f, 18.25f, 20.75f, right, join);
+            for (const Pen& half : {p, p.Flipped()})
+                for (const float y : {14.25f, 17.5f}) half.Line(2.75f, y, 5.75f, y, round, join);
+            p.Path({{9.75f, 20.75f}, {9.75f, 13.75f}, {14.25f, 13.75f}, {14.25f, 20.75f}}, join, join);
             break;
+        }
 
         case Icon::Bunker:
-            p.Arc(12.f, 19.5f, 8.5f, 0.5f, 1.f);
-            p.Line(2.f, 19.5f, 22.f, 19.5f);
-            p.Path({{8.5f, 19.5f}, {8.5f, 13.5f}, {15.5f, 13.5f}, {15.5f, 19.5f}});
-            p.Rect(10.5f, 15.5f, 3.f, 4.f, 0.3f, true);
+            // A mound with a blast door in it and an air pipe out of the top.
+            p.Line(1.75f, 20.5f, 22.25f, 20.5f);
+            p.dl->PathClear();
+            p.ArcTo(12.f, 20.5f, 8.75f, 11.5f, 0.5f, 1.f);
+            p.Stroke(join, join);
+            p.Path({{8.f, 20.5f}, {8.f, 13.75f, 1.5f}, {16.f, 13.75f, 1.5f}, {16.f, 20.5f}}, join, join);
+            p.Dot(12.f, 17.f, 1.25f);
+            p.Path({{15.75f, 10.2f}, {15.75f, 4.5f, 1.25f}, {19.25f, 4.5f}}, End(join, {1.f, 0.5f}), round);
             break;
 
         case Icon::Signpost:
-            p.Path({{5.f, 5.f}, {17.f, 5.f}, {19.5f, 7.5f}, {17.f, 10.f}, {5.f, 10.f}}, true);
-            p.Path({{19.f, 12.f}, {7.f, 12.f}, {4.5f, 14.5f}, {7.f, 17.f}, {19.f, 17.f}}, true);
-            p.Line(12.f, 3.f, 12.f, 5.f);
-            p.Line(12.f, 10.f, 12.f, 12.f);
-            p.Line(12.f, 17.f, 12.f, 21.f);
+            p.Shape({{4.25f, 4.5f}, {16.75f, 4.5f}, {20.25f, 7.25f}, {16.75f, 10.f}, {4.25f, 10.f}});
+            p.Shape({{19.75f, 13.f}, {7.25f, 13.f}, {3.75f, 15.75f}, {7.25f, 18.5f}, {19.75f, 18.5f}});
+            p.Line(12.f, 2.f, 12.f, 4.5f, round, join);
+            p.Line(12.f, 10.f, 12.f, 13.f, join, join);
+            p.Line(12.f, 18.5f, 12.f, 22.f, join, round);
             break;
 
         case Icon::Tree:
-            p.Path({{12.f, 3.f}, {17.5f, 10.f}, {15.f, 10.f}, {19.5f, 16.5f}, {4.5f, 16.5f}, {9.f, 10.f},
-                    {6.5f, 10.f}}, true);
-            p.Line(12.f, 16.5f, 12.f, 21.f);
+            p.Shape({{12.f, 2.25f}, {17.75f, 9.5f}, {15.25f, 9.5f}, {20.75f, 17.f}, {3.25f, 17.f}, {8.75f, 9.5f}, {6.25f, 9.5f}});
+            p.Line(12.f, 17.f, 12.f, 21.75f, join, round);
             break;
 
         case Icon::Hive:
-            p.Path({{8.54f, 11.9f}, {11.66f, 13.7f}, {11.66f, 17.3f}, {8.54f, 19.1f}, {5.42f, 17.3f},
-                    {5.42f, 13.7f}}, true);
-            p.Path({{15.46f, 11.9f}, {18.58f, 13.7f}, {18.58f, 17.3f}, {15.46f, 19.1f}, {12.34f, 17.3f},
-                    {12.34f, 13.7f}}, true);
-            p.Path({{12.f, 5.9f}, {15.12f, 7.7f}, {15.12f, 11.3f}, {12.f, 13.1f}, {8.88f, 11.3f}, {8.88f, 7.7f}}, true);
+            // Three cells of comb sharing their walls, one of them full.
+            p.Shape({{12.f, 3.f}, {16.33f, 5.5f}, {16.33f, 10.5f}, {20.66f, 13.f}, {20.66f, 18.f}, {16.33f, 20.5f}, {12.f, 18.f}, {7.67f, 20.5f},
+                     {3.34f, 18.f}, {3.34f, 13.f}, {7.67f, 10.5f}, {7.67f, 5.5f}});
+            p.Path({{7.67f, 10.5f}, {12.f, 13.f}, {16.33f, 10.5f}}, End(Cap::Point, {0.f, -1.f}, {-4.33f, 2.5f}),
+                   End(Cap::Point, {0.f, -1.f}, {4.33f, 2.5f}));
+            p.Line(12.f, 13.f, 12.f, 18.f, End(Cap::Point, {4.33f, -2.5f}), End(Cap::Point, {4.33f, 2.5f}));
+            p.Solid({{12.f, 5.75f, 0.3f}, {13.95f, 6.87f, 0.3f}, {13.95f, 9.13f, 0.3f}, {12.f, 10.25f, 0.3f}, {10.05f, 9.13f, 0.3f},
+                     {10.05f, 6.87f, 0.3f}});
             break;
 
         case Icon::Bug:
-            // The head is a dome sitting on the shell.
-            p.Capsule(12.f, 11.5f, 12.f, 15.5f, 4.5f);
             p.dl->PathClear();
-            p.dl->PathLineTo(p.At(8.5f, 9.f));
-            p.dl->PathArcTo(p.At(12.f, 9.f), 3.5f * p.unit, kPi * 1.f, kPi * 2.f, 16);
-            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
-            p.Line(7.5f, 13.5f, 16.5f, 13.5f);
-            p.Line(3.5f, 9.f, 7.5f, 11.f);
-            p.Line(3.f, 14.5f, 7.5f, 14.5f);
-            p.Line(3.5f, 20.f, 8.f, 18.f);
-            p.Line(20.5f, 9.f, 16.5f, 11.f);
-            p.Line(21.f, 14.5f, 16.5f, 14.5f);
-            p.Line(20.5f, 20.f, 16.f, 18.f);
-            p.Line(10.f, 5.5f, 8.5f, 3.5f);
-            p.Line(14.f, 5.5f, 15.5f, 3.5f);
+            p.ArcTo(12.f, 14.5f, 5.f, 6.25f, 0.f, 1.f);
+            p.Close();
+            if (p.Fine(17.f)) p.Line(12.f, 12.f, 12.f, 20.65f, round, join);
+            p.dl->PathClear();
+            p.ArcTo(12.f, 7.f, 3.f, 0.5f, 1.f);
+            p.Fill();
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Path({{7.6f, 11.5f}, {4.5f, 10.f}, {3.5f, 7.f}}, End(join, {-1.f, 2.f}), round);
+                half.Line(7.f, 15.f, 2.75f, 15.f, join, round);
+                half.Path({{8.f, 18.25f}, {5.f, 19.25f}, {4.25f, 21.75f}}, End(join, {1.f, 1.6f}), round);
+                half.Line(10.28f, 4.64f, 9.f, 2.5f, cut, round);
+            }
             break;
 
         case Icon::Paw:
-            p.Dot(5.5f, 11.f, 2.f);
-            p.Dot(9.5f, 6.5f, 2.f);
-            p.Dot(14.5f, 6.5f, 2.f);
-            p.Dot(18.5f, 11.f, 2.f);
-            p.Dot(12.f, 16.f, 4.f);
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Oval(4.5f, 11.25f, 1.9f, 2.6f, -0.06f);
+                half.Oval(9.25f, 6.f, 2.f, 2.9f, -0.02f);
+            }
+            p.Move(12.f, 11.25f);
+            p.Curve(14.75f, 11.25f, 17.75f, 15.f, 17.75f, 17.75f);
+            p.Curve(17.75f, 20.f, 16.f, 21.f, 14.5f, 20.5f);
+            p.Curve(13.f, 20.f, 11.f, 20.f, 9.5f, 20.5f);
+            p.Curve(8.f, 21.f, 6.25f, 20.f, 6.25f, 17.75f);
+            p.Curve(6.25f, 15.f, 9.25f, 11.25f, 12.f, 11.25f);
+            p.Fill();
             break;
 
-        case Icon::Swords:
-            // Filled blades, since two outlines crossing turn to mush at rail size.
-            p.Poly({{3.5f, 3.5f}, {5.94f, 4.17f}, {14.99f, 13.22f}, {13.22f, 14.99f}, {4.17f, 5.94f}});
-            p.Line(16.79f, 12.27f, 12.27f, 16.79f);
-            p.Line(14.53f, 14.53f, 17.08f, 17.08f);
-            p.Poly({{20.5f, 3.5f}, {19.83f, 5.94f}, {10.78f, 14.99f}, {9.01f, 13.22f}, {18.06f, 4.17f}});
-            p.Line(11.73f, 16.79f, 7.21f, 12.27f);
-            p.Line(9.47f, 14.53f, 6.92f, 17.08f);
+        case Icon::Swords: {
+            // Filled blades, since two outlines crossing turn to mush at rail size. The one behind stops either side of
+            // the one in front.
+            const Pen t = p.Tilted(-0.125f), back = p.Flipped().Tilted(0.125f);
+            t.Solid({{7.75f, 10.5f}, {21.5f, 10.5f, 0.5f}, {24.f, 12.f, 0.3f}, {21.5f, 13.5f, 0.5f}, {7.75f, 13.5f}});
+            back.Solid({{14.5f, 10.5f}, {21.5f, 10.5f, 0.5f}, {24.f, 12.f, 0.3f}, {21.5f, 13.5f, 0.5f}, {14.5f, 13.5f}});
+            back.Solid({{7.75f, 10.5f}, {9.5f, 10.5f}, {9.5f, 13.5f}, {7.75f, 13.5f}});
+            for (const Pen& sword : {t, back}) {
+                sword.Line(6.75f, 8.5f, 6.75f, 15.5f);
+                sword.Line(6.75f, 12.f, 1.75f, 12.f, join, round);
+            }
             break;
+        }
 
         case Icon::Bullet:
-            p.Path({{8.5f, 11.f}, {8.5f, 8.f}, {12.f, 3.5f}, {15.5f, 8.f}, {15.5f, 11.f}});
-            p.Rect(8.5f, 11.f, 7.f, 9.5f, 0.8f);
-            p.Line(7.5f, 17.f, 16.5f, 17.f);
+            // A round in its case, with the rim apart below.
+            p.Move(8.f, 11.f);
+            p.Curve(8.f, 7.25f, 9.75f, 3.75f, 12.f, 1.75f);
+            p.Curve(14.25f, 3.75f, 16.f, 7.25f, 16.f, 11.f);
+            p.To(16.f, 18.f);
+            p.To(8.f, 18.f);
+            p.Close();
+            p.Line(8.f, 11.f, 16.f, 11.f, join, join);
+            p.Line(7.75f, 21.5f, 16.25f, 21.5f);
             break;
 
         case Icon::Medkit:
-            p.Rect(3.5f, 7.f, 17.f, 13.f, 2.f);
-            p.Path({{9.f, 7.f}, {9.f, 4.5f}, {15.f, 4.5f}, {15.f, 7.f}});
-            p.Line(12.f, 10.5f, 12.f, 16.5f);
-            p.Line(9.f, 13.5f, 15.f, 13.5f);
+            p.Rect(2.75f, 7.f, 18.5f, 13.5f, 2.5f);
+            p.Path({{8.f, 7.f}, {8.f, 3.5f, 1.5f}, {16.f, 3.5f, 1.5f}, {16.f, 7.f}}, join, join);
+            p.Cross(12.f, 13.75f, 3.25f, 0.f);
             break;
 
         case Icon::Flask:
-            p.Path({{9.5f, 3.5f}, {9.5f, 9.f}, {4.5f, 18.5f}, {5.5f, 20.5f}, {18.5f, 20.5f}, {19.5f, 18.5f},
-                    {14.5f, 9.f}, {14.5f, 3.5f}});
-            p.Line(8.f, 3.5f, 16.f, 3.5f);
-            p.Line(7.f, 14.5f, 17.f, 14.5f);
+            p.Path({{9.25f, 3.f}, {9.25f, 9.f, 1.f}, {3.5f, 21.f, 2.25f}, {20.5f, 21.f, 2.25f}, {14.75f, 9.f, 1.f}, {14.75f, 3.f}}, join, join);
+            p.Line(7.75f, 3.f, 16.25f, 3.f);
+            p.Line(6.45f, 15.f, 17.55f, 15.f, End(join, {-5.75f, 12.f}), End(join, {5.75f, 12.f}));
+            if (p.Fine()) {
+                p.Dot(10.25f, 18.f, 0.8f);
+                p.Dot(13.75f, 17.75f, 0.8f);
+                p.Dot(12.5f, 11.5f, 0.8f);
+            }
             break;
 
         case Icon::Backpack:
-            p.Rect(5.f, 6.5f, 14.f, 14.f, 4.f);
-            p.Path({{9.5f, 6.5f}, {9.5f, 4.f}, {14.5f, 4.f}, {14.5f, 6.5f}});
-            p.Path({{8.5f, 20.5f}, {8.5f, 15.f}, {15.5f, 15.f}, {15.5f, 20.5f}});
-            p.Line(5.f, 12.f, 19.f, 12.f);
+            p.Shape({{4.75f, 6.f, 5.f}, {19.25f, 6.f, 5.f}, {19.25f, 21.f, 2.f}, {4.75f, 21.f, 2.f}});
+            p.Path({{9.f, 6.f}, {9.f, 2.75f, 1.5f}, {15.f, 2.75f, 1.5f}, {15.f, 6.f}}, join, join);
+            p.Line(9.f, 10.f, 15.f, 10.f);
+            p.Path({{8.25f, 21.f}, {8.25f, 14.25f, 1.25f}, {15.75f, 14.25f, 1.25f}, {15.75f, 21.f}}, join, join);
             break;
 
-        case Icon::Hammer:
-            // The head is a block with a claw off its back.
-            p.Path({{12.03f, 4.2f}, {16.97f, 9.15f}, {14.15f, 11.97f}, {9.2f, 7.03f}}, true);
-            p.Path({{16.41f, 9.71f}, {18.18f, 11.48f}, {18.18f, 14.31f}});
-            p.Line(13.1f, 10.9f, 4.5f, 19.5f);
+        case Icon::Hammer: {
+            // The face to one side, the claw curving down on the other.
+            const Pen t = p.Tilted(0.125f);
+            t.Move(13.75f, 4.25f);
+            t.To(15.f, 5.f);
+            t.To(15.f, 3.75f);
+            t.To(18.75f, 3.75f);
+            t.To(18.75f, 10.25f);
+            t.To(15.f, 10.25f);
+            t.To(15.f, 9.f);
+            t.To(13.75f, 9.75f);
+            t.To(8.75f, 9.75f);
+            t.Curve(7.25f, 8.5f, 5.f, 8.25f, 2.5f, 9.75f);
+            t.Curve(3.5f, 6.25f, 5.75f, 4.25f, 8.75f, 4.25f);
+            t.Fill();
+            t.Block(9.75f, 11.f, 3.25f, 13.f, 1.4f);
             break;
+        }
 
-        case Icon::Paint:
-            p.Capsule(19.5f, 4.5f, 15.f, 9.f, 1.5f);
-            p.Path({{15.43f, 12.25f}, {13.45f, 14.23f}, {9.77f, 10.55f}, {11.75f, 8.57f}}, true);
-            p.Poly({{10.97f, 16.14f}, {7.44f, 16.99f}, {7.01f, 16.56f}, {7.86f, 13.03f}, {9.77f, 10.83f},
-                    {13.17f, 14.23f}});
+        case Icon::Paint: {
+            const Pen t = p.Tilted(0.125f);
+            t.Shape({{10.5f, 0.75f, 1.5f}, {13.5f, 0.75f, 1.5f}, {14.75f, 11.25f, 0.8f}, {9.25f, 11.25f, 0.8f}});
+            t.Move(8.25f, 13.75f);
+            t.To(15.75f, 13.75f);
+            t.Curve(17.25f, 17.75f, 13.75f, 19.25f, 11.5f, 23.5f);
+            t.Curve(10.75f, 20.25f, 6.75f, 18.25f, 8.25f, 13.75f);
+            t.Fill();
             break;
+        }
 
-        case Icon::Book:
-            p.Path({{12.f, 6.5f}, {9.f, 5.f}, {3.5f, 5.f}, {3.5f, 18.f}, {9.f, 18.f}, {12.f, 19.5f}});
-            p.Path({{12.f, 6.5f}, {15.f, 5.f}, {20.5f, 5.f}, {20.5f, 18.f}, {15.f, 18.f}, {12.f, 19.5f}});
-            p.Line(12.f, 6.5f, 12.f, 19.5f);
+        case Icon::Book: {
+            const End spine(join, {0.f, 1.f});
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Move(12.f, 6.75f);
+                half.Curve(9.5f, 4.75f, 6.5f, 4.25f, 2.75f, 4.25f);
+                half.To(2.75f, 18.25f);
+                half.Curve(6.5f, 18.25f, 9.5f, 18.75f, 12.f, 20.75f);
+                half.Stroke(spine, spine);
+                if (p.Fine()) {
+                    half.Thin().Line(6.f, 8.75f, 8.75f, 9.4f);
+                    half.Thin().Line(6.f, 12.75f, 8.75f, 13.4f);
+                }
+            }
+            p.Line(12.f, 6.25f, 12.f, 20.75f);
             break;
+        }
 
         case Icon::Chat:
-            // One outline round three corners and out to the tail.
-            p.dl->PathClear();
-            p.dl->PathArcTo(p.At(6.5f, 6.5f), 2.5f * p.unit, kPi * 1.f, kPi * 1.5f, 16);
-            p.dl->PathArcTo(p.At(17.5f, 6.5f), 2.5f * p.unit, kPi * 1.5f, kPi * 2.f, 16);
-            p.dl->PathArcTo(p.At(17.5f, 14.f), 2.5f * p.unit, kPi * 0.f, kPi * 0.5f, 16);
-            p.dl->PathLineTo(p.At(10.f, 16.5f));
-            p.dl->PathLineTo(p.At(5.5f, 20.f));
-            p.dl->PathLineTo(p.At(5.5f, 16.2f));
-            p.dl->PathArcTo(p.At(6.5f, 14.f), 2.5f * p.unit, kPi * 0.6f, kPi * 1.f, 16);
-            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
-            p.Dot(8.5f, 10.5f, 1.1f);
-            p.Dot(12.f, 10.5f, 1.1f);
-            p.Dot(15.5f, 10.5f, 1.1f);
+            p.Shape({{2.75f, 3.5f, 3.f}, {21.25f, 3.5f, 3.f}, {21.25f, 16.75f, 3.f}, {12.f, 16.75f, 0.5f}, {7.25f, 21.f, 0.6f},
+                     {7.25f, 16.75f, 0.3f}, {2.75f, 16.75f, 3.f}});
+            for (const float x : {7.75f, 12.f, 16.25f}) p.Dot(x, 10.25f, 1.3f);
             break;
 
         case Icon::Trophy:
-            p.dl->PathClear();
-            p.dl->PathLineTo(p.At(7.f, 4.f));
-            p.dl->PathLineTo(p.At(17.f, 4.f));
-            p.dl->PathLineTo(p.At(17.f, 9.f));
-            p.dl->PathArcTo(p.At(12.f, 9.f), 5.f * p.unit, kPi * 0.f, kPi * 1.f, 16);
-            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
-            p.Path({{7.f, 5.5f}, {4.f, 5.5f}, {4.f, 8.f}, {7.5f, 11.f}});
-            p.Path({{17.f, 5.5f}, {20.f, 5.5f}, {20.f, 8.f}, {16.5f, 11.f}});
-            p.Line(12.f, 14.f, 12.f, 18.f);
-            p.Line(8.f, 20.f, 16.f, 20.f);
-            p.Line(9.f, 18.f, 15.f, 18.f);
+            p.Move(7.f, 3.f);
+            p.To(17.f, 3.f);
+            p.ArcTo(12.f, 9.f, 5.f, 0.f, 0.5f);
+            p.Close();
+            for (const Pen& half : {p, p.Flipped()})
+                half.Path({{7.f, 5.f}, {3.25f, 5.f}, {3.25f, 10.85f, 3.75f}, {7.35f, 10.85f}}, join, End(join, {1.85f, 4.65f}));
+            p.Line(12.f, 14.f, 12.f, 20.75f, join, join);
+            p.Line(7.f, 20.75f, 17.f, 20.75f);
             break;
 
-        case Icon::Footsteps:
-            p.Oval(7.25f, 12.f, 2.9f, 4.f);
-            p.Oval(7.75f, 19.25f, 2.1f, 1.9f);
-            p.Oval(16.75f, 6.75f, 2.9f, 4.f);
-            p.Oval(16.25f, 14.f, 2.1f, 1.9f);
+        case Icon::Footsteps: {
+            // Boot prints, a sole and a heel each.
+            const auto print = [](const Pen& foot, float x, float y) {
+                foot.Move(x - 1.9f, y + 3.5f);
+                foot.Curve(x - 2.2f, y + 1.f, x - 3.3f, y - 0.5f, x - 2.9f, y - 2.75f);
+                foot.Curve(x - 2.3f, y - 5.75f, x + 1.8f, y - 5.75f, x + 2.6f, y - 2.5f);
+                foot.Curve(x + 3.1f, y - 0.25f, x + 2.1f, y + 1.5f, x + 2.f, y + 3.5f);
+                foot.Fill();
+                foot.Solid({{x - 1.9f, y + 5.25f, 0.4f}, {x + 2.f, y + 5.25f, 0.4f}, {x + 2.1f, y + 8.75f, 1.8f}, {x - 1.8f, y + 8.75f, 1.8f}});
+            };
+            print(p, 7.f, 13.f);
+            print(p.Flipped(), 7.f, 7.25f);
             break;
+        }
 
         case Icon::Handshake:
             // Two cuffs, the grip between them and the fingers under it.
-            p.Poly({{1.5f, 6.5f}, {4.5f, 5.5f}, {6.f, 14.5f}, {3.f, 15.5f}});
-            p.Poly({{19.5f, 5.5f}, {22.5f, 6.5f}, {21.f, 15.5f}, {18.f, 14.5f}});
-            p.Path({{5.f, 7.5f}, {9.f, 7.f}, {12.f, 8.5f}, {15.f, 7.f}, {19.f, 7.5f}});
-            p.Path({{12.f, 8.5f}, {9.f, 11.5f}, {11.f, 13.25f}, {13.5f, 11.5f}, {17.5f, 15.f}, {12.f, 19.5f}, {5.5f, 14.f}});
+            p.Solid({{1.25f, 6.25f, 0.5f}, {4.25f, 5.25f, 0.5f}, {5.75f, 14.25f, 0.5f}, {2.75f, 15.25f, 0.5f}});
+            p.Solid({{19.75f, 5.25f, 0.5f}, {22.75f, 6.25f, 0.5f}, {21.25f, 15.25f, 0.5f}, {18.25f, 14.25f, 0.5f}});
+            p.Path({{6.5f, 7.f}, {9.f, 6.75f, 1.f}, {12.f, 8.f, 1.f}, {15.f, 6.75f, 1.f}, {17.5f, 7.f}});
+            p.Path({{12.f, 8.f}, {8.75f, 11.25f, 1.f}, {10.75f, 13.25f, 1.f}, {13.5f, 11.25f, 1.f}, {17.f, 14.75f, 1.f}, {12.f, 19.5f, 1.25f},
+                    {7.5f, 15.f}}, End(Cap::Point, {-3.f, -1.25f}, {3.f, -1.25f}), round);
             break;
 
         case Icon::SkillTree:
-            p.Poly({{12.f, 2.f}, {15.25f, 5.25f}, {12.f, 8.5f}, {8.75f, 5.25f}});
-            p.Line(12.f, 8.f, 12.f, 16.f);
-            p.Path({{5.f, 16.f}, {5.f, 12.f}, {19.f, 12.f}, {19.f, 16.f}});
-            p.Circle(5.f, 18.5f, 2.25f);
-            p.Circle(12.f, 18.5f, 2.25f);
-            p.Circle(19.f, 18.5f, 2.25f);
+            p.Solid({{12.f, 1.25f, 0.5f}, {15.75f, 5.f, 0.5f}, {13.f, 7.75f}, {13.f, 11.55f}, {11.f, 11.55f}, {11.f, 7.75f}, {8.25f, 5.f, 0.5f}});
+            p.Path({{4.f, 16.5f}, {4.f, 12.5f, 1.5f}, {20.f, 12.5f, 1.5f}, {20.f, 16.5f}}, join, join);
+            p.Line(12.f, 12.5f, 12.f, 16.5f, join, join);
+            for (const float x : {4.f, 12.f, 20.f}) p.Circle(x, 18.75f, 2.25f);
             break;
 
         case Icon::Rank:
-            p.Path({{5.f, 9.5f}, {12.f, 4.f}, {19.f, 9.5f}});
-            p.Path({{5.f, 14.75f}, {12.f, 9.25f}, {19.f, 14.75f}});
-            p.Path({{5.f, 20.f}, {12.f, 14.5f}, {19.f, 20.f}});
+            // A star over two stripes, as on a sleeve.
+            Star(p, 12.f, 5.75f, 4.25f);
+            p.Path({{4.f, 17.f}, {12.f, 11.75f}, {20.f, 17.f}});
+            p.Path({{4.f, 21.75f}, {12.f, 16.5f}, {20.f, 21.75f}});
             break;
 
         case Icon::Medal:
-            p.Path({{6.5f, 3.f}, {9.75f, 10.f}});
-            p.Path({{17.5f, 3.f}, {14.25f, 10.f}});
-            p.Line(6.5f, 3.f, 17.5f, 3.f);
-            p.Circle(12.f, 15.25f, 5.5f);
-            p.Dot(12.f, 15.25f, 2.f);
+            p.Path({{8.9f, 10.1f}, {4.75f, 2.75f}, {19.25f, 2.75f}, {15.1f, 10.1f}}, End(join, {5.1f, -3.1f}), End(join, {5.1f, 3.1f}));
+            p.Circle(12.f, 15.25f, 6.f);
+            Star(p, 12.f, 15.4f, 3.25f);
             break;
 
-        case Icon::Infinity:
-            p.Loop(64, [](float t) {
-                const float s = std::sin(t), c = std::cos(t);
-                const float d = 1.f + s * s;
-                return ImVec2(12.f + 9.5f * c / d, 12.f + 13.5f * s * c / d);
-            });
+        case Icon::Infinity: {
+            // One pass over the middle is whole and the other stops either side of it.
+            p.dl->PathClear();
+            constexpr int count = 56;
+            for (int i = 0; i <= count; ++i) {
+                const float a = (static_cast<float>(i) / count - 0.25f) * kTurn;
+                const float s = std::sin(a), c = std::cos(a), d = 1.f + s * s;
+                p.To(12.f + 9.5f * c / d, 12.f + 14.5f * s * c / d);
+            }
+            const End over(join, {9.5f, 14.5f});
+            p.Stroke(over, over);
             break;
+        }
 
         case Icon::Chart:
-            p.Path({{4.f, 3.5f}, {4.f, 20.f}, {21.f, 20.f}});
-            p.Rect(7.f, 12.f, 3.f, 5.5f, 0.5f, true);
-            p.Rect(12.f, 8.5f, 3.f, 9.f, 0.5f, true);
-            p.Rect(17.f, 5.f, 3.f, 12.5f, 0.5f, true);
+            p.Path({{3.f, 3.f}, {3.f, 20.75f, 1.5f}, {21.f, 20.75f}});
+            p.Block(6.75f, 12.f, 3.5f, 5.75f, 0.8f);
+            p.Block(12.f, 8.f, 3.5f, 9.75f, 0.8f);
+            p.Block(17.25f, 3.5f, 3.5f, 14.25f, 0.8f);
             break;
 
         case Icon::Hourglass:
-            p.Line(5.f, 3.5f, 19.f, 3.5f);
-            p.Line(5.f, 20.5f, 19.f, 20.5f);
-            p.Path({{7.f, 3.5f}, {7.f, 7.f}, {12.f, 12.f}, {7.f, 17.f}, {7.f, 20.5f}});
-            p.Path({{17.f, 3.5f}, {17.f, 7.f}, {12.f, 12.f}, {17.f, 17.f}, {17.f, 20.5f}});
-            p.Poly({{12.f, 15.f}, {15.5f, 18.5f}, {15.5f, 20.f}, {8.5f, 20.f}, {8.5f, 18.5f}});
+            p.Line(4.5f, 3.f, 19.5f, 3.f);
+            p.Line(4.5f, 21.f, 19.5f, 21.f);
+            for (const Pen& half : {p, p.Flipped()})
+                half.Path({{6.5f, 3.f}, {6.5f, 7.25f, 1.5f}, {11.f, 12.f, 1.f}, {6.5f, 16.75f, 1.5f}, {6.5f, 21.f}}, join, join);
+            p.Solid({{12.f, 14.75f, 0.5f}, {15.25f, 18.f, 0.5f}, {15.25f, 19.f, 0.3f}, {8.75f, 19.f, 0.3f}, {8.75f, 18.f, 0.5f}});
             break;
 
         case Icon::Calendar:
-            p.Rect(3.5f, 5.f, 17.f, 15.5f, 2.f);
-            p.Line(3.5f, 10.f, 20.5f, 10.f);
-            p.Line(8.f, 2.5f, 8.f, 6.5f);
-            p.Line(16.f, 2.5f, 16.f, 6.5f);
-            p.Rect(13.f, 13.f, 4.5f, 4.5f, 0.5f, true);
+            p.Rect(3.f, 4.75f, 18.f, 16.25f, 2.5f);
+            p.Line(3.f, 9.75f, 21.f, 9.75f, join, join);
+            for (const float x : {8.f, 16.f}) p.Line(x, 2.25f, x, 4.75f, round, join);
+            // The days run into bars at text size, so there it's only today.
+            if (p.Fine(17.f)) {
+                for (const float x : {7.5f, 12.f, 16.5f})
+                    for (const float y : {13.25f, 17.25f}) p.Dot(x, y, 1.15f);
+            } else {
+                p.Block(13.f, 13.f, 4.5f, 4.5f, 0.5f);
+            }
             break;
 
         case Icon::Clipboard:
-            p.Rect(5.f, 5.f, 14.f, 16.f, 2.f);
-            p.Rect(8.5f, 2.75f, 7.f, 4.5f, 1.f, true);
-            p.Line(8.5f, 11.5f, 15.5f, 11.5f);
-            p.Line(8.5f, 16.f, 13.f, 16.f);
+            p.Path({{8.75f, 4.5f}, {4.75f, 4.5f, 2.f}, {4.75f, 21.f, 2.f}, {19.25f, 21.f, 2.f}, {19.25f, 4.5f, 2.f}, {15.25f, 4.5f}}, join, join);
+            p.Block(7.75f, 2.f, 8.5f, 5.f, 1.5f);
+            for (const float y : {11.5f, 16.25f}) {
+                p.Dot(8.75f, y, 1.2f);
+                p.Line(12.f, y, 15.5f, y);
+            }
             break;
 
-        case Icon::Envelope:
-            p.Rect(3.f, 5.f, 18.f, 14.f, 2.f);
-            p.Path({{4.f, 7.f}, {12.f, 13.5f}, {20.f, 7.f}});
+        case Icon::Envelope: {
+            const End side(join, {0.f, 1.f});
+            p.Rect(2.5f, 4.5f, 19.f, 15.f, 2.5f);
+            p.Path({{2.5f, 7.f}, {12.f, 13.5f, 1.5f}, {21.5f, 7.f}}, side, side);
             break;
+        }
 
         case Icon::Bookmark:
-            p.Path({{6.f, 3.5f}, {18.f, 3.5f}, {18.f, 20.5f}, {12.f, 15.5f}, {6.f, 20.5f}}, true);
+            p.Shape({{5.75f, 3.f, 2.f}, {18.25f, 3.f, 2.f}, {18.25f, 21.f, 0.6f}, {12.f, 16.25f, 0.6f}, {5.75f, 21.f, 0.6f}});
             break;
 
         case Icon::Pin:
-            p.Line(7.5f, 3.5f, 16.5f, 3.5f);
-            p.Path({{9.5f, 3.5f}, {9.5f, 9.f}, {6.f, 13.5f}, {18.f, 13.5f}, {14.5f, 9.f}, {14.5f, 3.5f}});
-            p.Line(12.f, 13.5f, 12.f, 21.5f);
+            p.Line(7.25f, 3.f, 16.75f, 3.f);
+            p.Path({{9.25f, 3.f}, {9.25f, 9.f, 1.f}, {5.5f, 12.5f, 1.f}, {5.5f, 15.f, 0.6f}, {18.5f, 15.f, 0.6f}, {18.5f, 12.5f, 1.f},
+                    {14.75f, 9.f, 1.f}, {14.75f, 3.f}}, join, join);
+            p.Line(12.f, 15.f, 12.f, 22.f, join, round);
             break;
 
-        case Icon::Cassette:
-            p.Rect(2.5f, 4.5f, 19.f, 15.f, 2.f);
-            p.Circle(7.75f, 10.5f, 2.35f);
-            p.Circle(16.25f, 10.5f, 2.35f);
-            p.Poly({{8.75f, 15.5f}, {15.25f, 15.5f}, {17.f, 19.f}, {7.f, 19.f}});
+        case Icon::Cassette: {
+            // The reels are holes in one solid window, as rings on their own look like eyes.
+            p.Rect(2.f, 3.5f, 20.f, 17.f, 2.25f);
+            // Solid shapes only go into each other where the overlap can't show.
+            const float lap = p.col >> IM_COL32_A_SHIFT == 255 ? 0.2f : 0.03f;
+            if (p.Fine(17.f)) {
+                p.Thin().Line(6.f, 7.f, 18.f, 7.f);
+                Pen window = p;
+                window.stroke = 1.5f * p.unit;
+                window.Rect(6.f, 9.75f, 12.f, 4.f, 2.f);
+                Pen middle = p;
+                middle.stroke = 4.f * p.unit;
+                middle.Line(12.f, 10.5f, 12.f, 13.f, cut, cut);
+                for (const Pen& half : {p, p.Flipped()}) {
+                    half.dl->PathClear();
+                    half.To(8.4f, 10.5f - lap);
+                    half.To(10.f + lap, 10.5f - lap);
+                    half.To(10.f + lap, 13.f + lap);
+                    half.To(8.4f, 13.f + lap);
+                    half.ArcTo(8.f, 11.75f, 1.25f, 0.2f, -0.2f);
+                    half.Fill();
+                }
+            } else {
+                for (const float x : {7.75f, 16.25f}) p.Dot(x, 10.5f, 2.25f);
+                p.Line(9.75f, 10.5f, 14.25f, 10.5f, cut, cut);
+            }
+            p.Solid({{6.5f, 16.5f, 0.3f}, {17.5f, 16.5f, 0.3f}, {18.75f, 19.5f + lap}, {5.25f, 19.5f + lap}});
             break;
+        }
 
         case Icon::Microphone:
-            p.Capsule(12.f, 6.f, 12.f, 10.5f, 3.25f);
-            p.Arc(12.f, 10.5f, 7.f, 0.f, 0.5f);
-            p.Line(12.f, 17.5f, 12.f, 21.f);
-            p.Line(8.f, 21.f, 16.f, 21.f);
+            p.Rect(8.75f, 2.25f, 6.5f, 12.f, 3.25f);
+            p.Move(4.75f, 10.75f);
+            p.ArcTo(12.f, 10.75f, 7.25f, 0.5f, 0.f);
+            p.Stroke();
+            p.Line(12.f, 18.f, 12.f, 21.75f, join, join);
+            p.Line(8.f, 21.75f, 16.f, 21.75f);
             break;
 
         case Icon::Radio:
-            p.Rect(6.f, 8.f, 12.f, 13.f, 2.f);
-            p.Line(8.5f, 2.f, 8.5f, 8.f);
-            p.Rect(13.f, 5.5f, 3.f, 2.5f, 0.5f, true);
-            p.Rect(9.f, 11.f, 6.f, 2.75f, 0.5f, true);
-            p.Line(9.f, 17.f, 15.f, 17.f);
+            p.Rect(5.5f, 8.f, 13.f, 13.75f, 2.5f);
+            p.Line(8.75f, 2.f, 8.75f, 8.f, round, join);
+            p.Line(15.f, 5.f, 15.f, 8.f, round, join);
+            p.Line(9.25f, 12.25f, 14.75f, 12.25f);
+            p.Line(9.25f, 15.5f, 14.75f, 15.5f);
+            p.Dot(12.f, 18.5f, 1.f);
             break;
 
         case Icon::Beacon:
-            p.Dot(12.f, 10.f, 2.25f);
-            p.Line(12.f, 10.f, 12.f, 21.f);
-            p.Arc(12.f, 10.f, 5.25f, -0.13f, 0.13f);
-            p.Arc(12.f, 10.f, 5.25f, 0.37f, 0.63f);
-            p.Arc(12.f, 10.f, 9.f, -0.13f, 0.13f);
-            p.Arc(12.f, 10.f, 9.f, 0.37f, 0.63f);
+            p.Dot(12.f, 8.f, 2.f);
+            p.Path({{7.25f, 21.5f}, {12.f, 11.75f}, {16.75f, 21.5f}});
+            p.Line(9.1f, 17.75f, 14.9f, 17.75f, End(join, {-4.75f, 9.75f}), End(join, {4.75f, 9.75f}));
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Arc(12.f, 8.f, 5.25f, -0.12f, 0.12f);
+                half.Arc(12.f, 8.f, 9.25f, -0.12f, 0.12f);
+            }
             break;
 
         case Icon::Mute:
-            p.Path({{3.f, 9.f}, {6.5f, 9.f}, {11.5f, 4.75f}, {11.5f, 19.25f}, {6.5f, 15.f}, {3.f, 15.f}}, true);
-            p.Line(15.5f, 9.f, 21.5f, 15.f);
-            p.Line(21.5f, 9.f, 15.5f, 15.f);
+            p.Shape({{2.5f, 8.75f, 1.f}, {6.5f, 8.75f, 0.5f}, {11.5f, 4.25f, 1.f}, {11.5f, 19.75f, 1.f}, {6.5f, 15.25f, 0.5f}, {2.5f, 15.25f, 1.f}});
+            p.Cross(18.5f, 12.f, 2.9f, 2.9f);
             break;
 
         case Icon::Jump:
-            p.Dot(4.5f, 14.5f, 1.75f);
-            p.Arc(11.25f, 13.5f, 6.75f, 0.52f, 1.f);
-            p.Path({{14.5f, 10.75f}, {18.f, 14.5f}, {21.5f, 10.75f}});
-            p.Line(3.f, 20.f, 21.f, 20.f);
+            // Someone off the ground with their arms up.
+            p.Dot(12.f, 4.25f, 2.25f);
+            p.Path({{5.5f, 5.5f}, {8.75f, 9.f}, {15.25f, 9.f}, {18.5f, 5.5f}});
+            p.Line(12.f, 9.f, 12.f, 13.f, join, End(Cap::Point, {5.25f, 4.75f}));
+            p.Path({{6.75f, 17.75f}, {12.f, 13.f}, {17.25f, 17.75f}});
+            p.Line(5.f, 21.75f, 19.f, 21.75f);
             break;
 
         case Icon::Road:
-            p.Path({{8.f, 3.5f}, {3.f, 20.5f}});
-            p.Path({{16.f, 3.5f}, {21.f, 20.5f}});
-            p.Line(12.f, 3.5f, 12.f, 6.5f);
-            p.Line(12.f, 9.5f, 12.f, 13.f);
-            p.Line(12.f, 16.f, 12.f, 20.5f);
+            for (const Pen& half : {p, p.Flipped()}) half.Line(8.25f, 3.f, 3.f, 21.f);
+            p.Line(12.f, 3.5f, 12.f, 5.f);
+            p.Line(12.f, 9.5f, 12.f, 12.5f);
+            p.Line(12.f, 17.f, 12.f, 21.f);
             break;
 
         case Icon::Storm:
-            CloudOutline(p, -4.f);
-            p.Poly({{13.5f, 11.5f}, {13.f, 15.5f}, {16.f, 15.5f}, {10.5f, 22.5f}, {11.25f, 17.5f}, {8.5f, 17.5f}});
-            p.Line(6.5f, 17.5f, 5.f, 20.5f);
-            p.Line(18.5f, 17.5f, 17.f, 20.5f);
+            Clouds(p, -3.25f, true);
+            Zap(p, 12.5f, 17.f, 0.55f);
             break;
 
-        case Icon::Campfire:
-            p.Path({{12.f, 2.5f}, {16.75f, 7.5f}, {16.75f, 11.5f}, {14.25f, 14.5f}, {9.75f, 14.5f}, {7.25f, 11.5f}, {7.25f, 8.f},
-                    {9.75f, 9.f}},
-                   true);
-            p.Line(3.5f, 17.f, 20.5f, 21.f);
-            p.Line(20.5f, 17.f, 3.5f, 21.f);
+        case Icon::Campfire: {
+            const End log(join, {17.f, 5.f});
+            Fire(p, 12.f, 15.5f, 0.75f);
+            p.Line(3.5f, 17.f, 20.5f, 22.f);
+            p.Line(20.5f, 17.f, 12.f, 19.5f, round, log);
+            p.Line(12.f, 19.5f, 3.5f, 22.f, log, round);
             break;
+        }
 
         case Icon::Wolf:
-            p.Path({{4.f, 3.f}, {9.f, 7.f}, {15.f, 7.f}, {20.f, 3.f}, {20.5f, 12.f}, {15.5f, 16.5f}, {14.f, 21.f}, {10.f, 21.f},
-                    {8.5f, 16.5f}, {3.5f, 12.f}},
-                   true);
-            p.Poly({{7.f, 10.25f}, {10.5f, 12.25f}, {8.75f, 13.25f}});
-            p.Poly({{17.f, 10.25f}, {15.25f, 13.25f}, {13.5f, 12.25f}});
-            p.Poly({{10.f, 17.5f}, {14.f, 17.5f}, {12.f, 20.f}});
+            p.Shape({{3.75f, 2.25f}, {8.75f, 7.25f}, {15.25f, 7.25f}, {20.25f, 2.25f}, {21.f, 12.f}, {16.75f, 15.75f}, {14.5f, 21.25f, 1.25f},
+                     {9.5f, 21.25f, 1.25f}, {7.25f, 15.75f}, {3.f, 12.f}});
+            for (const Pen& half : {p, p.Flipped()}) half.Solid({{6.75f, 10.25f, 0.3f}, {10.5f, 12.5f, 0.3f}, {8.25f, 13.5f, 0.6f}});
+            p.Solid({{10.f, 17.25f, 0.5f}, {14.f, 17.25f, 0.5f}, {12.f, 19.5f, 0.5f}});
             break;
 
         case Icon::Horde:
-            // Three behind and two in front.
-            for (const ImVec2& at : {ImVec2(4.5f, 4.75f), ImVec2(12.f, 4.75f), ImVec2(19.5f, 4.75f), ImVec2(8.25f, 13.75f),
-                                     ImVec2(15.75f, 13.75f)}) {
-                p.Dot(at.x, at.y, 2.f);
-                p.dl->PathClear();
-                p.dl->PathArcTo(p.At(at.x, at.y + 6.f), 3.25f * p.unit, kPi, kPi * 2.f, 12);
-                p.dl->PathFillConvex(p.col);
+            // The dead walking, arms out.
+            for (const Pt at : {Pt{3.f, 0.f}, Pt{10.25f, 1.75f}, Pt{17.5f, 0.f}}) {
+                p.Dot(at.x + 0.5f, at.y + 3.75f, 2.1f);
+                p.Path({{at.x + 4.25f, at.y + 8.f}, {at.x, at.y + 8.f}, {at.x, at.y + 14.f}}, round, End(Cap::Point, {2.f, 6.75f}));
+                p.Path({{at.x + 2.f, at.y + 20.75f}, {at.x, at.y + 14.f}, {at.x - 2.f, at.y + 20.75f}});
             }
             break;
 
         case Icon::Helicopter:
-            p.Line(2.5f, 4.f, 17.5f, 4.f);
-            p.Line(10.f, 4.f, 10.f, 8.f);
-            p.Path({{7.f, 8.f}, {13.f, 8.f}, {15.f, 10.5f}, {21.5f, 10.5f}, {21.5f, 12.5f}, {15.f, 13.75f}, {13.f, 16.f},
-                    {6.f, 16.f}, {3.f, 13.5f}},
-                   true);
-            p.Line(21.5f, 7.f, 21.5f, 12.f);
-            p.Line(3.5f, 12.5f, 9.f, 12.5f);
-            p.Line(9.f, 8.f, 9.f, 12.5f);
-            p.Line(7.f, 16.f, 7.f, 20.f);
-            p.Line(12.5f, 16.f, 12.5f, 20.f);
-            p.Line(4.f, 20.f, 16.f, 20.f);
+            p.Move(8.5f, 8.f);
+            p.To(12.5f, 8.f);
+            p.Curve(15.f, 8.f, 16.f, 10.f, 16.f, 12.f);
+            p.Curve(16.f, 15.f, 14.5f, 16.75f, 12.f, 16.75f);
+            p.To(6.f, 16.75f);
+            p.Curve(4.f, 16.75f, 2.5f, 15.75f, 2.5f, 14.f);
+            p.Curve(2.5f, 10.5f, 5.f, 8.f, 8.5f, 8.f);
+            p.Close();
+            p.Path({{2.75f, 12.75f}, {9.5f, 12.75f, 0.8f}, {9.5f, 8.f}}, End(join, {-1.f, 4.f}), join);
+            p.Line(2.5f, 3.5f, 17.5f, 3.5f);
+            p.Line(10.f, 3.5f, 10.f, 8.f, join, join);
+            p.Line(15.9f, 11.f, 21.5f, 11.f, join, join);
+            p.Line(21.5f, 7.5f, 21.5f, 13.5f);
+            p.Line(4.f, 21.25f, 15.f, 21.25f);
+            p.Line(7.f, 16.75f, 7.f, 21.25f, join, join);
+            p.Line(12.f, 16.75f, 12.f, 21.25f, join, join);
             break;
 
-        case Icon::Crate:
-            p.Rect(3.5f, 4.f, 17.f, 16.f, 1.f);
-            p.Line(3.5f, 8.f, 20.5f, 8.f);
-            p.Line(3.5f, 16.f, 20.5f, 16.f);
-            p.Line(5.f, 8.5f, 19.f, 15.5f);
-            p.Line(19.f, 8.5f, 5.f, 15.5f);
+        case Icon::Crate: {
+            const End rail(join, {1.f, 0.f}), brace(join, {13.f, 9.f});
+            p.Rect(3.f, 3.f, 18.f, 18.f, 1.5f);
+            p.Line(3.f, 7.5f, 21.f, 7.5f, join, join);
+            p.Line(3.f, 16.5f, 21.f, 16.5f, join, join);
+            p.Line(5.5f, 7.5f, 18.5f, 16.5f, rail, rail);
+            p.Line(18.5f, 7.5f, 12.f, 12.f, rail, brace);
+            p.Line(12.f, 12.f, 5.5f, 16.5f, brace, rail);
             break;
+        }
 
         case Icon::Toolbox:
-            p.Rect(3.f, 8.5f, 18.f, 11.5f, 1.5f);
-            p.Path({{8.f, 8.5f}, {8.f, 4.5f}, {16.f, 4.5f}, {16.f, 8.5f}});
-            p.Line(3.f, 13.f, 21.f, 13.f);
-            p.Rect(6.5f, 11.f, 3.f, 5.f, 0.5f, true);
-            p.Rect(14.5f, 11.f, 3.f, 5.f, 0.5f, true);
+            p.Rect(2.5f, 8.f, 19.f, 12.5f, 2.f);
+            p.Path({{8.f, 8.f}, {8.f, 3.75f, 1.5f}, {16.f, 3.75f, 1.5f}, {16.f, 8.f}}, join, join);
+            p.Line(2.5f, 13.5f, 6.f, 13.5f, join, cut);
+            p.Line(9.f, 13.5f, 15.f, 13.5f, cut, cut);
+            p.Line(18.f, 13.5f, 21.5f, 13.5f, cut, join);
+            for (const float x : {6.f, 15.f}) p.Block(x, 11.25f, 3.f, 5.f, 0.6f);
             break;
 
-        case Icon::Binoculars:
-            // Solid barrels over open lenses, since six outlines side by side close up at rail size.
-            p.Circle(6.5f, 16.f, 4.f);
-            p.Circle(17.5f, 16.f, 4.f);
-            p.Poly({{5.f, 3.5f}, {9.5f, 3.5f}, {10.9f, 13.75f}, {2.1f, 13.75f}});
-            p.Poly({{14.5f, 3.5f}, {19.f, 3.5f}, {21.9f, 13.75f}, {13.1f, 13.75f}});
-            p.Line(9.5f, 9.5f, 14.5f, 9.5f);
+        case Icon::Binoculars: {
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Move(4.75f, 6.f);
+                half.To(4.75f, 3.5f);
+                half.To(9.25f, 3.5f);
+                half.To(10.f, 16.75f);
+                half.ArcTo(6.f, 16.75f, 4.f, 0.f, 0.5f);
+                half.Close();
+                half.Move(2.4f, 14.75f);
+                half.Curve(4.5f, 13.25f, 7.75f, 13.25f, 9.89f, 14.75f);
+                half.Stroke(End(join, {-2.75f, 13.25f}), End(join, {0.75f, 13.25f}));
+            }
+            p.Line(9.6f, 9.f, 14.4f, 9.f, join, join);
             break;
+        }
 
         case Icon::Flashlight: {
-            // Along the beam and across it.
-            const auto at = [](float t, float s) {
-                return ImVec2(4.f + (t + s) * 0.7071f, 20.f + (s - t) * 0.7071f);
-            };
-            p.Path({at(0.f, -2.25f), at(8.5f, -2.25f), at(11.5f, -4.75f), at(15.f, -4.75f), at(15.f, 4.75f), at(11.5f, 4.75f),
-                    at(8.5f, 2.25f), at(0.f, 2.25f)},
-                   true);
-            p.Path({at(11.5f, -4.5f), at(11.5f, 4.5f)});
-            p.Path({at(18.f, 0.f), at(22.f, 0.f)});
-            p.Path({at(18.f, -4.f), at(21.f, -5.25f)});
-            p.Path({at(18.f, 4.f), at(21.f, 5.25f)});
+            const Pen t = p.Tilted(-0.125f);
+            t.Shape({{0.25f, 9.75f, 1.f}, {9.25f, 9.75f, 0.5f}, {12.25f, 7.f, 0.6f}, {15.5f, 7.f, 0.8f}, {15.5f, 17.f, 0.8f}, {12.25f, 17.f, 0.6f},
+                     {9.25f, 14.25f, 0.5f}, {0.25f, 14.25f, 1.f}});
+            t.Line(9.25f, 9.75f, 9.25f, 14.25f, End(Cap::Point, {-1.f, 0.f}, {3.f, -2.75f}), End(Cap::Point, {-1.f, 0.f}, {3.f, 2.75f}));
+            t.Line(18.75f, 12.f, 21.75f, 12.f);
+            t.Line(18.5f, 7.75f, 20.75f, 6.25f);
+            t.Line(18.5f, 16.25f, 20.75f, 17.75f);
             break;
         }
 
         case Icon::Pistol:
-            p.Path({{2.5f, 5.5f}, {21.5f, 5.5f}, {21.5f, 10.5f}, {11.5f, 10.5f}, {9.5f, 19.5f}, {3.5f, 19.5f}, {5.5f, 10.5f},
-                    {2.5f, 10.5f}},
-                   true);
-            p.Path({{10.75f, 14.5f}, {15.5f, 14.5f}, {15.5f, 10.5f}});
+            p.Shape({{2.5f, 5.f, 1.f}, {21.5f, 5.f, 0.8f}, {21.5f, 10.f, 0.8f}, {11.75f, 10.f, 0.8f}, {9.75f, 19.75f, 1.25f}, {3.75f, 19.75f, 1.25f},
+                     {5.75f, 11.f, 1.f}, {2.5f, 9.5f, 0.6f}});
+            p.Path({{10.83f, 14.5f}, {15.75f, 14.5f, 1.75f}, {15.75f, 10.f}}, End(join, {-2.f, 9.75f}), join);
+            if (p.Fine())
+                for (const float x : {5.75f, 8.f}) p.Thin().Line(x, 7.f, x, 8.f);
             break;
 
         case Icon::Silencer:
-            p.Path({{2.f, 6.5f}, {12.f, 6.5f}, {12.f, 12.f}, {9.5f, 12.f}, {7.75f, 19.f}, {2.75f, 19.f}, {4.25f, 12.f},
-                    {2.f, 12.f}},
-                   true);
-            p.Rect(12.5f, 7.f, 10.f, 4.5f, 1.f, true);
+            // A pistol with a can on its muzzle that's fatter than its slide.
+            p.Solid({{1.f, 7.f, 0.8f}, {13.5f, 7.f}, {13.5f, 11.f, 0.4f}, {7.75f, 11.f, 0.5f}, {6.25f, 19.5f, 0.8f}, {1.25f, 19.5f, 0.8f},
+                     {2.75f, 11.5f, 0.8f}, {1.f, 10.25f, 0.5f}});
+            p.Path({{6.1f, 14.75f}, {11.25f, 14.75f, 1.5f}, {11.25f, 11.f}}, End(join, {-1.5f, 8.5f}), cut);
+            if (p.Fine(20.f)) {
+                p.Block(14.5f, 5.5f, 5.25f, 7.f, 0.8f);
+                p.Block(20.75f, 5.5f, 2.5f, 7.f, 0.8f);
+            } else {
+                p.Block(14.75f, 5.5f, 8.5f, 7.f, 0.8f);
+            }
             break;
 
         case Icon::Rifle:
             // Filled like the crossed swords, since an outline this thin closes up at rail size.
-            p.Poly({{1.5f, 9.f}, {6.5f, 8.5f}, {6.5f, 12.f}, {1.5f, 14.5f}});
-            p.Rect(6.f, 8.f, 10.f, 4.f, 0.5f, true);
-            p.Line(15.5f, 9.75f, 22.5f, 9.75f);
-            p.Line(20.5f, 7.5f, 20.5f, 9.75f);
-            p.Line(8.f, 5.5f, 13.f, 5.5f);
-            p.Line(10.5f, 5.5f, 10.5f, 8.f);
-            p.Poly({{6.5f, 11.5f}, {9.25f, 11.5f}, {8.f, 17.f}, {5.25f, 17.f}});
-            p.Poly({{11.25f, 11.5f}, {14.5f, 11.5f}, {16.25f, 18.5f}, {13.f, 18.5f}});
+            p.Solid({{1.f, 9.f, 0.6f}, {6.75f, 7.75f}, {17.f, 7.75f, 0.4f}, {17.f, 12.25f, 0.4f}, {14.25f, 12.25f}, {16.f, 18.5f, 0.6f},
+                     {12.75f, 19.5f, 0.6f}, {11.f, 12.25f}, {9.5f, 12.25f}, {8.f, 17.75f, 0.6f}, {5.f, 17.75f, 0.6f}, {6.5f, 12.25f},
+                     {1.f, 15.f, 0.6f}});
+            p.Line(17.f, 9.75f, 22.25f, 9.75f, cut, round);
+            p.Line(20.25f, 7.25f, 20.25f, 9.75f, round, join);
+            p.Line(8.75f, 4.75f, 14.f, 4.75f);
+            p.Line(11.5f, 4.75f, 11.5f, 7.75f, join, cut);
             break;
 
-        case Icon::Magazine:
-            p.Path({{7.f, 8.5f}, {14.5f, 8.5f}, {15.f, 14.f}, {17.5f, 21.f}, {10.f, 21.f}, {7.5f, 15.f}}, true);
-            p.Poly({{7.f, 2.f}, {12.5f, 2.f}, {15.75f, 3.75f}, {12.5f, 5.5f}, {7.f, 5.5f}});
-            p.Line(7.5f, 14.f, 15.f, 14.f);
+        case Icon::Magazine: {
+            // A round on top of a curved box with ribs across it.
+            p.Move(6.f, 1.25f);
+            p.To(12.f, 1.25f);
+            p.Curve(14.25f, 1.25f, 16.f, 2.f, 17.f, 3.f);
+            p.Curve(16.f, 4.f, 14.25f, 4.75f, 12.f, 4.75f);
+            p.To(6.f, 4.75f);
+            p.Fill();
+            const auto piece = [&](float from, float to, float wider) {
+                p.dl->PathClear();
+                p.ArcTo(37.f, 6.25f, 31.f + wider, 0.5f - from, 0.5f - to);
+                p.ArcTo(37.f, 6.25f, 22.f - wider, 0.5f - to, 0.5f - from);
+                p.Fill();
+            };
+            if (p.Fine(17.f)) {
+                piece(0.f, 0.019f, 0.f);
+                piece(0.0255f, 0.0445f, 0.f);
+                piece(0.051f, 0.07f, 0.f);
+            } else {
+                piece(0.f, 0.069f, 0.f);
+            }
+            piece(0.0765f, 0.09f, 0.75f);
             break;
+        }
 
         case Icon::Molotov:
-            p.Path({{10.f, 9.f}, {10.f, 11.5f}, {7.f, 14.f}, {7.f, 21.f}, {17.f, 21.f}, {17.f, 14.f}, {14.f, 11.5f},
-                    {14.f, 9.f}},
-                   true);
-            p.Line(7.f, 17.f, 17.f, 17.f);
-            p.Poly({{12.75f, 1.f}, {15.25f, 4.f}, {14.f, 6.5f}, {10.f, 6.5f}, {8.75f, 4.f}});
+            p.Shape({{9.75f, 10.f}, {9.75f, 12.f}, {6.5f, 14.5f, 1.5f}, {6.5f, 21.75f, 1.5f}, {17.5f, 21.75f, 1.5f}, {17.5f, 14.5f, 1.5f},
+                     {14.25f, 12.f}, {14.25f, 10.f}});
+            p.Line(6.5f, 17.5f, 17.5f, 17.5f, join, join);
+            p.Move(13.f, 0.75f);
+            p.Curve(13.25f, 2.5f, 15.5f, 3.25f, 15.5f, 5.25f);
+            p.Curve(15.5f, 7.f, 14.f, 7.75f, 12.f, 7.75f);
+            p.Curve(10.f, 7.75f, 8.5f, 7.f, 8.5f, 5.25f);
+            p.Curve(8.5f, 3.25f, 12.25f, 3.5f, 13.f, 0.75f);
+            p.Fill();
             break;
 
         case Icon::Trap:
             // Two jaws on a hinge at each side, with the teeth of one between the teeth of the other.
-            p.Arc(12.f, 12.f, 8.5f, 0.54f, 0.96f);
-            p.Arc(12.f, 12.f, 8.5f, 0.04f, 0.46f);
-            p.Poly({{5.5f, 6.25f}, {9.5f, 4.f}, {7.5f, 11.25f}});
-            p.Poly({{10.f, 4.f}, {14.f, 4.f}, {12.f, 11.25f}});
-            p.Poly({{14.5f, 4.f}, {18.5f, 6.25f}, {16.5f, 11.25f}});
-            p.Poly({{9.75f, 12.75f}, {11.75f, 20.f}, {7.75f, 19.25f}});
-            p.Poly({{14.25f, 12.75f}, {16.25f, 19.25f}, {12.25f, 20.f}});
-            p.Dot(3.f, 12.f, 1.75f);
-            p.Dot(21.f, 12.f, 1.75f);
+            p.Arc(12.f, 12.f, 9.f, 0.55f, 0.95f);
+            p.Arc(12.f, 12.f, 9.f, 0.05f, 0.45f);
+            p.Solid({{5.2f, 7.6f}, {9.f, 4.5f}, {7.25f, 12.25f, 0.3f}});
+            p.Solid({{9.75f, 4.2f}, {14.25f, 4.2f}, {12.f, 12.25f, 0.3f}});
+            p.Solid({{15.f, 4.5f}, {18.8f, 7.6f}, {16.75f, 12.25f, 0.3f}});
+            p.Solid({{7.5f, 18.75f}, {11.5f, 20.1f}, {9.6f, 11.75f, 0.3f}});
+            p.Solid({{12.5f, 20.1f}, {16.5f, 18.75f}, {14.4f, 11.75f, 0.3f}});
+            p.Dot(2.75f, 12.f, 1.75f);
+            p.Dot(21.25f, 12.f, 1.75f);
             break;
 
         case Icon::Syringe: {
-            // Along the needle and across it.
-            const auto at = [](float t, float s) {
-                return ImVec2(2.5f + (t + s) * 0.7071f, 21.5f + (s - t) * 0.7071f);
-            };
-            p.Path({at(0.f, 0.f), at(7.f, 0.f)});
-            p.Path({at(7.f, -3.f), at(18.f, -3.f), at(18.f, 3.f), at(7.f, 3.f)}, true);
-            p.Path({at(18.f, 0.f), at(23.5f, 0.f)});
-            p.Path({at(23.5f, -3.f), at(23.5f, 3.f)});
-            p.Poly({at(7.f, -2.5f), at(13.f, -2.5f), at(13.f, 2.5f), at(7.f, 2.5f)});
+            const Pen t = p.Tilted(-0.125f);
+            t.Line(-1.25f, 12.f, 5.5f, 12.f, round, join);
+            t.Rect(5.5f, 8.75f, 11.f, 6.5f, 1.25f);
+            t.Line(16.5f, 12.f, 22.f, 12.f, join, join);
+            t.Line(22.f, 8.75f, 22.f, 15.25f);
+            // How full it is.
+            if (p.Fine(20.f)) t.Block(7.25f, 10.5f, 5.5f, 3.f, 0.5f);
             break;
         }
 
         case Icon::Engine:
-            p.Path({{6.5f, 9.f}, {14.f, 9.f}, {17.f, 12.f}, {17.f, 19.f}, {9.5f, 19.f}, {6.5f, 16.5f}}, true);
-            p.Line(7.5f, 5.f, 14.5f, 5.f);
-            p.Line(11.f, 5.f, 11.f, 9.f);
+            p.Shape({{6.5f, 9.f, 1.f}, {14.f, 9.f, 0.8f}, {17.25f, 12.f, 0.8f}, {17.25f, 19.25f, 1.f}, {9.5f, 19.25f, 0.8f}, {6.5f, 16.5f, 0.8f}});
+            p.Line(7.5f, 4.75f, 14.f, 4.75f);
+            p.Line(10.75f, 4.75f, 10.75f, 9.f, join, join);
             p.Line(2.5f, 9.5f, 2.5f, 16.f);
-            p.Line(2.5f, 12.75f, 6.5f, 12.75f);
-            p.Line(21.5f, 11.5f, 21.5f, 19.f);
-            p.Line(17.f, 15.25f, 21.5f, 15.25f);
+            p.Line(2.5f, 12.75f, 6.5f, 12.75f, join, join);
+            p.Line(21.5f, 12.f, 21.5f, 19.f);
+            p.Line(17.25f, 15.5f, 21.5f, 15.5f, join, join);
             break;
 
         case Icon::Exhaust:
-            p.Path({{3.f, 3.f}, {3.f, 15.5f}, {6.f, 15.5f}});
-            p.Rect(6.f, 11.5f, 11.f, 8.f, 1.5f);
-            p.Line(10.f, 11.5f, 10.f, 19.5f);
-            p.Line(17.f, 15.5f, 21.5f, 15.5f);
-            p.Dot(20.f, 11.f, 1.5f);
-            p.Dot(16.75f, 7.75f, 1.75f);
-            p.Dot(20.25f, 4.75f, 2.1f);
+            p.Path({{2.75f, 3.5f}, {2.75f, 16.f, 1.75f}, {6.25f, 16.f}}, round, join);
+            p.Rect(6.25f, 11.5f, 10.5f, 9.f, 2.f);
+            p.Line(10.f, 11.5f, 10.f, 20.5f, join, join);
+            p.Line(16.75f, 16.f, 21.5f, 16.f, join, round);
+            p.Dot(20.5f, 11.75f, 1.4f);
+            p.Dot(16.75f, 7.75f, 1.8f);
+            p.Dot(20.25f, 4.f, 2.25f);
             break;
 
         case Icon::FuelTank:
+            // The cap sits to one side, so it doesn't read as a bottle.
+            p.Rect(2.25f, 8.f, 19.5f, 12.5f, 3.f);
+            p.Line(7.f, 4.f, 7.f, 8.f, join, join);
+            p.Line(4.75f, 4.f, 9.25f, 4.f);
+            p.Move(13.25f, 10.5f);
+            p.Curve(13.75f, 12.f, 15.5f, 12.75f, 15.5f, 14.9f);
+            p.Curve(15.5f, 16.4f, 14.5f, 17.4f, 13.25f, 17.4f);
+            p.Curve(12.f, 17.4f, 11.f, 16.4f, 11.f, 14.9f);
+            p.Curve(11.f, 12.75f, 12.75f, 12.f, 13.25f, 10.5f);
+            p.Fill();
+            break;
+
+        case Icon::Frame: {
+            // A motorbike with nothing on it, the bare frame in bold over two thin wheels.
+            const Pen thin = p.Thin();
+            thin.Arc(4.5f, 17.25f, 3.25f, 0.1f, 0.9f);
+            thin.Arc(19.5f, 17.25f, 3.25f, 0.79f, 1.6f);
+            p.Line(14.25f, 4.f, 19.5f, 17.25f);
+            p.Path({{1.75f, 7.25f}, {7.25f, 9.f}, {15.44f, 7.f}}, round, End(join, {5.25f, 13.25f}));
+            p.Path({{7.25f, 9.f}, {9.75f, 17.25f}, {14.f, 17.25f}, {15.44f, 7.f}}, End(Cap::Point, {-5.5f, -1.75f}, {8.19f, -2.f}),
+                   End(Cap::Point, {-8.19f, 2.f}, {5.25f, 13.25f}));
+            p.Line(4.5f, 17.25f, 9.75f, 17.25f, round, End(Cap::Point, {-2.5f, -8.25f}, {1.f, 0.f}));
+            break;
+        }
+
+        case Icon::Tyre: {
+            Pen thick = p;
+            thick.stroke = p.stroke * 1.75f;
+            thick.Circle(12.f, 12.f, 8.25f);
+            // The spokes and the hub in one, out to the rim's edge, and into it where the overlap can't show.
+            const float rim = p.col >> IM_COL32_A_SHIFT == 255 ? 18.7f : 18.47f;
             p.dl->PathClear();
-            p.dl->PathLineTo(p.At(2.f, 15.5f));
-            p.dl->PathBezierCubicCurveTo(p.At(7.f, 14.f), p.At(9.f, 7.5f), p.At(15.f, 7.5f), 16);
-            p.dl->PathBezierCubicCurveTo(p.At(19.f, 7.5f), p.At(21.5f, 10.f), p.At(21.5f, 13.f), 12);
-            p.dl->PathBezierCubicCurveTo(p.At(21.5f, 16.5f), p.At(19.5f, 19.f), p.At(16.f, 19.f), 12);
-            p.dl->PathBezierCubicCurveTo(p.At(11.f, 19.f), p.At(8.f, 16.5f), p.At(2.f, 15.5f), 16);
-            p.dl->PathStroke(p.col, 0, p.stroke);
-            p.Rect(12.5f, 3.75f, 5.f, 2.5f, 0.75f, true);
-            p.Poly({{15.5f, 9.75f}, {17.75f, 13.25f}, {17.f, 15.75f}, {14.f, 15.75f}, {13.25f, 13.25f}});
-            break;
-
-        case Icon::Frame:
-            p.Path({{16.75f, 6.f}, {7.5f, 8.f}, {10.f, 18.5f}, {16.f, 18.5f}, {18.5f, 10.5f}});
-            p.Path({{15.75f, 2.5f}, {19.5f, 13.f}});
-            p.Path({{8.5f, 12.f}, {4.75f, 17.f}});
-            p.Path({{10.f, 18.5f}, {5.5f, 18.5f}});
-            p.Dot(4.f, 18.5f, 2.25f);
-            break;
-
-        case Icon::Tyre:
-            p.Circle(12.f, 12.f, 8.6f);
-            p.Circle(12.f, 12.f, 7.5f);
             for (int i = 0; i < 5; ++i) {
-                const float a = -kPi * 0.5f + static_cast<float>(i) * kPi * 0.4f;
-                p.Line(12.f, 12.f, 12.f + std::cos(a) * 7.f, 12.f + std::sin(a) * 7.f);
+                const Pen spoke = p.Tilted(static_cast<float>(i) * 0.2f - 0.25f);
+                spoke.To(rim, 11.f);
+                spoke.To(rim, 13.f);
+                p.Tilted(static_cast<float>(i) * 0.2f - 0.15f).To(14.1f, 12.f);
             }
-            p.Dot(12.f, 12.f, 2.f);
+            p.Fill();
             break;
+        }
 
         case Icon::Suspension:
-            p.Circle(12.f, 3.25f, 1.6f);
-            p.Circle(12.f, 20.75f, 1.6f);
-            p.Line(6.5f, 6.f, 17.5f, 6.f);
-            p.Line(7.f, 11.f, 17.f, 8.75f);
-            p.Line(7.f, 15.25f, 17.f, 13.f);
-            p.Line(6.5f, 18.f, 17.5f, 18.f);
+            p.Circle(12.f, 3.25f, 1.75f);
+            p.Circle(12.f, 20.75f, 1.75f);
+            p.Line(6.5f, 7.f, 17.5f, 7.f);
+            p.Line(6.75f, 11.5f, 17.25f, 9.5f);
+            p.Line(6.75f, 14.5f, 17.25f, 12.5f);
+            p.Line(6.5f, 17.f, 17.5f, 17.f);
             break;
 
         case Icon::Nitrous:
-            p.Rect(6.5f, 8.f, 11.f, 13.5f, 4.f);
-            p.Line(12.f, 3.f, 12.f, 8.f);
-            p.Line(8.5f, 3.f, 15.5f, 3.f);
-            p.Poly({{13.25f, 10.5f}, {12.5f, 14.f}, {15.f, 14.f}, {11.f, 19.f}, {11.5f, 15.5f}, {9.f, 15.5f}});
+            p.Rect(6.5f, 7.75f, 11.f, 14.f, 4.25f);
+            p.Line(12.f, 3.25f, 12.f, 7.75f, join, join);
+            p.Line(8.5f, 3.25f, 15.5f, 3.25f);
+            Zap(p, 12.f, 14.75f, 0.45f);
             break;
 
         case Icon::Saddlebag:
-            p.Path({{6.f, 8.f}, {6.f, 4.f}, {18.f, 4.f}, {18.f, 8.f}});
-            for (const float x : {2.5f, 13.5f}) {
-                p.Rect(x, 8.f, 8.f, 12.f, 2.f);
-                p.Line(x, 12.f, x + 8.f, 12.f);
-                p.Rect(x + 2.75f, 11.5f, 2.5f, 4.5f, 0.5f, true);
+            p.Path({{6.f, 8.5f}, {6.f, 4.f, 2.5f}, {18.f, 4.f, 2.5f}, {18.f, 8.5f}}, join, join);
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Rect(2.25f, 8.5f, 7.75f, 12.25f, 2.f);
+                half.Line(2.25f, 13.f, 10.f, 13.f, join, join);
+                half.Line(6.125f, 13.f, 6.125f, 16.5f, join, round);
             }
             break;
 
         case Icon::Headlight:
             p.dl->PathClear();
-            p.dl->PathArcTo(p.At(10.5f, 12.f), 7.5f * p.unit, kPi * 0.5f, kPi * 1.5f, 24);
-            p.dl->PathStroke(p.col, ImDrawFlags_Closed, p.stroke);
-            p.Line(14.5f, 6.f, 21.5f, 5.f);
-            p.Line(14.5f, 12.f, 21.5f, 12.f);
-            p.Line(14.5f, 18.f, 21.5f, 19.f);
+            p.ArcTo(10.5f, 12.f, 8.f, 0.25f, 0.75f);
+            p.Curve(13.f, 8.5f, 13.f, 15.5f, 10.5f, 20.f);
+            p.Close();
+            p.Line(16.f, 6.f, 21.5f, 6.f);
+            p.Line(16.f, 12.f, 21.5f, 12.f);
+            p.Line(16.f, 18.f, 21.5f, 18.f);
             break;
 
         case Icon::Handlebars:
-            p.Path({{2.f, 9.5f}, {6.f, 9.5f}, {8.5f, 4.5f}, {15.5f, 4.5f}, {18.f, 9.5f}, {22.f, 9.5f}});
-            p.Rect(1.f, 7.75f, 5.f, 3.5f, 1.f, true);
-            p.Rect(18.f, 7.75f, 5.f, 3.5f, 1.f, true);
-            p.Line(12.f, 4.5f, 12.f, 9.f);
-            p.Circle(12.f, 14.f, 5.f);
-            p.Dot(12.f, 14.f, 1.75f);
+            // Seen from in front, on top of the forks.
+            p.Path({{6.5f, 5.f}, {8.5f, 5.f, 1.25f}, {10.f, 8.5f, 1.25f}, {14.f, 8.5f, 1.25f}, {15.5f, 5.f, 1.25f}, {17.5f, 5.f}}, cut, cut);
+            p.Line(12.f, 8.5f, 12.f, 13.f, join, join);
+            p.Line(6.5f, 13.f, 17.5f, 13.f);
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Block(1.f, 3.f, 5.5f, 4.f, 1.25f);
+                half.Line(8.5f, 13.f, 8.5f, 21.5f, join, round);
+            }
             break;
 
         case Icon::Jerrycan:
-            p.Path({{4.5f, 7.f}, {13.5f, 7.f}, {19.5f, 11.5f}, {19.5f, 21.f}, {4.5f, 21.f}}, true);
-            p.Path({{6.f, 7.f}, {6.f, 3.f}, {12.f, 3.f}, {12.f, 7.f}});
-            p.Path({{17.f, 8.5f}, {19.5f, 5.5f}});
-            p.Line(8.f, 11.f, 16.f, 17.5f);
-            p.Line(16.f, 11.f, 8.f, 17.5f);
+            p.Shape({{4.f, 7.25f, 1.5f}, {14.f, 7.25f, 1.f}, {20.f, 11.5f, 1.f}, {20.f, 21.5f, 2.f}, {4.f, 21.5f, 2.f}});
+            p.Path({{6.f, 7.25f}, {6.f, 3.25f, 1.25f}, {12.5f, 3.25f, 1.25f}, {12.5f, 7.25f}}, join, join);
+            p.Line(17.25f, 5.f, 20.75f, 7.5f);
+            p.Cross(12.f, 14.75f, 3.25f, 3.25f);
             break;
 
         case Icon::SprayCan:
-            p.Path({{5.f, 21.f}, {5.f, 12.f}, {7.5f, 9.f}, {12.5f, 9.f}, {15.f, 12.f}, {15.f, 21.f}}, true);
-            p.Line(5.f, 13.5f, 15.f, 13.5f);
-            p.Rect(8.f, 4.f, 4.f, 4.5f, 0.5f, true);
-            p.Dot(15.5f, 5.5f, 1.2f);
-            p.Dot(19.f, 3.5f, 1.2f);
-            p.Dot(19.f, 7.5f, 1.2f);
+            p.Shape({{3.5f, 10.5f, 3.5f}, {14.5f, 10.5f, 3.5f}, {14.5f, 21.5f, 1.5f}, {3.5f, 21.5f, 1.5f}});
+            p.Line(3.5f, 15.f, 14.5f, 15.f, join, join);
+            p.Block(6.5f, 4.f, 5.f, 4.25f, 1.f);
+            p.Dot(14.5f, 5.75f, 1.f);
+            for (const float y : {3.75f, 7.75f}) p.Dot(17.75f, y, 1.f);
+            for (const float y : {2.f, 5.75f, 9.5f}) p.Dot(21.f, y, 1.f);
             break;
 
         case Icon::Decal:
-            p.Path({{4.f, 4.f}, {20.f, 4.f}, {20.f, 13.5f}, {13.5f, 20.f}, {4.f, 20.f}}, true);
-            p.Path({{20.f, 13.5f}, {13.5f, 13.5f}, {13.5f, 20.f}});
-            Sparkle(p, 9.75f, 9.75f, 4.f);
+            p.Shape({{3.f, 3.f, 2.5f}, {21.f, 3.f, 2.5f}, {21.f, 13.5f, 0.8f}, {13.5f, 21.f, 0.8f}, {3.f, 21.f, 2.5f}});
+            p.Path({{21.f, 13.5f}, {13.5f, 13.5f, 2.f}, {13.5f, 21.f}}, End(Cap::Point, {0.f, -1.f}, {-1.f, 1.f}),
+                   End(Cap::Point, {-1.f, 0.f}, {1.f, -1.f}));
+            Star(p, 9.5f, 9.75f, 4.f);
             break;
 
         case Icon::Keyboard:
-            p.Rect(2.5f, 6.f, 19.f, 12.f, 2.f);
-            for (const float x : {6.f, 9.5f, 13.f, 16.5f}) p.Dot(x, 9.5f, 0.9f);
-            p.Line(8.f, 14.f, 16.f, 14.f);
+            p.Rect(2.f, 5.5f, 20.f, 13.f, 2.5f);
+            for (const float x : {6.f, 10.f, 14.f, 18.f}) p.Dot(x, 9.75f, 1.1f);
+            p.Line(9.75f, 14.25f, 14.25f, 14.25f);
+            if (p.Fine(17.f))
+                for (const float x : {6.f, 18.f}) p.Dot(x, 14.25f, 1.1f);
             break;
 
         case Icon::Monitor:
-            p.Rect(3.f, 4.f, 18.f, 12.5f, 2.f);
-            p.Line(12.f, 16.5f, 12.f, 20.f);
-            p.Line(8.f, 20.f, 16.f, 20.f);
+            p.Rect(2.5f, 3.5f, 19.f, 13.f, 2.5f);
+            p.Line(12.f, 16.5f, 12.f, 20.75f, join, join);
+            p.Line(7.5f, 20.75f, 16.5f, 20.75f);
             break;
 
         case Icon::Gamepad:
-            p.Path({{7.f, 7.f}, {17.f, 7.f}, {20.5f, 9.f}, {21.5f, 15.5f}, {19.5f, 18.f}, {16.5f, 17.f}, {15.f, 15.f},
-                    {9.f, 15.f}, {7.5f, 17.f}, {4.5f, 18.f}, {2.5f, 15.5f}, {3.5f, 9.f}},
-                   true);
-            p.Line(6.5f, 11.f, 9.5f, 11.f);
-            p.Line(8.f, 9.5f, 8.f, 12.5f);
-            p.Dot(15.5f, 10.f, 1.f);
-            p.Dot(17.5f, 12.f, 1.f);
+            p.Move(7.5f, 6.f);
+            p.To(16.5f, 6.f);
+            p.Curve(19.75f, 6.f, 20.75f, 8.5f, 21.5f, 13.f);
+            p.Curve(22.25f, 17.25f, 21.25f, 18.75f, 19.5f, 18.75f);
+            p.Curve(17.25f, 18.75f, 17.f, 15.75f, 15.f, 15.75f);
+            p.To(9.f, 15.75f);
+            p.Curve(7.f, 15.75f, 6.75f, 18.75f, 4.5f, 18.75f);
+            p.Curve(2.75f, 18.75f, 1.75f, 17.25f, 2.5f, 13.f);
+            p.Curve(3.25f, 8.5f, 4.25f, 6.f, 7.5f, 6.f);
+            p.Close();
+            p.Cross(8.25f, 11.f, 1.9f, 0.f);
+            p.Dot(14.75f, 12.25f, 1.2f);
+            p.Dot(17.25f, 9.75f, 1.2f);
             break;
 
         case Icon::Mouse:
-            p.Rect(6.5f, 3.f, 11.f, 18.f, 5.5f);
+            p.Rect(5.5f, 2.5f, 13.f, 19.f, 6.5f);
             p.Line(12.f, 6.5f, 12.f, 10.f);
             break;
         default:
@@ -1550,7 +1838,7 @@ void DrawBrandMark(ImDrawList* dl, ImVec2 centre, float size, ImU32 from, ImU32 
 
     const float hook = 2.6f * u;
     dl->PathClear();
-    dl->PathArcTo(at(13.9f, 6.9f), 4.1f * u, kPi, 2.f * kPi, 0);
+    dl->PathArcTo(at(13.9f, 6.9f), 4.1f * u, kTurn * 0.5f, kTurn, 0);
     dl->PathBezierCubicCurveTo(at(18.f, 10.8f), at(11.f, 9.8f), at(11.f, 14.f), 0);
     dl->PathStroke(from, 0, hook);
     dl->AddCircleFilled(at(9.8f, 6.9f), hook * 0.5f, from, 0);
