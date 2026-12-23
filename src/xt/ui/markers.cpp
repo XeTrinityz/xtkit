@@ -12,6 +12,7 @@
 #include "xt/features/catalog.h"
 #include "xt/novus/look.h"
 #include "xt/novus/support.h"
+#include "xt/novus/widgets/widgets.h"
 
 namespace xt::markers
 {
@@ -78,7 +79,9 @@ namespace xt::markers
         constexpr float DotRadius = 4.0f;
         // How open a pin that is only ever a dot is, so it is a bit bigger than a far one.
         constexpr float OnlyDot = 0.15f;
-        constexpr float PinLift = 9.0f;
+        // The tail's tip hangs this far under the glass, and its sides start this far out to the left and right.
+        constexpr float TailLength = 10.0f;
+        constexpr float TailWidth = 12.0f;
         constexpr float NameSize = 15.0f;
         constexpr float NoteSize = 12.5f;
         constexpr ImU32 Spent = IM_COL32(150, 158, 170, 255);
@@ -97,10 +100,64 @@ namespace xt::markers
             float look;
             float open;
             bool named;
+            // The size of the name, and half the height of the pill around it. A pin with no room for its label sits as
+            // high as one with a pill, so it stays put when the label comes or goes.
+            ImVec2 name;
+            float half;
             bool labelled = false;
             ImVec2 from, to;
             float text = 0;
         };
+
+        // The dark glass behind a pin, a circle or a pill drawn out to a point at the tip. It's see-through, so a pointer of
+        // its own would show where the two overlap.
+        void DrawGlass(ImDrawList* list, const ImVec2& from, const ImVec2& to, const ImVec2& tip, ImU32 colour, float alpha,
+            float screen)
+        {
+            if (alpha <= 0)
+                return;
+            constexpr float Down = 1.5707963f, Up = Down * 3, Turn = Down * 4;
+            const float round = (to.y - from.y) / 2, middle = from.y + round;
+            const float left = from.x + round, right = to.x - round;
+            const float wide = std::min(TailWidth * screen, round);
+            // How far around the round ends the tail's sides start. With none, they start on the flat part.
+            const float turnL = std::max(wide - (tip.x - left), 0.0f) / round;
+            const float turnR = std::max(wide - (right - tip.x), 0.0f) / round;
+            // Where a side starts, or further on in the direction the edge has there.
+            const auto side = [&](float way, float turn, float on) {
+                const float out = wide - turn * round + std::sin(turn) * round - std::cos(turn) * on;
+                return ImVec2(tip.x + way * out, middle + std::cos(turn) * round + std::sin(turn) * on);
+            };
+            const auto tail = [&] {
+                list->PathLineTo(side(1, turnR, 0));
+                list->PathBezierQuadraticCurveTo(side(1, turnR, wide * 0.6f), tip, 8);
+                list->PathBezierQuadraticCurveTo(side(-1, turnL, wide * 0.6f), side(-1, turnL, 0), 8);
+            };
+            const auto outline = [&] {
+                // The fill fans out from the first point. Straight over the tip, that reaches all of the shape.
+                list->PathLineTo(ImVec2(tip.x, from.y));
+                // The arcs stop just short of the points next to them. Two on one spot would leave a speck.
+                constexpr float Short = 0.04f;
+                list->PathArcTo(ImVec2(right, middle), round, Up + Short, Turn + Down - turnR - Short, 24);
+                tail();
+                list->PathArcTo(ImVec2(left, middle), round, Down + turnL + Short, Up - Short, 24);
+            };
+            outline();
+            list->PathFillConvex(WithAlpha(IM_COL32(10, 14, 22, 205), alpha));
+            outline();
+            list->PathStroke(WithAlpha(colour, alpha * 0.25f), ImDrawFlags_Closed | ImDrawFlags_StrokeInside, 1 * screen);
+
+            // The marker's colour comes up on the way to the tip.
+            const ImVec2 base(tip.x, to.y), full(tip.x, (tip.y + to.y) / 2);
+            const ImU32 solid = WithAlpha(colour, alpha);
+            const int first = list->VtxBuffer.Size;
+            list->PathLineTo(base);
+            tail();
+            list->PathFillConvex(solid);
+            tail();
+            list->PathStroke(solid, ImDrawFlags_StrokeInside, 1.6f * screen);
+            novus::GradientPaint(list, first, full, base, solid, WithAlpha(colour, 0));
+        }
 
         void DrawPins(ImDrawList* list, const std::vector<Placed>& placed, const ImVec2& display, float screen, const Style& style)
         {
@@ -114,6 +171,8 @@ namespace xt::markers
             const float reach = screen / style.size;
             const float nameSize = NameSize * screen * em, noteSize = NoteSize * screen * em;
             const float radius = PinRadius * screen, gap = 10 * screen, padX = 17 * screen, padY = 6 * screen;
+            const float tail = TailLength * screen, wide = TailWidth * screen;
+            const float noteLine = style.distance ? noteSize : 0;
 
             std::vector<Pin> pins;
             for (const auto& [marker, at] : placed)
@@ -124,7 +183,11 @@ namespace xt::markers
                 const float look = 1 - Smooth(LookInner, LookOuter, std::sqrt(x * x + y * y) / reach);
                 const Show show = marker->show.value_or(style.show);
                 const float near = style.shrink ? 1 - Smooth(OpenNear, ClosedFar, marker->distance) : 1.0f;
-                pins.push_back({marker, at, look, show == Show::Dot ? OnlyDot : std::max(look, near), show == Show::Full && !marker->label.empty()});
+                const bool named = show == Show::Full && !marker->label.empty() && bold && plain;
+                const ImVec2 name = named ? bold->CalcTextSizeA(nameSize, FLT_MAX, 0, marker->label.c_str()) : ImVec2();
+                // On one line it's still taller than the pin in its end.
+                const float half = named ? std::max((name.y + noteLine) / 2 + padY, radius + padY / 2) : radius + padY;
+                pins.push_back({marker, at, look, show == Show::Dot ? OnlyDot : std::max(look, near), named, name, half});
             }
 
             // What's looked at first, then the nearest, so those get their labels. Spent ones get what room is left.
@@ -133,28 +196,34 @@ namespace xt::markers
                     return b.marker->spent;
                 return a.look != b.look ? a.look > b.look : a.marker->distance < b.marker->distance;
             });
+            // Two boxes for each label, its pill and its tail, so what's beside the tail stays free.
             std::vector<ImVec4> taken;
+            const auto isFree = [&taken](const ImVec4& box) {
+                return std::none_of(taken.begin(), taken.end(), [&box](const ImVec4& other) {
+                    return box.x < other.z && box.z > other.x && box.y < other.w && box.w > other.y;
+                });
+            };
+            const auto isUnder = [&taken](const ImVec2& at) {
+                return std::any_of(taken.begin(), taken.end(), [&at](const ImVec4& box) {
+                    return at.x > box.x && at.x < box.z && at.y > box.y && at.y < box.w;
+                });
+            };
             for (auto& pin : pins)
             {
-                if (pin.open < 0.35f || !pin.named || !bold || !plain)
+                if (pin.open < 0.35f || !pin.named)
                     continue;
                 const auto note = style.distance ? std::format("{:.0f} m", pin.marker->distance) : std::string();
-                const ImVec2 name = bold->CalcTextSizeA(nameSize, FLT_MAX, 0, pin.marker->label.c_str());
-                const ImVec2 under = style.distance ? plain->CalcTextSizeA(noteSize, FLT_MAX, 0, note.c_str()) : ImVec2();
-                // On one line it's still taller than the pin in its end.
-                const float height = std::max(name.y + under.y + 2 * padY, 2 * radius + padY);
-                const float r = (DotRadius + (PinRadius - DotRadius) * pin.open) * screen;
-                const float middle = pin.at.y - PinLift * screen * pin.open - r;
-                const float width = height / 2 + radius + gap + padX + std::max(name.x, under.x);
+                const float under = style.distance ? plain->CalcTextSizeA(noteSize, FLT_MAX, 0, note.c_str()).x : 0;
+                const float width = pin.half + radius + gap + padX + std::max(pin.name.x, under);
+                const float bottom = pin.at.y - tail;
+                const ImVec4 pointer(pin.at.x - wide, bottom, pin.at.x + wide, pin.at.y);
                 // The pin sits in the round end. The label goes to its left when there's no room on the right.
                 ImVec4 box;
                 for (const bool left : {false, true})
                 {
-                    const float x = left ? pin.at.x + height / 2 - width : pin.at.x - height / 2;
-                    box = ImVec4(x, middle - height / 2, x + width, middle + height / 2);
-                    pin.labelled = box.x >= 0 && box.z <= display.x && std::none_of(taken.begin(), taken.end(), [&box](const ImVec4& other) {
-                        return box.x < other.z && box.z > other.x && box.y < other.w && box.w > other.y;
-                    });
+                    const float x = left ? pin.at.x + pin.half - width : pin.at.x - pin.half;
+                    box = ImVec4(x, bottom - 2 * pin.half, x + width, bottom);
+                    pin.labelled = box.x >= 0 && box.z <= display.x && isFree(box) && isFree(pointer);
                     pin.from = ImVec2(box.x, box.y);
                     pin.to = ImVec2(box.z, box.w);
                     pin.text = left ? box.x + padX : pin.at.x + radius + gap;
@@ -162,50 +231,49 @@ namespace xt::markers
                         break;
                 }
                 if (pin.labelled)
-                    taken.push_back(box);
+                    taken.insert(taken.end(), {box, pointer});
             }
 
             for (auto it = pins.rbegin(); it != pins.rend(); ++it)
             {
                 const Pin& pin = *it;
                 const Marker& marker = *pin.marker;
+                // One under a label would shine through the text.
+                if (!pin.labelled && isUnder(pin.at))
+                    continue;
                 // One with no room for its label stays small, so a crowd reads as dots around one pin. A near one keeps
                 // its pin.
-                const float open = pin.labelled || !pin.named ? pin.open
-                                                                        : std::min(pin.open, 0.3f + 0.7f * Smooth(0.8f, 1.0f, pin.open));
-                // A dot under a label would shine through the text.
-                const bool covered = !pin.labelled && std::any_of(taken.begin(), taken.end(), [&pin](const ImVec4& box) {
-                    return pin.at.x > box.x && pin.at.x < box.z && pin.at.y > box.y && pin.at.y < box.w;
-                });
-                if (covered)
-                    continue;
+                float open = pin.labelled || !pin.named ? pin.open
+                                                                  : std::min(pin.open, 0.3f + 0.7f * Smooth(0.8f, 1.0f, pin.open));
+                // A dot sits on the spot, and goes up over it as it opens. Under a label it stays down.
+                float rise = Smooth(OnlyDot, 0.4f, pin.open);
+                if (!pin.labelled && isUnder(ImVec2(pin.at.x, pin.at.y - (tail + pin.half) * rise)))
+                {
+                    open = std::min(open, OnlyDot);
+                    rise = 0;
+                }
+                const float r = (DotRadius + (PinRadius - DotRadius) * open) * screen;
+                const ImVec2 middle(pin.at.x, pin.at.y - std::lerp(r, tail + pin.half, rise));
                 const float alpha = style.opacity * (marker.spent ? 0.55f : 1.0f) * (0.7f + 0.3f * open);
                 const ImU32 colour = marker.spent ? Spent : marker.colour;
-                const float r = (DotRadius + (PinRadius - DotRadius) * open) * screen;
-                const ImVec2 middle(pin.at.x, pin.at.y - PinLift * screen * open - r);
 
+                // The pin's own glass goes as the pill comes up.
+                const float shown = pin.labelled ? alpha * Smooth(0.35f, 0.45f, pin.open) : 0;
+                const float round = r + std::min(padY, pin.half - radius) * rise;
+                DrawGlass(list, ImVec2(middle.x - round, middle.y - round), ImVec2(middle.x + round, middle.y + round), pin.at,
+                    colour, (alpha - shown) * rise, screen);
                 if (pin.labelled)
                 {
-                    const float shown = alpha * Smooth(0.35f, 0.45f, pin.open);
-                    const float round = (pin.to.y - pin.from.y) / 2;
-                    list->AddRectFilled(pin.from, pin.to, WithAlpha(IM_COL32(10, 14, 22, 205), shown), round);
-                    list->AddRect(pin.from, pin.to, WithAlpha(colour, shown * 0.25f), round, 0, 1 * screen);
-                    const float line = bold->CalcTextSizeA(nameSize, FLT_MAX, 0, marker.label.c_str()).y;
-                    const float top = style.distance ? padY : (pin.to.y - pin.from.y - line) / 2;
-                    const ImVec2 text(pin.text, pin.from.y + top);
+                    DrawGlass(list, pin.from, pin.to, pin.at, colour, shown, screen);
+                    const ImVec2 text(pin.text, (pin.from.y + pin.to.y - pin.name.y - noteLine) / 2);
                     list->AddText(bold, nameSize, text, WithAlpha(marker.spent ? Spent : NameColour, shown), marker.label.c_str());
                     if (style.distance)
-                        list->AddText(plain, noteSize, ImVec2(text.x, text.y + line), WithAlpha(colour, shown),
+                        list->AddText(plain, noteSize, ImVec2(text.x, text.y + pin.name.y), WithAlpha(colour, shown),
                             std::format("{:.0f} m", marker.distance).c_str());
                 }
 
                 for (int ring = 3; ring > 0; --ring)
                     list->AddCircleFilled(middle, r + static_cast<float>(ring) * 2 * screen, WithAlpha(colour, alpha * 0.07f));
-                if (open > 0.3f)
-                {
-                    const float half = r * 0.42f, base = middle.y + r * 0.88f;
-                    list->AddTriangleFilled(ImVec2(middle.x - half, base), ImVec2(middle.x + half, base), pin.at, WithAlpha(colour, alpha));
-                }
                 list->AddCircleFilled(middle, r, WithAlpha(IM_COL32(12, 17, 27, 240), alpha));
                 // A dot has no room for the glyph, so it's filled in the marker's colour.
                 list->AddCircleFilled(middle, r - 1 * screen, WithAlpha(colour, alpha * (1 - 0.86f * Smooth(0.2f, 0.6f, open))));
