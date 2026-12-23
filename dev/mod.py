@@ -29,16 +29,16 @@ class Mod:
         if not path.is_file():
             sys.exit(f"{path} is missing. dev/pack.py in xtkit says what goes in it.")
         values = tomllib.loads(path.read_text(encoding="utf-8"))
-        for key in ("name", "folder", "exe", "install"):
+        for key in ("name", "exe", "install"):
             if not isinstance(values.get(key), str) or not values[key]:
                 sys.exit(f"dev/mod.toml has no {key}.")
         return values
 
 
-def build(mod, preset, target=""):
+def build(mod, preset, target="", log=None):
     command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", KIT / "dev" / "build-mod.ps1",
                "-Root", mod.root, "-Preset", preset]
     if target:
         command += ["-Target", target]
-    if subprocess.run(command).returncode:
+    if subprocess.run(command, stdout=log, stderr=log).returncode:
         sys.exit("The build failed.")

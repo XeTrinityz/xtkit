@@ -6,10 +6,13 @@ Ultimate ASI Loader ships in the zip under the name the game loads. The PDB is k
 mods is in the mod's dev/mod.toml:
 
   name = "That Pacific Drive Mod"
-  folder = "PenDriverPro/Binaries/Win64"    where the game's exe is, inside the game's folder
+  folder = "PenDriverPro/Binaries/Win64"    where the game's exe is, inside the game's folder. Left out, the zip unpacks
+                                            beside the exe
   exe = "PenDriverPro-Win64-Shipping.exe"
   loader = "winmm.dll"                      what the loader is called, winmm.dll when left out
   install = '''...'''                       the install text, with {version} where the version goes
+
+Licences of anything else the mod is built with go in its assets/licenses, and the zip gets every .txt there.
 
 Needs pefile (pip install pefile) for the runtime check.
 """
@@ -132,7 +135,8 @@ def main():
     if stale:
         sys.exit(f"{stale[0]} is newer than the build. Run dev/build.ps1 -Preset release first.")
 
-    folder = release["folder"].strip("/") + "/"
+    folder = release.get("folder", "").strip("/")
+    folder = folder and folder + "/"
     winmm = release.get("loader", "winmm.dll")
     for named in (release["exe"], folder.strip("/").replace("/", "\\"), winmm):
         if named not in release["install"]:
@@ -155,6 +159,8 @@ def main():
         archive.writestr(f"{release['name']} - Install.txt", install.replace("\n", "\r\n"))
         archive.write(mod.root / "LICENSE", f"{licenses}/{mod.id}.txt")
         archive.write(xtkit / "LICENSE", f"{licenses}/xtkit.txt")
+        for own in sorted((mod.root / "assets" / "licenses").glob("*.txt")):
+            archive.write(own, f"{licenses}/{own.name}")
         archive.writestr(f"{licenses}/UltimateASILoader.txt", loader_licence)
         for font_licence in sorted((xtkit / "assets" / "fonts").glob("OFL-*.txt")):
             archive.write(font_licence, f"{licenses}/{font_licence.name}")
