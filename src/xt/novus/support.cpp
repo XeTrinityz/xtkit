@@ -6,7 +6,12 @@
 #include <fstream>
 #include <sstream>
 
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_SIZES_H
 #include <imgui.h>
+#include <imgui_freetype.h>
+#include <imgui_internal.h>
 
 #include "xt/core/paths.h"
 
@@ -80,6 +85,25 @@ namespace xt::novus
             return value > 0.8f && value < 2.5f ? value : 1.0f;
         }
 
+        // ImGui's FreeType loader knows the size it used last by its address, and ImGui moves its sizes when an old one is
+        // cleaned up. A letter could then be drawn at a size that's gone, which leaves it blank for good. So the right
+        // size is put on before every letter.
+        const ImFontLoader* Loader()
+        {
+            static const ImFontLoader loader = [] {
+                ImFontLoader ours = *ImGuiFreeType::GetFontLoader();
+                ours.FontBakedLoadGlyph = [](ImFontAtlas* atlas, ImFontConfig* source, ImFontBaked* baked, void* data, int glyph,
+                                              ImFontGlyph* out, float* advance) {
+                    // The loader's own data for a size is the FT_Size and nothing else.
+                    FT_Activate_Size(*static_cast<FT_Size*>(data));
+                    return ImGuiFreeType::GetFontLoader()->FontBakedLoadGlyph(atlas, source, baked, data, glyph, out, advance);
+                };
+                return ours;
+            }();
+            IM_ASSERT(loader.FontBakedSrcLoaderDataSize == sizeof(FT_Size));
+            return &loader;
+        }
+
         ImFont* Add(const unsigned char* data, std::size_t size, const char* name)
         {
             ImFontConfig config;
@@ -143,6 +167,7 @@ namespace xt::novus
 
     void render::Fonts::Load()
     {
+        ImGui::GetIO().Fonts->SetFontLoader(Loader());
         emScales[0] = ReadEmScale(NovusBodyRegular, NovusBodyRegular_size);
         emScales[1] = ReadEmScale(NovusDisplayRegular, NovusDisplayRegular_size);
         faces[0][0] = Add(NovusBodyRegular, NovusBodyRegular_size, "Manrope Regular");

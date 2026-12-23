@@ -23,4 +23,7 @@ namespace offline
     std::span<const Scene> MenuScenes();
     std::span<const Scene> PadScenes();
     std::span<const Scene> ToastScenes();
+
+    // Not a scene. Times frames and prints them, for xtoffline --bench.
+    void Bench();
 }

@@ -11,6 +11,7 @@
 
 #include "xt/features/catalog.h"
 #include "xt/novus/look.h"
+#include "xt/novus/mesh.h"
 #include "xt/novus/support.h"
 #include "xt/novus/widgets/widgets.h"
 
@@ -107,6 +108,8 @@ namespace xt::markers
             bool labelled = false;
             ImVec2 from, to;
             float text = 0;
+            // How far it is, as its label says it.
+            char note[48] = "";
         };
 
         // The dark glass behind a pin, a circle or a pill drawn out to a point at the tip. It's see-through, so a pointer of
@@ -115,6 +118,11 @@ namespace xt::markers
             float screen)
         {
             if (alpha <= 0)
+                return;
+            novus::mesh::Key key(list, novus::mesh::kGlass);
+            key << from << to << tip << colour << alpha << screen;
+            const novus::mesh::Kept kept(list, key);
+            if (kept)
                 return;
             constexpr float Down = 1.5707963f, Up = Down * 3, Turn = Down * 4;
             const float round = (to.y - from.y) / 2, middle = from.y + round;
@@ -142,9 +150,9 @@ namespace xt::markers
                 tail();
                 list->PathArcTo(ImVec2(left, middle), round, Down + turnL + Short, Up - Short, 24);
             };
+            // One set of points makes the fill and the line around it.
             outline();
-            list->PathFillConvex(WithAlpha(IM_COL32(10, 14, 22, 205), alpha));
-            outline();
+            list->AddConvexPolyFilled(list->_Path.Data, list->_Path.Size, WithAlpha(IM_COL32(10, 14, 22, 205), alpha));
             list->PathStroke(WithAlpha(colour, alpha * 0.25f), ImDrawFlags_Closed | ImDrawFlags_StrokeInside, 1 * screen);
 
             // The marker's colour comes up on the way to the tip.
@@ -153,9 +161,10 @@ namespace xt::markers
             const int first = list->VtxBuffer.Size;
             list->PathLineTo(base);
             tail();
-            list->PathFillConvex(solid);
-            tail();
-            list->PathStroke(solid, ImDrawFlags_StrokeInside, 1.6f * screen);
+            list->AddConvexPolyFilled(list->_Path.Data, list->_Path.Size, solid);
+            // The line is the tail alone, without the point the fill starts from.
+            list->AddPolyline(list->_Path.Data + 1, list->_Path.Size - 1, solid, ImDrawFlags_StrokeInside, 1.6f * screen);
+            list->PathClear();
             novus::GradientPaint(list, first, full, base, solid, WithAlpha(colour, 0));
         }
 
@@ -175,6 +184,7 @@ namespace xt::markers
             const float noteLine = style.distance ? noteSize : 0;
 
             std::vector<Pin> pins;
+            pins.reserve(placed.size());
             for (const auto& [marker, at] : placed)
             {
                 if (marker->glyph.empty())
@@ -198,6 +208,7 @@ namespace xt::markers
             });
             // Two boxes for each label, its pill and its tail, so what's beside the tail stays free.
             std::vector<ImVec4> taken;
+            taken.reserve(pins.size() * 2);
             const auto isFree = [&taken](const ImVec4& box) {
                 return std::none_of(taken.begin(), taken.end(), [&box](const ImVec4& other) {
                     return box.x < other.z && box.z > other.x && box.y < other.w && box.w > other.y;
@@ -212,8 +223,9 @@ namespace xt::markers
             {
                 if (pin.open < 0.35f || !pin.named)
                     continue;
-                const auto note = style.distance ? std::format("{:.0f} m", pin.marker->distance) : std::string();
-                const float under = style.distance ? plain->CalcTextSizeA(noteSize, FLT_MAX, 0, note.c_str()).x : 0;
+                if (style.distance)
+                    *std::format_to_n(pin.note, sizeof(pin.note) - 1, "{:.0f} m", pin.marker->distance).out = 0;
+                const float under = style.distance ? plain->CalcTextSizeA(noteSize, FLT_MAX, 0, pin.note).x : 0;
                 const float width = pin.half + radius + gap + padX + std::max(pin.name.x, under);
                 const float bottom = pin.at.y - tail;
                 const ImVec4 pointer(pin.at.x - wide, bottom, pin.at.x + wide, pin.at.y);
@@ -268,16 +280,20 @@ namespace xt::markers
                     const ImVec2 text(pin.text, (pin.from.y + pin.to.y - pin.name.y - noteLine) / 2);
                     list->AddText(bold, nameSize, text, WithAlpha(marker.spent ? Spent : NameColour, shown), marker.label.c_str());
                     if (style.distance)
-                        list->AddText(plain, noteSize, ImVec2(text.x, text.y + pin.name.y), WithAlpha(colour, shown),
-                            std::format("{:.0f} m", marker.distance).c_str());
+                        list->AddText(plain, noteSize, ImVec2(text.x, text.y + pin.name.y), WithAlpha(colour, shown), pin.note);
                 }
 
-                for (int ring = 3; ring > 0; --ring)
-                    list->AddCircleFilled(middle, r + static_cast<float>(ring) * 2 * screen, WithAlpha(colour, alpha * 0.07f));
-                list->AddCircleFilled(middle, r, WithAlpha(IM_COL32(12, 17, 27, 240), alpha));
-                // A dot has no room for the glyph, so it's filled in the marker's colour.
-                list->AddCircleFilled(middle, r - 1 * screen, WithAlpha(colour, alpha * (1 - 0.86f * Smooth(0.2f, 0.6f, open))));
-                list->AddCircle(middle, r, WithAlpha(colour, alpha), 0, 1.6f * screen);
+                novus::mesh::Key key(list, novus::mesh::kPin);
+                key << middle << r << screen << colour << alpha << open;
+                if (const novus::mesh::Kept kept(list, key); !kept)
+                {
+                    for (int ring = 3; ring > 0; --ring)
+                        list->AddCircleFilled(middle, r + static_cast<float>(ring) * 2 * screen, WithAlpha(colour, alpha * 0.07f));
+                    list->AddCircleFilled(middle, r, WithAlpha(IM_COL32(12, 17, 27, 240), alpha));
+                    // A dot has no room for the glyph, so it's filled in the marker's colour.
+                    list->AddCircleFilled(middle, r - 1 * screen, WithAlpha(colour, alpha * (1 - 0.86f * Smooth(0.2f, 0.6f, open))));
+                    list->AddCircle(middle, r, WithAlpha(colour, alpha), 0, 1.6f * screen);
+                }
                 if (const float glyph = Smooth(0.35f, 0.65f, open); glyph > 0)
                     novus::DrawIconCentred(list, novus::look::Glyph(marker.glyph), middle, r * 1.15f, WithAlpha(colour, alpha * glyph));
                 if (marker.bar >= 0 && marker.bar < 0.999f && open > 0.3f)
@@ -358,6 +374,10 @@ namespace xt::markers
         if (!projector || kinds.empty())
             return;
         std::vector<Placed> placed;
+        size_t most = 0;
+        for (const auto& [kind, markers] : kinds)
+            most += markers.size();
+        placed.reserve(most);
         for (const auto& [kind, markers] : kinds)
             for (const auto& marker : markers)
                 if (float x = 0, y = 0; projector(marker.position, x, y))

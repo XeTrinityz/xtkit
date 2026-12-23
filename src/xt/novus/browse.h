@@ -30,11 +30,9 @@ namespace xt::novus
     // the search over it.
     void DrawBrowser(Browser& browser, ImVec2 size, float paneW, ButtonDrawer button, const CellDrawer& cells);
 
-    // What a browser has in the page head, beside the search: its buttons for the whole list, then the sort and the view.
-    // They're there with nothing picked and with an empty list. In less room the sort is only its arrow, and then the
-    // buttons go behind one. A list whose column names sort by everything has no sort here, so it takes the page's width
-    // and the pane's, the same as DrawBrowser gets.
-    [[nodiscard]] float BrowserHeadWidth(const Browser& browser, float room, float pageW, float paneW);
+    // What a browser has in the page head, beside the search: its buttons for the whole list, then the view. They're there
+    // with nothing picked and with an empty list. In less room the buttons go behind one.
+    [[nodiscard]] float BrowserHeadWidth(const Browser& browser, float room);
     // Render thread, from the cursor. Give it the room the width was asked with.
-    void DrawBrowserHead(Browser& browser, float room, float pageW, float paneW, ButtonDrawer button);
+    void DrawBrowserHead(Browser& browser, float room, ButtonDrawer button);
 }

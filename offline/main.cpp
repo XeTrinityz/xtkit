@@ -42,6 +42,7 @@ namespace
         std::printf("xtoffline SCENE [options]\n"
                     "  --list                 every scene's name\n"
                     "  --serve                the sandbox's pages on the pipe, for dev/remote.py, until it's stopped\n"
+                    "  --bench                what a frame costs in each layout, with the sandbox's pages\n"
                     "  --out DIR              where the pictures go, runs/<scene> beside the exe by default\n"
                     "  --backdrop day|night   what's behind the menu, plain grey by default\n");
         return 2;
@@ -111,6 +112,18 @@ int main(int argc, char** argv)
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         const auto scenes = offline::MenuScenes();
         Play({"serve", scenes.front().pages, &Serve}, xt::paths::ExeDir() / "runs" / "serve", {});
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--bench")
+    {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        Play({"bench", +[] {
+                  offline::stage::open = false;
+                  offline::MarkerScenes().front().pages();
+                  offline::MenuScenes().front().pages();
+              },
+                 &offline::Bench},
+            xt::paths::ExeDir() / "runs" / "bench", {});
         return 0;
     }
     std::string name;

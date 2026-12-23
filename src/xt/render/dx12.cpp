@@ -1,8 +1,12 @@
 #include "xt/render/dx.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
+#include <cstring>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 
 #include <d3d12.h>
@@ -23,6 +27,10 @@ namespace xt::render
         constexpr int ExecuteCommandListsIndex = 10;
         constexpr UINT MaxBuffers = DXGI_MAX_SWAP_CHAIN_BUFFERS;
         constexpr UINT SrvCount = 64;
+        constexpr int BandRows = 64;
+        constexpr UINT64 NoBlank = ~UINT64{0};
+        // A row of the browser's pictures fits, so the usual ones are all this size and get used again.
+        constexpr UINT64 UsualStaging = 1u << 20;
 
         ExecuteCommandListsFn originalExecute = nullptr;
         std::atomic<ID3D12CommandQueue*> gameQueue = nullptr;
@@ -159,6 +167,7 @@ namespace xt::render
                 {
                     log::Info("render d3d12 format changed");
                     WaitIdle();
+                    DropTextures();
                     ImGui_ImplDX12_Shutdown();
                     imguiReady = false;
                 }
@@ -210,15 +219,28 @@ namespace xt::render
                 list->Reset(frame.allocator, nullptr);
 
                 list->SetDescriptorHeaps(1, &srvHeap);
-                if (space == hdr::Space::Sdr)
+                // A frame with a texture that couldn't be brought up to date isn't drawn. ImGui's backend would try the
+                // upload itself, and it can't on a texture it didn't make.
+                bool alive = true;
+                if (!UpdateTextures())
+                {
+                    alive = Alive();
+                    if (alive && !uploadFailed)
+                        log::Error("render d3d12 couldn't upload a texture, the menu isn't drawn until it can");
+                    uploadFailed = true;
+                }
+                else if (space == hdr::Space::Sdr)
                 {
                     Turn(target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
                     list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
                     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), list);
+                    Turn(target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
                 }
                 else
+                {
                     DrawHdr(target, rtv);
-                Turn(target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+                    Turn(target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
+                }
                 list->Close();
 
                 ID3D12CommandList* lists[] = {list};
@@ -228,7 +250,7 @@ namespace xt::render
 
                 // The swap chain owns the buffer. The submitted work doesn't need our reference.
                 target->Release();
-                return true;
+                return alive;
             }
 
             void BeforeResize() override
@@ -240,6 +262,7 @@ namespace xt::render
             {
                 wantedDevice = nullptr;
                 WaitIdle();
+                DropTextures();
                 if (imguiReady)
                     ImGui_ImplDX12_Shutdown();
                 imguiReady = false;
@@ -276,6 +299,255 @@ namespace xt::render
                 barrier.Transition.StateBefore = from;
                 barrier.Transition.StateAfter = to;
                 list->ResourceBarrier(1, &barrier);
+            }
+
+            // ImGui's textures, like the font atlas and the browser's pictures, are kept here and not by ImGui's backend.
+            // That one waits for the GPU each time a texture changes, which holds the game up for a frame or more
+            // whenever new letters or pictures come on screen. Here the copy goes on the frame's own list, ahead of what
+            // draws with it, and nothing waits. False when one couldn't be brought up to date.
+            bool UpdateTextures()
+            {
+                const UINT64 done = fence->GetCompletedValue();
+                std::erase_if(retired, [&](Retired& each) {
+                    if (each.after > done)
+                        return false;
+                    each.resource->Release();
+                    return true;
+                });
+                // A big one was for a whole texture with a lot in it, which is rare, so it isn't kept.
+                std::erase_if(staged, [&](Staging& each) {
+                    if (each.busyUntil > done || each.size <= UsualStaging)
+                        return false;
+                    each.buffer->Release();
+                    return true;
+                });
+                bool ok = true;
+                for (ImTextureData* texture : ImGui::GetPlatformIO().Textures)
+                {
+                    if (texture->Status == ImTextureStatus_WantCreate || texture->Status == ImTextureStatus_WantUpdates)
+                        ok = Upload(texture, done) && ok;
+                    else if (texture->Status == ImTextureStatus_WantDestroy)
+                        DropTexture(texture);
+                }
+                return ok;
+            }
+
+            static UINT PitchOf(int width)
+            {
+                return (static_cast<UINT>(width) * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
+                       ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+            }
+            static UINT64 PlacedSize(int width, int rows)
+            {
+                const UINT64 size = static_cast<UINT64>(PitchOf(width)) * static_cast<UINT64>(rows);
+                return (size + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) & ~UINT64{D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1};
+            }
+            static bool Blank(const unsigned char* at, size_t count)
+            {
+                // Zero first, and every byte the same as the one before it.
+                return !at[0] && !std::memcmp(at, at + 1, count - 1);
+            }
+
+            bool Upload(ImTextureData* texture, UINT64 done)
+            {
+                if (texture->Format != ImTextureFormat_RGBA32)
+                    return false;
+                const int width = texture->Width;
+                const int height = texture->Height;
+                auto found = textures.find(texture);
+                // Another texture where one used to be, which went without being asked to. Its copies wouldn't fit.
+                if (found != textures.end() && (found->second.width != width || found->second.height != height))
+                {
+                    Retire(found->second);
+                    textures.erase(found);
+                    found = textures.end();
+                }
+                const bool fresh = found == textures.end();
+
+                // What to copy, and where each piece sits in the buffer it goes through.
+                pieces.clear();
+                UINT64 size = 0;
+                UINT64 blankAt = NoBlank;
+                const auto add = [&](const ImTextureRect& rect) {
+                    if (!rect.w || !rect.h)
+                        return;
+                    pieces.push_back({rect, size, false});
+                    size += PlacedSize(rect.w, rect.h);
+                };
+                if (fresh || texture->Status == ImTextureStatus_WantCreate)
+                {
+                    // A new one takes all of its pixels, which also clears it. Empty bands all come from one band of
+                    // zeroes, so a big page that's mostly empty doesn't need a buffer of its own size.
+                    for (int y = 0; y < height; y += BandRows)
+                    {
+                        const int rows = std::min(BandRows, height - y);
+                        const ImTextureRect band{0, static_cast<unsigned short>(y), static_cast<unsigned short>(width),
+                            static_cast<unsigned short>(rows)};
+                        if (!Blank(static_cast<const unsigned char*>(texture->GetPixelsAt(0, y)),
+                                static_cast<size_t>(width) * 4 * static_cast<size_t>(rows)))
+                        {
+                            add(band);
+                            continue;
+                        }
+                        if (blankAt == NoBlank)
+                        {
+                            blankAt = size;
+                            size += PlacedSize(width, BandRows);
+                        }
+                        pieces.push_back({band, blankAt, true});
+                    }
+                }
+                else
+                    add(texture->UpdateRect);
+                if (pieces.empty())
+                {
+                    texture->SetStatus(ImTextureStatus_OK);
+                    return true;
+                }
+                Staging* through = Stage(size, done);
+                if (!through)
+                    return false;
+
+                if (fresh)
+                {
+                    Texture kept;
+                    kept.width = width;
+                    kept.height = height;
+                    D3D12_HEAP_PROPERTIES heap{};
+                    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+                    D3D12_RESOURCE_DESC desc{};
+                    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+                    desc.Width = static_cast<UINT64>(width);
+                    desc.Height = static_cast<UINT>(height);
+                    desc.DepthOrArraySize = 1;
+                    desc.MipLevels = 1;
+                    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                    desc.SampleDesc.Count = 1;
+                    if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                            nullptr, IID_PPV_ARGS(&kept.resource))))
+                        return false;
+                    AllocSrv(&kept.srv.cpu, &kept.srv.gpu);
+                    if (!kept.srv.cpu.ptr)
+                    {
+                        kept.resource->Release();
+                        return false;
+                    }
+                    device->CreateShaderResourceView(kept.resource, nullptr, kept.srv.cpu);
+                    found = textures.emplace(texture, kept).first;
+                }
+
+                if (blankAt != NoBlank)
+                    std::memset(through->mapped + blankAt, 0, static_cast<size_t>(PlacedSize(width, BandRows)));
+                for (const Piece& piece : pieces)
+                {
+                    if (piece.blank)
+                        continue;
+                    const UINT pitch = PitchOf(piece.rect.w);
+                    for (int row = 0; row < piece.rect.h; ++row)
+                        std::memcpy(through->mapped + piece.at + static_cast<size_t>(row) * pitch,
+                            texture->GetPixelsAt(piece.rect.x, piece.rect.y + row), static_cast<size_t>(piece.rect.w) * 4);
+                }
+                // The frame this list is for. The buffer is free again once the GPU is past it.
+                through->busyUntil = fenceCounter + 1;
+
+                ID3D12Resource* resource = found->second.resource;
+                if (!fresh)
+                    Turn(resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+                D3D12_TEXTURE_COPY_LOCATION from{};
+                from.pResource = through->buffer;
+                from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                D3D12_TEXTURE_COPY_LOCATION to{};
+                to.pResource = resource;
+                to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                for (const Piece& piece : pieces)
+                {
+                    from.PlacedFootprint.Offset = piece.at;
+                    from.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, piece.rect.w, piece.rect.h, 1,
+                        PitchOf(piece.rect.w)};
+                    list->CopyTextureRegion(&to, piece.rect.x, piece.rect.y, 0, &from, nullptr);
+                }
+                Turn(resource, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+
+                texture->SetTexID(static_cast<ImTextureID>(found->second.srv.gpu.ptr));
+                texture->SetStatus(ImTextureStatus_OK);
+                return true;
+            }
+
+            // A mapped buffer the GPU isn't reading, to copy pixels through. Null when one can't be made.
+            struct Staging;
+            Staging* Stage(UINT64 size, UINT64 done)
+            {
+                for (Staging& each : staged)
+                    if (each.busyUntil <= done && each.size >= size)
+                        return &each;
+
+                Staging next;
+                next.size = std::max(std::bit_ceil(size), UsualStaging);
+                D3D12_HEAP_PROPERTIES heap{};
+                heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+                D3D12_RESOURCE_DESC desc{};
+                desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                desc.Width = next.size;
+                desc.Height = 1;
+                desc.DepthOrArraySize = 1;
+                desc.MipLevels = 1;
+                desc.SampleDesc.Count = 1;
+                desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                        nullptr, IID_PPV_ARGS(&next.buffer))))
+                    return nullptr;
+                void* mapped = nullptr;
+                const D3D12_RANGE unread{};
+                if (FAILED(next.buffer->Map(0, &unread, &mapped)))
+                {
+                    next.buffer->Release();
+                    return nullptr;
+                }
+                next.mapped = static_cast<unsigned char*>(mapped);
+                return &staged.emplace_back(next);
+            }
+
+            // The GPU may still draw the last frame with it, so it's let go once that frame is done.
+            struct Texture;
+            void Retire(const Texture& kept)
+            {
+                retired.push_back({kept.resource, fenceCounter + 1});
+                FreeSrv(kept.srv.cpu);
+            }
+
+            void DropTexture(ImTextureData* texture)
+            {
+                if (const auto found = textures.find(texture); found != textures.end())
+                {
+                    Retire(found->second);
+                    textures.erase(found);
+                }
+                texture->SetTexID(ImTextureID_Invalid);
+                texture->SetStatus(ImTextureStatus_Destroyed);
+            }
+
+            // Every texture at once, with the GPU idle. ImGui asks for each again on the next device.
+            void DropTextures()
+            {
+                if (ImGui::GetCurrentContext())
+                    for (ImTextureData* texture : ImGui::GetPlatformIO().Textures)
+                        if (textures.contains(texture))
+                        {
+                            texture->SetTexID(ImTextureID_Invalid);
+                            texture->SetStatus(ImTextureStatus_Destroyed);
+                        }
+                for (auto& [texture, kept] : textures)
+                {
+                    kept.resource->Release();
+                    FreeSrv(kept.srv.cpu);
+                }
+                textures.clear();
+                for (Staging& each : staged)
+                    each.buffer->Release();
+                staged.clear();
+                for (Retired& each : retired)
+                    each.resource->Release();
+                retired.clear();
             }
 
             // Only with the GPU past every frame that drew with them.
@@ -561,6 +833,38 @@ namespace xt::render
                 D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
                 D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
             };
+            struct Texture
+            {
+                ID3D12Resource* resource = nullptr;
+                Srv srv;
+                int width = 0;
+                int height = 0;
+            };
+            std::unordered_map<const ImTextureData*, Texture> textures;
+            struct Staging
+            {
+                ID3D12Resource* buffer = nullptr;
+                unsigned char* mapped = nullptr;
+                UINT64 size = 0;
+                // The last frame that copies out of it.
+                UINT64 busyUntil = 0;
+            };
+            std::vector<Staging> staged;
+            struct Piece
+            {
+                ImTextureRect rect;
+                // Where its pixels start in the buffer.
+                UINT64 at = 0;
+                bool blank = false;
+            };
+            std::vector<Piece> pieces;
+            struct Retired
+            {
+                ID3D12Resource* resource;
+                UINT64 after;
+            };
+            std::vector<Retired> retired;
+            bool uploadFailed = false;
             hdr::Space space = hdr::Space::Sdr;
             bool hdrFailed = false;
             // The menu alone, and the game's picture under it. One of each, since our work runs in order on one queue.

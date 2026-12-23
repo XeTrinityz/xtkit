@@ -15,6 +15,7 @@
 #include "xt/novus/notify.h"
 #include "xt/novus/pad.h"
 #include "xt/novus/shell.h"
+#include "xt/novus/support.h"
 #include "xt/novus/theme.h"
 #include "xt/novus/widgets/widgets.h"
 #include "xt/toast.h"
@@ -367,6 +368,35 @@ namespace offline
             Shot("narrow");
         }
 
+        // ImGui moves the sizes still in use together when an old one goes, and the letters loaded after that have to
+        // come out at their own size.
+        void TextSizes()
+        {
+            stage::open = false;
+            Steps(2);
+            ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+            ImFont* font = xt::novus::render::Fonts::At(0, xt::novus::render::Weight::Medium, xt::novus::render::Face::Display);
+            // The bigger size has to be the one that was there first.
+            eachFrame = [&] {
+                ImFontBaked* old = font->GetFontBaked(40, 1);
+                font->GetFontBaked(20, 1)->FindGlyph('e');
+                old->FindGlyph('x');
+                ImFontAtlasBakedDiscard(atlas, font, old);
+            };
+            Steps(1);
+            eachFrame = [&] {
+                for (const char letter : std::string("Wapons"))
+                {
+                    const ImFontGlyph* glyph = font->GetFontBaked(20, 1)->FindGlyph(static_cast<ImWchar>(letter));
+                    const float height = glyph->Y1 - glyph->Y0;
+                    Check(glyph->Codepoint == static_cast<unsigned>(letter) && glyph->Visible && height > 6 && height < 20,
+                        std::string("a letter loaded after an old size went shows: ") + letter);
+                }
+            };
+            Steps(1);
+            eachFrame = nullptr;
+        }
+
         constexpr Scene scenes[] = {
             {"pages", &SandboxPages, &Pages},
             {"layouts", &SandboxPages, &Layouts},
@@ -375,6 +405,7 @@ namespace offline
             {"mouse", &SandboxPages, &Mouse},
             {"desk-screens", &SandboxPages, &DeskScreens},
             {"two-up", &SandboxPages, &TwoUp},
+            {"text-sizes", &SandboxPages, &TextSizes},
         };
     }
 

@@ -13,6 +13,7 @@
 #include "xt/novus/support.h"
 #include "xt/novus/anim.h"
 #include "xt/novus/color.h"
+#include "xt/novus/mesh.h"
 #include "xt/novus/theme.h"
 #include "xt/novus/widgets/widgets.h"
 
@@ -551,8 +552,10 @@ void FadeOut(ImDrawList* dl, int firstVertex, ImVec2 from, ImVec2 to) {
 
     for (int i = firstVertex; i < dl->VtxBuffer.Size; ++i) {
         ImDrawVert& v = dl->VtxBuffer[i];
-        const float t = std::clamp(
-            ((v.pos.x - from.x) * axis.x + (v.pos.y - from.y) * axis.y) / lenSq, 0.f, 1.f);
+        const float along = (v.pos.x - from.x) * axis.x + (v.pos.y - from.y) * axis.y;
+        // Before the fade starts, where a vertex keeps all of its alpha.
+        if (along <= 0.f) continue;
+        const float t = std::clamp(along / lenSq, 0.f, 1.f);
         v.col = Col::Alpha(v.col, 1.f - t);
     }
 }
@@ -607,8 +610,17 @@ void FadeBelow(ImDrawList* dl, float from, float to) {
     for (ImDrawCmd& cmd : dl->CmdBuffer) {
         const int first = static_cast<int>(cmd.IdxOffset);
         const int start = dl->IdxBuffer.Size;
-        for (int i = first; i + 2 < first + static_cast<int>(cmd.ElemCount); i += 3)
+        for (int i = first; i + 2 < first + static_cast<int>(cmd.ElemCount); i += 3) {
+            // Most triangles are clear of both lines and stay as they are.
+            const auto y = [&](int corner) { return dl->VtxBuffer.Data[cmd.VtxOffset + whole.Data[i + corner]].pos.y; };
+            const float low = std::min(std::min(y(0), y(1)), y(2)), high = std::max(std::max(y(0), y(1)), y(2));
+            if ((low > from - 0.01f || high < from + 0.01f) && (low > to - 0.01f || high < to + 0.01f)) {
+                dl->IdxBuffer.resize(dl->IdxBuffer.Size + 3);
+                std::memcpy(dl->IdxBuffer.Data + dl->IdxBuffer.Size - 3, whole.Data + i, 3 * sizeof(ImDrawIdx));
+                continue;
+            }
             CutTriangle(dl, cmd.VtxOffset, whole[i], whole[i + 1], whole[i + 2], ys, 2);
+        }
         cmd.IdxOffset = static_cast<unsigned>(start);
         cmd.ElemCount = static_cast<unsigned>(dl->IdxBuffer.Size - start);
     }
@@ -723,6 +735,12 @@ void RadialGradientRect(ImDrawList* dl, ImVec2 min, ImVec2 max, ImVec2 centre, I
     const float w = max.x - min.x;
     const float h = max.y - min.y;
     if (w <= 1.f || h <= 1.f) return;
+
+    mesh::Key key(dl, mesh::kRadial);
+    key << min << max << centre << radii << rounding;
+    for (int i = 0; i < stopCount; ++i) key << stops[i].at << stops[i].col;
+    const mesh::Kept kept(dl, key);
+    if (kept) return;
 
     const float r = std::clamp(rounding, 0.f, std::min(w, h) * 0.5f);
 

@@ -10,6 +10,7 @@
 
 #include "xt/novus/color.h"
 #include "xt/novus/icons.h"
+#include "xt/novus/mesh.h"
 #include "xt/novus/stroke.h"
 #include "xt/novus/widgets/widgets.h"
 
@@ -1794,7 +1795,9 @@ void DrawIcon(ImDrawList* dl, Icon icon, ImVec2 pos, float size, ImU32 col, floa
     // Never below a pixel, or the stroke draws as a faint smear.
     p.stroke = std::max(1.f, size * 0.083f * weight);
 
-    Body(icon, p);
+    mesh::Key key(dl, mesh::kGlyph);
+    key << static_cast<int>(icon) << pos << size << col << p.stroke;
+    if (const mesh::Kept kept(dl, key); !kept) Body(icon, p);
 }
 
 void DrawIconCentred(ImDrawList* dl, Icon icon, ImVec2 centre, float size, ImU32 col,

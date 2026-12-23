@@ -43,6 +43,7 @@ namespace xt::novus
         constexpr float StripHeight = 44.0f;
         constexpr float ColumnWidth = 84.0f;
         constexpr float HeadHeight = 24.0f;
+        constexpr float HeadLeast = 56.0f;
         // The grid and list switch.
         constexpr float ViewSwitch = 70.0f;
         // What a list row keeps for the name and for the detail before it shows a number.
@@ -491,8 +492,9 @@ namespace xt::novus
             return ColumnsIn(browser, ListWidth(pageW, paneW) - Px(ScrollLane) - NameLeft(Textured(browser)) - T().space.md);
         }
 
-        // The names over the numbers. A press sorts by one, and another turns the order around. In a list with sections a
-        // third goes back to them.
+        // The name and every column, as the browser's sort. A press sorts by one, and another turns the order around. In a
+        // list with sections a third goes back to them. The columns the list shows are named over their numbers. The rest
+        // follow the name, and in the grid that's all of them.
         void DrawHead(Browser& browser, const std::vector<int>& columns, float width)
         {
             const Theme& t = T();
@@ -501,9 +503,8 @@ namespace xt::novus
             const float midY = origin.y + height * 0.5f;
             const float arrow = t.type.micro * 1.1f;
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            const auto title = [&](int by, const std::string& text, float left, float right) {
+            const auto title = [&](int by, const std::string& text, float left, float right, bool number) {
                 const panels::IdScope scope(by);
-                const bool number = by > 0;
                 // The text keeps clear of the focus ring. A number's name only needs that at its right end.
                 const float from = number ? left : left - t.space.sm;
                 const Pressed hit = Hit("##head", ImVec2(from, origin.y), ImVec2(right + t.space.sm - from, height));
@@ -531,11 +532,23 @@ namespace xt::novus
             float right = origin.x + width - t.space.md;
             for (size_t i = columns.size(); i-- > 0;)
             {
-                title(columns[i] + 1, browser.columns[static_cast<size_t>(columns[i])].name, right - Px(ColumnWidth) + t.space.sm, right);
+                title(columns[i] + 1, browser.columns[static_cast<size_t>(columns[i])].name, right - Px(ColumnWidth) + t.space.sm, right,
+                    true);
                 right -= Px(ColumnWidth);
             }
             // Over the pictures, where the rows start.
-            title(0, "Name", origin.x + t.space.sm, origin.x + t.space.sm + Px(NameRoom) * 0.5f);
+            float left = origin.x + t.space.sm;
+            const auto follow = [&](int by, const std::string& text) {
+                // With room for the arrow, so the next name stays put when this one gets it.
+                const float used = MeasureText(t.type.micro, text.c_str(), nullptr, TextWeight::Semibold).x + t.space.xs + arrow;
+                const float end = std::min(left + std::max(used, Px(HeadLeast)), right);
+                title(by, text, left, end, false);
+                left = end + t.space.lg;
+            };
+            follow(0, "Name");
+            for (int i = 0; i < static_cast<int>(browser.columns.size()); ++i)
+                if (std::ranges::find(columns, i) == columns.end())
+                    follow(i + 1, browser.columns[static_cast<size_t>(i)].name);
             ImGui::SetCursorScreenPos(origin);
             ImGui::Dummy(ImVec2(width, height));
         }
@@ -1652,38 +1665,21 @@ namespace xt::novus
             return ButtonWidth("Actions", ButtonStyle::Subtle, true);
         }
 
-        // What the page head has room for: the whole-list buttons side by side or behind one, and the sort with its name or
-        // only its arrow. The sort gives way first, since its list says it too. It has no width when the column names over
-        // the list sort by all there is.
+        // What the page head has room for: the whole-list buttons side by side or behind one.
         struct HeadPlan
         {
             bool menu = false;
             float extras = 0.0f;
-            float sort = 0.0f;
             float width = 0.0f;
         };
 
-        HeadPlan PlanHead(const Browser& browser, float room, float pageW, float paneW)
+        HeadPlan PlanHead(const Browser& browser, float room)
         {
-            const Theme& t = T();
-            const float side = FieldHeight();
-            const size_t columns = ColumnsOn(browser, pageW, paneW).size();
-            const bool sorts = columns == 0 || columns < browser.columns.size();
-            // As wide as its longest name, so it doesn't move when another is picked.
-            float named = DropdownFieldWidth(browser.Grouped() ? "Section" : "Name", true);
-            for (const browse::Column& column : browser.columns)
-                named = std::max(named, DropdownFieldWidth(column.name.c_str(), true));
-            HeadPlan plan;
-            for (const bool menu : {false, true})
-                for (const float sort : {sorts ? named : 0.0f, sorts ? side : 0.0f})
-                {
-                    plan = {menu, browser.extras.empty() ? 0.0f : menu ? ExtrasMenuWidth() : ExtrasWidth(browser), sort, 0.0f};
-                    plan.width = (sort > 0.0f ? sort + t.space.sm : 0.0f) + (plan.extras > 0.0f ? plan.extras + t.space.md : 0.0f) +
-                                 Px(ViewSwitch);
-                    if (plan.width <= room)
-                        return plan;
-                }
-            return plan;
+            const float gap = T().space.md;
+            const float whole = browser.extras.empty() ? 0.0f : ExtrasWidth(browser) + gap;
+            if (whole == 0.0f || whole + Px(ViewSwitch) <= room)
+                return {false, std::max(0.0f, whole - gap), whole + Px(ViewSwitch)};
+            return {true, ExtrasMenuWidth(), ExtrasMenuWidth() + gap + Px(ViewSwitch)};
         }
 
         // The grid and the list as one switch, built like a row of segments.
@@ -1792,36 +1788,18 @@ namespace xt::novus
         }
     }
 
-    float BrowserHeadWidth(const Browser& browser, float room, float pageW, float paneW)
+    float BrowserHeadWidth(const Browser& browser, float room)
     {
-        return PlanHead(browser, room, pageW, paneW).width;
+        return PlanHead(browser, room).width;
     }
 
-    void DrawBrowserHead(Browser& browser, float room, float pageW, float paneW, ButtonDrawer button)
+    void DrawBrowserHead(Browser& browser, float room, ButtonDrawer button)
     {
         const Theme& t = T();
         const panels::IdScope scope(browser.Id());
-        const HeadPlan plan = PlanHead(browser, room, pageW, paneW);
+        const HeadPlan plan = PlanHead(browser, room);
         const ImVec2 origin = ImGui::GetCursorScreenPos();
-        const float side = FieldHeight();
-        const float y = origin.y + std::round((ControlHeight() - side) * 0.5f);
         float x = origin.x;
-        // First, so the rest stays where it is when the sort comes and goes with the view.
-        if (plan.sort > 0.0f)
-        {
-            std::vector<const char*> names;
-            for (const std::string& option : browser.sort->Options())
-                names.push_back(option.c_str());
-            int index = browser.sort->Index();
-            const bool named = plan.sort > side;
-            const std::string tip = named ? std::string("Sort") : "Sort, " + browser.sort->Selected();
-            ImGui::SetCursorScreenPos(ImVec2(x, y));
-            if (DropdownField("##sort", &index, names.data(), static_cast<int>(names.size()), plan.sort, tip.c_str(),
-                    IconRef(browser.Grouped() ? Icon::Sort : browser.Descending() ? Icon::ArrowDown : Icon::ArrowUp), t.color.accent,
-                    named ? browser.SortName().c_str() : ""))
-                browser.sort->Pick(index);
-            x += plan.sort + t.space.sm;
-        }
         if (plan.extras > 0.0f)
         {
             ImGui::SetCursorScreenPos(ImVec2(x, origin.y));
@@ -1865,12 +1843,9 @@ namespace xt::novus
             top += FieldHeight() + t.space.sm;
         }
         const std::vector<int> numbers = ColumnsOn(browser, size.x, paneW);
-        if (!numbers.empty())
-        {
-            ImGui::SetCursorScreenPos(ImVec2(origin.x, top));
-            DrawHead(browser, numbers, rowW);
-            top += Px(HeadHeight);
-        }
+        ImGui::SetCursorScreenPos(ImVec2(origin.x, top));
+        DrawHead(browser, numbers, rowW);
+        top += Px(HeadHeight);
         ImGui::SetCursorScreenPos(ImVec2(origin.x, top));
         const bool run = DrawEntries(browser, ImVec2(listW, std::max(Px(120.0f), origin.y + size.y - top)), wide, numbers);
         ImGui::SetCursorScreenPos(ImVec2(origin.x + listW + t.space.lg, origin.y));

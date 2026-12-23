@@ -678,14 +678,14 @@ namespace offline
             Press(input::Action::Back);
             ClickAt(On(652, 18));
             Check(roster->Grid(), "the grid button");
-            // Only the grid has a sort in the page head here. The list has it in its column names.
+            // The grid has the same names over it, side by side.
             Steps(20);
             Shot("grid-head");
-            ClickAt(On(400, 18));
-            Steps(20);
-            Shot("sort-list");
-            ClickAt(On(380, 90));
-            Check(roster->Descending(), "the sort's list picks the other way");
+            ClickAt(On(30, 106));
+            Check(roster->SortBy() == 0 && roster->Descending(), "a press on Name over the grid turns the order around");
+            ClickAt(On(100, 106));
+            Check(roster->SortBy() == 1 && !roster->Descending(), "a press on the next name over the grid sorts by that number");
+            Shot("grid-sorted");
             roster->sort->Pick(0);
             ClickAt(On(687, 18));
             Check(!roster->Grid(), "the list button");

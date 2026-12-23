@@ -25,6 +25,7 @@ add_library(xtkit STATIC
     src/xt/novus/legend.cpp
     src/xt/novus/look.cpp
     src/xt/novus/menu.cpp
+    src/xt/novus/mesh.cpp
     src/xt/novus/notify.cpp
     src/xt/novus/pad.cpp
     src/xt/novus/panels/common.cpp

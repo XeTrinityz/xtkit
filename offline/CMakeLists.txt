@@ -1,5 +1,6 @@
 # The sample pages are the sandbox's own, so a row added there shows up in both.
 add_executable(xtoffline
+    bench.cpp
     browsers.cpp
     hdr.cpp
     icons.cpp

@@ -225,16 +225,17 @@ namespace xt::render
             const float share = opacity ? opacity->Value() / 100.0f : 1.0f;
             if (!data || share >= 0.999f)
                 return;
+            // Worked out once for each alpha there is, which is far fewer than the vertices.
+            ImU32 faded[256];
+            for (ImU32 alpha = 0; alpha < 256; ++alpha)
+                faded[alpha] = static_cast<ImU32>(static_cast<float>(alpha) * share + 0.5f) << IM_COL32_A_SHIFT;
             const ImDrawList* background = ImGui::GetBackgroundDrawList();
             for (ImDrawList* list : data->CmdLists)
             {
                 if (list == background)
                     continue;
                 for (ImDrawVert& vertex : list->VtxBuffer)
-                {
-                    const auto alpha = static_cast<float>((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) * share;
-                    vertex.col = (vertex.col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(alpha + 0.5f) << IM_COL32_A_SHIFT);
-                }
+                    vertex.col = (vertex.col & ~IM_COL32_A_MASK) | faded[(vertex.col >> IM_COL32_A_SHIFT) & 0xFF];
             }
         }
     }

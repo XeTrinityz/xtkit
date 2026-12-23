@@ -1078,7 +1078,7 @@ namespace xt::novus
             // A browser's own controls sit beside its search, in the room the tabs leave.
             const float headRoom = stripW - t.space.md -
                                    (names.empty() ? 0.0f : TabStripWidth(names.data(), static_cast<int>(names.size())));
-            const float headW = browser ? BrowserHeadWidth(*browser, headRoom, pageW, searchW) : 0.0f;
+            const float headW = browser ? BrowserHeadWidth(*browser, headRoom) : 0.0f;
             if (browser)
                 stripW -= headW + t.space.md;
             if (!names.empty())
@@ -1097,7 +1097,7 @@ namespace xt::novus
                 const bool same = browser == browserOf();
                 ImGui::BeginGroup();
                 if (same)
-                    DrawBrowserHead(*browser, headRoom, pageW, searchW, browserButton);
+                    DrawBrowserHead(*browser, headRoom, browserButton);
                 else
                     ImGui::Dummy(ImVec2(headW, ControlHeight()));
                 ImGui::EndGroup();

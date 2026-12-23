@@ -123,10 +123,40 @@ namespace offline
             Presses({Action::Back, Action::Select});
             Check(At(0, 1), "A on a page opens the tab it was last on");
             Press(Action::NextTab);
-            Check(At(1, 0), "RB past the last tab goes to the next page");
+            Check(At(0, 1), "RB at the last tab stays there and names the next page");
+            Shot("leaving");
+            Press(Action::NextTab);
+            Check(At(1, 0), "and one more goes to it");
+            Shot("left");
             Press(Action::PrevTab);
-            Check(At(0, 1), "LB goes back over it");
-            Presses({Action::PrevTab, Action::PrevTab});
+            Check(At(1, 0), "LB at the first tab stays there");
+            Shot("leaving-back");
+            Press(Action::PrevTab);
+            Check(At(0, 1), "and one more goes back to the last tab before it");
+            // A run of presses, a tenth of a second apart.
+            const auto run = [](int presses) {
+                for (int i = 0; i < presses; ++i)
+                {
+                    input::Push(Action::NextTab);
+                    Steps(6);
+                }
+            };
+            Menu(false, true, 0, 0);
+            run(12);
+            Check(At(0, 1), "RB pressed fast stops at the last tab");
+            Steps(30);
+            Press(Action::NextTab);
+            Check(At(1, 0), "and goes on after a pause");
+            Menu(false, true, 0, 1);
+            Press(Action::NextTab);
+            Press(Action::Down);
+            Press(Action::NextTab);
+            Check(At(0, 1), "another button calls it off");
+            Steps(240);
+            Press(Action::NextTab);
+            Check(At(0, 1), "and so does waiting");
+            Menu(false, true, 0, 1);
+            Presses({Action::PrevTab, Action::PrevTab, Action::PrevTab});
             Check(At(static_cast<int>(pages.size()) - 1, static_cast<int>(pages.back().tabs.size()) - 1),
                 "LB before the first tab is the last one there is");
             Press(Action::Back);
@@ -599,6 +629,45 @@ namespace offline
             novus::ThemeStore::SetAccentOverride(0);
         }
 
+        // LB and RB go from the ends of the tabs to the ends of a browser's categories, and back.
+        void Categories()
+        {
+            const auto& pages = Pages();
+            const auto page = std::ranges::find_if(pages, [](const catalog::Page& each) {
+                return std::ranges::any_of(each.tabs, [](const catalog::Tab& tab) { return tab.browser && tab.browser->categories.size() > 1; });
+            });
+            if (page == pages.end())
+            {
+                Check(false, "a page has a browser with categories");
+                return;
+            }
+            const int at = static_cast<int>(page - pages.begin());
+            const int browser = static_cast<int>(std::ranges::find_if(page->tabs, [](const catalog::Tab& tab) { return tab.browser != nullptr; }) -
+                                                 page->tabs.begin());
+            const auto steps = [](Action action, const std::string& name) {
+                input::Push(action);
+                for (int part = 1; part <= 8; ++part)
+                {
+                    Steps(part == 1 ? 1 : 2);
+                    Shot(std::format("{}-{}", name, part));
+                }
+                Steps(30);
+                Shot(name + "-there");
+            };
+            const bool after = browser + 1 < static_cast<int>(page->tabs.size());
+            Menu(false, true, at, after ? browser + 1 : browser - 1);
+            steps(after ? Action::PrevTab : Action::NextTab, "in");
+            Check(At(at, browser), "the bumpers get to the browser");
+            steps(after ? Action::NextTab : Action::PrevTab, "out");
+            // Past the page's end the next page's name takes the place of the tabs, from a browser too.
+            Menu(false, true, at, after ? 0 : static_cast<int>(page->tabs.size()) - 1);
+            for (int i = 0; i < 40 && At(at, after ? 0 : static_cast<int>(page->tabs.size()) - 1); ++i)
+                Press(after ? Action::PrevTab : Action::NextTab);
+            Check(!At(at, browser), "the bumpers get past the page from there too");
+            Menu(false, true, at, after ? 0 : static_cast<int>(page->tabs.size()) - 1);
+            steps(after ? Action::PrevTab : Action::NextTab, "leave");
+        }
+
         constexpr Scene scenes[] = {
             {"pad-moves", &SandboxPages, &Moves},
             {"pad-rows", &SandboxPages, &Rows},
@@ -607,6 +676,7 @@ namespace offline
             {"pad-welcome", &SandboxPages, &Welcome},
             {"pad-screens", &SandboxPages, &Screens},
             {"pad-accents", &SandboxPages, &Accents},
+            {"pad-categories", &SandboxPages, &Categories},
         };
     }
 

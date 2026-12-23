@@ -11,6 +11,7 @@
 #include <ranges>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -53,6 +54,9 @@ namespace xt::novus::pad
         constexpr float Gutter = 24;
         constexpr float HeaderHeight = 72;
         constexpr float CrumbHeight = 44;
+        constexpr float ToolbarHeight = 44;
+        constexpr float ToolbarGap = 12;
+        constexpr float CategoryHeight = 32;
         constexpr float CardPad = 12;
         constexpr float CardGap = 16;
         constexpr float SectionHead = 56;
@@ -387,20 +391,19 @@ namespace xt::novus::pad
             std::vector<Entry> entries;
             const auto add = [&](const catalog::Section& section) {
                 bool headed = false;
-                // A pad can't reach the header, so a card's mode is its first row.
-                std::vector<xt::Feature*> rows;
-                if (section.mode)
-                    rows.push_back(section.mode);
-                rows.insert(rows.end(), section.rows.begin(), section.rows.end());
-                for (xt::Feature* row : rows)
-                {
+                const auto take = [&](xt::Feature* row) {
                     if (Hidden(row))
-                        continue;
+                        return;
                     if (!headed)
                         entries.push_back({&section, level.page, level.tab, nullptr, false, true});
                     headed = true;
                     entries.push_back({&section, level.page, level.tab, row, Focusable(row), false});
-                }
+                };
+                // A pad can't reach the header, so a card's mode is its first row.
+                if (section.mode)
+                    take(section.mode);
+                for (xt::Feature* row : section.rows)
+                    take(row);
             };
             switch (level.kind)
             {
@@ -654,12 +657,37 @@ namespace xt::novus::pad
             top.held = at >= 0 ? entries[static_cast<size_t>(at)].row : nullptr;
         }
 
-        // LB and RB walk every tab in menu order, and past a page's last tab go on to the next page.
+        // LB or RB was pressed at the end of a page's tabs, and another press goes on to the next page.
+        struct Leaving
+        {
+            int from = -1;
+            int to = -1;
+            int direction = 0;
+            double until = 0;
+        };
+        Leaving leaving;
+
+        // Presses closer together than this are a run through the tabs, and a run never leaves the page.
+        constexpr double RunGap = 0.35;
+        constexpr double LeavingSeconds = 3.0;
+
+        bool Asking()
+        {
+            const Level& top = stack.back();
+            return (top.kind == Kind::Tab || top.kind == Kind::Browse) && leaving.from == top.page && ImGui::GetTime() < leaving.until;
+        }
+
+        // LB and RB walk a page's tabs. Past either end the first press says which page is next, and one more goes there.
         void StepRing(int direction)
         {
             const auto& pages = catalog::Pages();
             Level& top = stack.back();
             const int pageCount = static_cast<int>(pages.size());
+            static double steppedAt = -RunGap;
+            const double now = ImGui::GetTime();
+            const bool run = now - std::exchange(steppedAt, now) < RunGap;
+            const bool asked = Asking() && leaving.direction == direction;
+            leaving = {};
             if (top.kind == Kind::Browse)
             {
                 // LB and RB step the browser's categories first, and past either end go on to the next tab.
@@ -683,7 +711,16 @@ namespace xt::novus::pad
             {
                 if (pageCount < 2 && pages[page].tabs.size() < 2)
                     return;
-                page = (page + direction + pageCount) % pageCount;
+                const int next = (page + direction + pageCount) % pageCount;
+                // A page with nothing to step through is left at once, since its prompt already says Page.
+                const bool asks = pages[page].tabs.size() > 1 || (top.kind == Kind::Browse && Categorised(BrowserOf(top.page, top.tab)));
+                if (pageCount > 1 && (run || (asks && !asked)))
+                {
+                    if (asks)
+                        leaving = {page, next, direction, now + LeavingSeconds};
+                    return;
+                }
+                page = next;
                 tab = direction > 0 ? 0 : std::max(static_cast<int>(pages[page].tabs.size()) - 1, 0);
                 if (pageCount < 2)
                     tab = (top.tab + direction + static_cast<int>(pages[page].tabs.size())) %
@@ -1311,6 +1348,8 @@ namespace xt::novus::pad
         void Apply(input::Press press)
         {
             const int stride = Stride(press);
+            if (press.action != Action::PrevTab && press.action != Action::NextTab)
+                leaving = {};
             if (typing.row)
             {
                 ApplyTyping(press);
@@ -1546,8 +1585,15 @@ namespace xt::novus::pad
             Weight weight = Weight::Regular, Face face = Face::Body, float width = 0)
         {
             ImFont* font = FontOf(weight, face);
-            const std::string shown = Fit(font, size, text, width, face);
-            const ImVec2 extent = Measure(font, size, shown, face);
+            // Nearly all of it fits, and then it's measured once and drawn as it is.
+            ImVec2 extent = Measure(font, size, text, face);
+            std::string cut;
+            if (width > 0 && extent.x > width)
+            {
+                cut = Cut(font, size, text, width, face);
+                extent = Measure(font, size, cut, face);
+            }
+            const std::string& shown = cut.empty() ? text : cut;
             dl->AddText(font, Em(size, face), ImVec2(std::round(x), std::round(y - extent.y * 0.5f)), colour, shown.c_str());
             return extent.x;
         }
@@ -1556,8 +1602,15 @@ namespace xt::novus::pad
             Weight weight = Weight::Regular, Face face = Face::Body, float width = 0)
         {
             ImFont* font = FontOf(weight, face);
-            const std::string shown = Fit(font, size, text, width, face);
-            const ImVec2 extent = Measure(font, size, shown, face);
+            // Nearly all of it fits, and then it's measured once and drawn as it is.
+            ImVec2 extent = Measure(font, size, text, face);
+            std::string cut;
+            if (width > 0 && extent.x > width)
+            {
+                cut = Cut(font, size, text, width, face);
+                extent = Measure(font, size, cut, face);
+            }
+            const std::string& shown = cut.empty() ? text : cut;
             dl->AddText(font, Em(size, face), ImVec2(std::round(right - extent.x), std::round(y - extent.y * 0.5f)), colour,
                 shown.c_str());
             return extent.x;
@@ -1750,23 +1803,27 @@ namespace xt::novus::pad
                     ++dl->_VtxCurrentIdx;
                     return static_cast<ImDrawIdx>(dl->VtxBuffer.Size - 1 - static_cast<int>(cmd.VtxOffset));
                 };
-                for (int i = start; i + 2 < end; i += 3)
+                // Most triangles stay as they are, so they're copied a run at a time.
+                int whole = start;
+                const auto keep = [&](int upTo) { made.insert(made.end(), dl->IdxBuffer.Data + whole, dl->IdxBuffer.Data + upTo); };
+                int i = start;
+                for (; i + 2 < end; i += 3)
                 {
                     ImDrawIdx three[3] = {dl->IdxBuffer[i], dl->IdxBuffer[i + 1], dl->IdxBuffer[i + 2]};
                     const auto over = [&](ImDrawIdx index) { return vertex(index).pos.y <= top; };
                     const int count = over(three[0]) + over(three[1]) + over(three[2]);
                     const bool room = dl->VtxBuffer.Size + 2 - static_cast<int>(cmd.VtxOffset) <= std::numeric_limits<ImDrawIdx>::max();
                     if (count == 0 || count == 3 || !room)
-                    {
-                        made.insert(made.end(), three, three + 3);
                         continue;
-                    }
+                    keep(i);
+                    whole = i + 3;
                     // The corner that's alone on its side goes first.
                     while (over(three[0]) != (count == 1))
                         std::rotate(three, three + 1, three + 3);
                     const ImDrawIdx p = cutAt(three[0], three[1]), q = cutAt(three[0], three[2]);
                     made.insert(made.end(), {three[0], p, q, p, three[1], three[2], p, three[2], q});
                 }
+                keep(i);
                 if (static_cast<int>(cmd.IdxOffset) >= firstIndex)
                     cmd.IdxOffset = static_cast<unsigned>(firstIndex) + static_cast<unsigned>(had);
                 cmd.ElemCount = static_cast<unsigned>(firstIndex) + static_cast<unsigned>(made.size()) - cmd.IdxOffset;
@@ -1781,6 +1838,14 @@ namespace xt::novus::pad
         float SlideTo(ImGuiID id, float middle, float total, float room)
         {
             return Anim::ToSnapFirst(id, std::clamp(middle - room * 0.5f, 0.0f, std::max(0.0f, total - room)), Motion(T().motion.fast));
+        }
+
+        // Everything drawn since a vertex, let through by this much.
+        void Dim(ImDrawList* dl, int firstVertex, float alpha)
+        {
+            if (alpha < 0.999f)
+                for (int i = firstVertex; i < dl->VtxBuffer.Size; ++i)
+                    dl->VtxBuffer[i].col = Col::Alpha(dl->VtxBuffer[i].col, alpha);
         }
 
         // An end with more past it lets the tabs out softly, in place of through the middle of a word.
@@ -2307,41 +2372,104 @@ namespace xt::novus::pad
 
         // One of the bumpers at the end of what it steps through. It dims while a question or the keyboard is up, since it
         // doesn't step then.
-        float DrawBumper(ImDrawList* dl, Hint hint, float x, float cy)
+        void DrawBumper(ImDrawList* dl, Hint hint, float x, float cy, float alpha)
         {
-            return prompts::DrawHint(dl, prompts::Device(), hint, ImVec2(x, cy), S(PromptHeight), typing.row || confirm.row ? 0.35f : 1.0f);
+            prompts::DrawHint(dl, prompts::Device(), hint, ImVec2(x, cy), S(PromptHeight),
+                alpha * (typing.row || confirm.row ? 0.35f : 1.0f));
         }
 
-        // The page and its tabs, with LB and RB at their ends. Past a tab it's the way back.
-        void DrawWhere(ImDrawList* dl, float left, float right, float cy)
+        // Where LB and RB are, from 0 at the ends of the tabs to 1 at the ends of a browser's categories, which they step
+        // first. They glide between the two when the tab changes. Asked once a frame.
+        float BumpersDown()
+        {
+            static bool stepped = false;
+            const Level& top = stack.back();
+            const bool steps = top.kind == Kind::Tab || top.kind == Kind::Browse;
+            const bool down = top.kind == Kind::Browse && Categorised(BrowserOf(top.page, top.tab));
+            const float at = Anim::ToSnapFirst(ImGui::GetID("##padbumpers"), down ? 1.0f : 0.0f, stepped ? Motion(T().motion.fast) : 0.0f);
+            stepped = steps;
+            return at;
+        }
+
+        // The page LB or RB goes to on one more press, where the tabs are. It stays inside left and right.
+        void DrawLeaving(ImDrawList* dl, const Leaving& to, float left, float right, float cy, float alpha)
+        {
+            const auto& pages = catalog::Pages();
+            if (alpha <= 0.0f || to.to < 0 || to.to >= static_cast<int>(pages.size()))
+                return;
+            const Theme& t = T();
+            const auto& page = pages[to.to];
+            const Hint hint = to.direction > 0 ? Hint::NextTab : Hint::PrevTab;
+            const char* words = "Press again for";
+            const float inset = S(12), gap = S(8), tile = S(20), half = S(TabHeight) * 0.5f;
+            const float cap = prompts::HintWidth(prompts::Device(), hint, S(PromptHeight));
+            const float wordsW = Measure(FontOf(Weight::Medium), S(CaptionSize), words).x + gap;
+            const float nameW = Measure(FontOf(Weight::SemiBold), S(CaptionSize), page.name).x + S(1);
+            const float rest = inset + tile + gap + gap + cap + inset;
+            const bool whole = wordsW + nameW + rest <= right - left;
+            const float width = std::min((whole ? wordsW : 0.0f) + nameW + rest, right - left);
+            const int first = dl->VtxBuffer.Size;
+            const ImVec2 a(std::round(right - width), cy - half), b(right, cy + half);
+            dl->AddRectFilled(a, b, Wash(), S(8));
+            dl->AddRect(a, b, Lit(), S(8), 0, S(1));
+            float x = a.x + inset;
+            if (whole)
+            {
+                Text(dl, words, x, cy, S(CaptionSize), t.color.inkMute, Weight::Medium);
+                x += wordsW;
+            }
+            PageTile(dl, page, ImVec2(x, cy - tile * 0.5f), tile, S(6));
+            x += tile + gap;
+            const float capX = right - inset - cap;
+            Text(dl, page.name, x, cy, S(CaptionSize), t.color.ink, Weight::SemiBold, Face::Body, capX - gap - x);
+            prompts::DrawHint(dl, prompts::Device(), hint, ImVec2(capX, cy), S(PromptHeight));
+            Dim(dl, first, alpha);
+        }
+
+        // How far the next page's name has taken the place of the tabs, from 0 to 1. Asked once a frame, and `shown` keeps
+        // the page while it goes away again.
+        float LeavingShown(Leaving& shown)
+        {
+            const bool asking = Asking() && !typing.row && !confirm.row;
+            if (asking)
+                shown = leaving;
+            const bool gone = !asking && stack.back().page != shown.from;
+            return Anim::To(ImGui::GetID("##padleaving"), asking ? 1.0f : 0.0f, gone ? 0.0f : Motion(T().motion.fast));
+        }
+
+        // The page and its tabs, with room at their ends for LB and RB while those are up here. Past a tab it's the way
+        // back. Returns where LB goes, or nothing when there are no tabs to step.
+        std::optional<float> DrawWhere(ImDrawList* dl, float left, float right, float cy, float bumpersDown, const Leaving& next,
+            float leaves)
         {
             const Theme& t = T();
             const Level& top = stack.back();
             if (top.kind != Kind::Tab && top.kind != Kind::Browse)
             {
                 DrawPath(dl, left, right, cy);
-                return;
+                return std::nullopt;
             }
             const auto& page = catalog::Pages()[top.page];
             const float tile = S(24), nameSize = S(18), end = S(14), inset = S(10), gap = S(2);
             PageTile(dl, page, ImVec2(left, cy - tile * 0.5f), tile, S(7));
             const float x = left + tile + S(10);
+            // The tabs go before the next page's name comes, so the two are never mixed.
+            const float cue = std::clamp(leaves * 2.0f - 1.0f, 0.0f, 1.0f);
             const auto name = [&](float room) {
-                Text(dl, page.name, x, cy, nameSize, t.color.ink, Weight::Medium, Face::Display, room);
+                const float used = Text(dl, page.name, x, cy, nameSize, t.color.ink, Weight::Medium, Face::Display, room);
+                DrawLeaving(dl, next, x + used + S(16), right, cy, cue);
             };
-            // In a browser they step the categories first, so they're at the ends of that row.
-            const bool caps = CanRing() && !Categorised(BrowserOf(top.page, top.tab));
             if (page.tabs.size() < 2)
             {
-                if (caps && !typing.row && !confirm.row)
+                if (CanRing() && !Categorised(BrowserOf(top.page, top.tab)) && !typing.row && !confirm.row)
                     right -= prompts::DrawRow(dl, {{Hint::Tabs, "Page"}}, ImVec2(right, cy), S(PromptHeight), S(CaptionSize), true) + S(16);
                 name(right - x);
-                return;
+                return std::nullopt;
             }
 
             ImFont* font = FontOf(Weight::SemiBold);
-            const float capW = caps ? prompts::HintWidth(prompts::Device(), Hint::NextTab, S(PromptHeight)) : 0.0f;
-            const float ends = caps ? capW + end : 0.0f;
+            const float capW = prompts::HintWidth(prompts::Device(), Hint::NextTab, S(PromptHeight));
+            const float ends = (capW + end) * (1.0f - bumpersDown);
             const float avail = right - x - ends * 2 - S(16);
             const float wanted = avail - Measure(FontOf(Weight::Medium, Face::Display), nameSize, page.name, Face::Display).x - S(1);
             // The other tabs say how much is on in them, when there's room for that. The one that's open shows it itself.
@@ -2370,11 +2498,6 @@ namespace xt::novus::pad
             const float room = std::min(total, std::max(wanted, least));
             name(avail - room);
             const float x1 = right - ends, x0 = x1 - room;
-            if (caps)
-            {
-                DrawBumper(dl, Hint::PrevTab, x0 - ends, cy);
-                DrawBumper(dl, Hint::NextTab, right - capW, cy);
-            }
 
             float middle = 0;
             for (size_t i = 0; i <= static_cast<size_t>(top.tab); ++i)
@@ -2404,6 +2527,8 @@ namespace xt::novus::pad
             }
             dl->PopClipRect();
             FadeEnds(dl, first, x0, x1, S(56), slide, total);
+            Dim(dl, first, std::clamp(1.0f - leaves * 2.0f, 0.0f, 1.0f));
+            return x0 - capW - end;
         }
 
         // The menu search, over the page list. The plate is drawn before it.
@@ -2911,7 +3036,9 @@ namespace xt::novus::pad
             return std::min(std::ceil((width + S(8)) / S(16)) * S(16), most);
         }
 
-        void DrawBrowse(ImDrawList* dl, Level& top, ImVec2 min, ImVec2 max)
+        // `growth` is how much taller the sheet is about to be. What fits is worked out for that height, so nothing changes
+        // size on the way.
+        void DrawBrowse(ImDrawList* dl, Level& top, ImVec2 min, ImVec2 max, float growth, float bumpersDown)
         {
             const Theme& t = T();
             xt::Browser* browser = BrowserOf(top.page, top.tab);
@@ -2927,7 +3054,7 @@ namespace xt::novus::pad
 
             // The toolbar: search, the states filter when there is one, sort and view.
             {
-                const float h = S(44);
+                const float h = S(ToolbarHeight);
                 const float gap = S(8);
                 const std::string query = browser->Query();
                 const auto bar = BarOf(*browser);
@@ -2986,7 +3113,7 @@ namespace xt::novus::pad
                             Face::Body, w - S(44));
                     x += w + gap;
                 }
-                y += h + S(12);
+                y += h + S(ToolbarGap);
             }
 
             // The categories under the toolbar between LB and RB, each with how many it holds. The picked one sits in the
@@ -3002,12 +3129,10 @@ namespace xt::novus::pad
                     float w = 0;
                     bool on = false;
                 };
-                const float h = S(32);
+                const float h = S(CategoryHeight);
                 const float inset = S(12);
                 const float capW = prompts::HintWidth(prompts::Device(), Hint::NextTab, S(PromptHeight));
                 const float x0 = left + capW + S(8), x1 = max.x - capW - S(8);
-                DrawBumper(dl, Hint::PrevTab, left, y + h * 0.5f);
-                DrawBumper(dl, Hint::NextTab, max.x - capW, y + h * 0.5f);
                 ImFont* font = FontOf(Weight::Medium);
                 std::vector<Pill> pills;
                 float total = 0;
@@ -3042,6 +3167,8 @@ namespace xt::novus::pad
                 }
                 dl->PopClipRect();
                 FadeEnds(dl, first, x0, x1, S(32), slide, total);
+                // They come in as LB and RB get to them.
+                Dim(dl, first, bumpersDown);
                 y += h + S(10);
             }
 
@@ -3059,8 +3186,9 @@ namespace xt::novus::pad
             const auto rowsOfAll = static_cast<float>((entries.size() + static_cast<size_t>(across) - 1) / static_cast<size_t>(across));
             // Where that leaves the list under three rows, like on a handheld, it all goes on one line, with the choices
             // on a second. The row in focus says most of it too.
+            const float settledBottom = max.y + growth;
             const bool low =
-                max.y - y - S(8) - headerH - statsH - picksH < std::min(rowsOfAll, across > 1 ? 1.2f : 3.0f) * rowH;
+                settledBottom - y - S(8) - headerH - statsH - picksH < std::min(rowsOfAll, across > 1 ? 1.2f : 3.0f) * rowH;
             if (low)
             {
                 headerH = S(72);
@@ -3075,7 +3203,7 @@ namespace xt::novus::pad
             if (const auto longest = std::ranges::max_element(entries, {}, [](const auto& e) { return e.about.size(); });
                 longest != entries.end() && !longest->about.empty())
             {
-                const float room = max.y - y - S(8) - headerH - statsH - picksH - storyPad;
+                const float room = settledBottom - y - S(8) - headerH - statsH - picksH - storyPad;
                 const float past = browser->Grouped() ? 0.0f : room - rowsOfAll * rowH;
                 const float least = std::min(room - rowH * (across > 1 ? 2.0f : 4.0f), StoryHeight(2));
                 storyLines = std::min(StoryOf(longest->about, storyW).lines.size(),
@@ -3083,6 +3211,12 @@ namespace xt::novus::pad
             }
             const float storyH = storyLines ? storyPad + StoryHeight(storyLines) : 0.0f;
             const float stripH = headerH + statsH + storyH + picksH;
+            // A sheet still too short for it shows it from the top down, clear of the toolbar.
+            const float sheetBottom = max.y;
+            max.y = std::max(max.y, y + S(8) + stripH);
+            const bool cut = max.y > sheetBottom;
+            if (cut)
+                dl->PushClipRect(ImVec2(min.x - S(8), min.y), ImVec2(max.x + S(8), sheetBottom), true);
             const float listBottom = entries.empty() ? max.y : max.y - stripH - S(8);
             if (!entries.empty())
             {
@@ -3327,7 +3461,7 @@ namespace xt::novus::pad
                 cursor += cellH + gap;
             }
             const float viewTop = y;
-            const float viewHeight = listBottom - viewTop;
+            const float viewHeight = settledBottom - (max.y - listBottom) - viewTop;
             float& wanted = top.scroll;
             if (count > 0)
             {
@@ -3447,7 +3581,10 @@ namespace xt::novus::pad
                     at += lineH;
                 }
             }
-            ScrollMark(dl, max.x + S(Gutter) * 0.5f, viewTop, listBottom, scroll, contentHeight);
+            if (cut)
+                dl->PopClipRect();
+            else
+                ScrollMark(dl, max.x + S(Gutter) * 0.5f, viewTop, listBottom, scroll, contentHeight);
         }
 
         // The welcome's opening card: the mark and title the same as the other layout's welcome, and how to get back to
@@ -3542,6 +3679,11 @@ namespace xt::novus::pad
 
             // Where the player is. The page list has the search in its place, drawn with the list so the plate glides under both.
             float findTop = 0;
+            const float bumpersDown = BumpersDown();
+            static Leaving next;
+            const float leaves = LeavingShown(next);
+            std::optional<float> bumperX;
+            const float whereY = y + S(CrumbHeight) * 0.5f;
             if (stack.back().kind == Kind::Home)
             {
                 findTop = y + S(12);
@@ -3549,7 +3691,7 @@ namespace xt::novus::pad
             }
             else
             {
-                DrawWhere(dl, sheet.min.x + gutter, sheet.max.x - gutter, y + S(CrumbHeight) * 0.5f);
+                bumperX = DrawWhere(dl, sheet.min.x + gutter, sheet.max.x - gutter, whereY, bumpersDown, next, leaves);
                 y += S(CrumbHeight);
             }
 
@@ -3602,9 +3744,11 @@ namespace xt::novus::pad
             }
 
             if (top.kind == Kind::Browse)
+            {
                 neededHeight = 0;
-            if (top.kind == Kind::Browse)
-                DrawBrowse(dl, top, ImVec2(sheet.min.x + gutter, listTop + S(12)), ImVec2(sheet.max.x - gutter, listBottom - S(12)));
+                DrawBrowse(dl, top, ImVec2(sheet.min.x + gutter, listTop + S(12)), ImVec2(sheet.max.x - gutter, listBottom - S(12)),
+                    full - (sheet.max.y - sheet.min.y), bumpersDown);
+            }
             else
             {
                 // Lay the list out in cards, then scroll it so the focus stays a row away from either edge.
@@ -3841,20 +3985,30 @@ namespace xt::novus::pad
                     ScrollMark(dl, sheet.max.x - gutter * 0.5f, viewTop, viewTop + viewHeight, scroll, contentHeight);
             }
 
+            // Over the rest, since they cross it on their way.
+            const bool categorised = top.kind == Kind::Browse && Categorised(BrowserOf(top.page, top.tab));
+            if (bumperX || categorised)
+            {
+                const float x0 = sheet.min.x + gutter, x1 = sheet.max.x - gutter;
+                const float below = listTop + S(12) + S(ToolbarHeight) + S(ToolbarGap) + S(CategoryHeight) * 0.5f;
+                // Faint halfway, where they cross what's between the two rows. With no tabs to come from they fade in where
+                // they belong.
+                const float down = bumperX ? bumpersDown : 1.0f;
+                // Up there they give way to the next page's name with the tabs.
+                const float room = std::lerp(std::clamp(1.0f - leaves * 2.0f, 0.0f, 1.0f), 1.0f, down);
+                const float alpha = (bumperX ? 1.0f - 3.0f * down * (1.0f - down) : bumpersDown) * room;
+                const float cy = std::lerp(whereY, below, down);
+                DrawBumper(dl, Hint::PrevTab, std::lerp(bumperX.value_or(x0), x0, down), cy, alpha);
+                DrawBumper(dl, Hint::NextTab, x1 - prompts::HintWidth(prompts::Device(), Hint::NextTab, S(PromptHeight)), cy, alpha);
+            }
+
             if (confirm.row)
                 DrawConfirm(dl, sheet, listBottom);
             if (typing.row)
                 DrawKeyboard(dl, sheet, listBottom);
 
             // Fade the whole sheet in and out with the open state.
-            if (shown < 0.999f)
-                for (int i = firstVertex; i < dl->VtxBuffer.Size; ++i)
-                {
-                    ImU32& colour = dl->VtxBuffer[i].col;
-                    const ImU32 alpha = (colour >> IM_COL32_A_SHIFT) & 0xFF;
-                    colour = (colour & ~IM_COL32_A_MASK) |
-                             (static_cast<ImU32>(static_cast<float>(alpha) * shown) << IM_COL32_A_SHIFT);
-                }
+            Dim(dl, firstVertex, shown);
         }
     }
 

@@ -239,7 +239,8 @@ void Hollow(ImDrawList* dl, ImU32 col) {
             const int before = left[(i + left.Size - 1) % left.Size], after = left[(i + 1) % left.Size];
             const ImVec2 a = inner[before], b = inner[left[i]], c = inner[after];
             const float area = Cross(b - a, c - b);
-            const float shape = area / std::max({ImLengthSqr(b - a), ImLengthSqr(c - b), ImLengthSqr(a - c), 1e-6f});
+            const float shape =
+                area / std::max(std::max(ImLengthSqr(b - a), ImLengthSqr(c - b)), std::max(ImLengthSqr(a - c), 1e-6f));
             if (std::abs(area) < least) {
                 least = std::abs(area);
                 thinnest = i;

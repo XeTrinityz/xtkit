@@ -263,6 +263,13 @@ namespace xt::ui::thumbs
             for (int row = 0; row < SlotSize; ++row)
                 std::memcpy(page.GetPixelsAt(x, y + row), &done.pixels[static_cast<size_t>(row) * SlotSize * 4],
                     static_cast<size_t>(SlotSize) * 4);
+            // The backend has what was queued before. ImGui only forgets that at its next frame, which comes after
+            // this, so left alone every new picture would be copied again with all the ones before it.
+            if (page.Status == ImTextureStatus_OK)
+            {
+                page.Updates.resize(0);
+                page.UpdateRect = {0xFFFF, 0xFFFF, 0, 0};
+            }
             // A page the backend hasn't made yet, or lost, takes all its pixels when it's made.
             if (page.Status == ImTextureStatus_OK || page.Status == ImTextureStatus_WantUpdates)
                 ImTextureDataQueueUpload(&page, x, y, SlotSize, SlotSize);
