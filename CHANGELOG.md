@@ -4,10 +4,23 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 
 ## Unreleased
 
+### Mod changes
+
+- `xtkit_mod(<target>)` can take the place of the block that makes the mod's target. It globs `src`, sets the flags and
+  `MOD_VERSION`, links the kit and has the hot loader and the page pictures behind `MOD_HOTLOAD`. It isn't required.
+- A saved row's id can't go on from another saved row's id, like `world.enemies.style` next to `world.enemies`.
+  settings.toml can't hold both. That crashed the game on the first save. Now one of them isn't saved, and the log names it.
+- A mod that picks a sort for a list with sections now gets one list with no headings. Leave the sort alone to keep them.
+
+### Changes
+
+- `dev/update.py` moves every mod to the kit in one go and shows which pages look different.
+- `dev/pack.py` also ships the licences in a mod's `assets/licenses`. `folder` can be left out of `dev/mod.toml` when the
+  zip unpacks next to the game's exe.
+- `dev/shoot.py` takes `"every": true` for all pages in both layouts.
 - A sort runs through the whole item browser. It only sorted inside each section before. A list with sections has a By
   section order, which it starts in, and a third press on a column's name goes back to it.
 - A row says which section it's from while the list is sorted another way.
-- A mod that picks a sort for a list with sections now gets one list with no headings. Leave the sort alone to keep them.
 
 ## 0.3.0
 

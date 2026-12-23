@@ -130,7 +130,11 @@ browser holds. `--help` has the rest. A button that asks first is refused until 
 run. A row that took its value is only partly checked. It counts as seen when something read from the game proves it.
 
 `dev/shoot.py` draws the pages in a plan to transparent PNGs, in either layout. It needs `xtkit_shots(<target>)` in the
-mod's CMakeLists.txt after `xtkit_hotload`.
+mod's CMakeLists.txt after `xtkit_hotload`. `xtkit_mod` already does both.
+
+`dev/update.py` builds every mod in `dev/mods.toml` on this copy of the kit and draws all their pages. It lists what the
+changelog asks of each mod and puts the pages that changed side by side. It can also install the builds and make the zips.
+`--help` has the rest.
 
 `dev/pack.py` makes a mod's release zip from its release build and `dev/mod.toml`. It refuses a build that's out of date,
 needs a runtime or has any of the dev tools in it.
