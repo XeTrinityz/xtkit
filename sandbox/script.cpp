@@ -471,6 +471,21 @@ namespace sandbox::script
                         "game " + what + " (travel " + std::to_string(seen.mouseTravel) + ")");
                 else if (what == "click" || what == "noclick")
                     Check((seen.clicks > 0) == (what == "click"), "game " + what);
+                // Not one event of any kind since the last forget.
+                else if (what == "nothing")
+                    Check(seen.events.empty(), "game got nothing, got " + game::Describe(seen.events));
+                // The game let go of everything it held.
+                else if (what == "free")
+                    Check(!game::HoldsAnything(), "game holds nothing, holds " + game::Held());
+                else if (what == "holds")
+                {
+                    words >> value;
+                    const UINT key = KeyCode(value);
+                    const UINT button = key == VK_LBUTTON ? 1u : key == VK_RBUTTON ? 2u : key == VK_MBUTTON ? 3u
+                                      : key == VK_XBUTTON1 ? 4u : key == VK_XBUTTON2 ? 5u : 0u;
+                    Check(button ? game::Holds(Event::Kind::Button, button) : game::Holds(Event::Kind::Key, key),
+                        "game holds " + value + ", holds " + game::Held());
+                }
                 else if (what == "pad" || what == "nopad")
                 {
                     int ignored = 0;

@@ -94,7 +94,10 @@ namespace offline
                         for (int n = 0; n < 4; ++n)
                             colour[n] *= sampled[n];
                     }
-                    float* pixel = &picture.pixels[(static_cast<size_t>(y) * picture.width + x) * 3];
+                    const size_t at = static_cast<size_t>(y) * picture.width + x;
+                    if (!picture.alpha.empty())
+                        picture.alpha[at] += (1 - picture.alpha[at]) * colour[3];
+                    float* pixel = &picture.pixels[at * 3];
                     for (int n = 0; n < 3; ++n)
                         pixel[n] += (colour[n] - pixel[n]) * colour[3];
                 }
@@ -125,7 +128,7 @@ namespace offline
 
     Picture Backdrop(const std::string& kind, int width, int height)
     {
-        Picture picture{width, height, {}};
+        Picture picture{width, height, {}, {}};
         picture.pixels.assign(static_cast<size_t>(width) * height * 3, 0.16f);
         if (kind.empty())
             return picture;
@@ -175,6 +178,12 @@ namespace offline
         return picture;
     }
 
+    Picture Clear(int width, int height)
+    {
+        const size_t count = static_cast<size_t>(width) * height;
+        return {width, height, std::vector<float>(count * 3), std::vector<float>(count)};
+    }
+
     void Rasterise(const ImDrawData* data, Picture& picture)
     {
         for (const ImDrawList* list : data->CmdLists)
@@ -198,9 +207,15 @@ namespace offline
     bool Save(const Picture& picture, const std::filesystem::path& file)
     {
         std::vector<unsigned char> pixels(static_cast<size_t>(picture.width) * picture.height * 4, 255);
+        const auto byte = [](float value) { return static_cast<unsigned char>(std::clamp(value, 0.0f, 1.0f) * 255 + 0.5f); };
         for (size_t i = 0; i < pixels.size() / 4; ++i)
+        {
+            // Over nothing the colours come out already multiplied by their alpha, and a PNG wants them without.
+            const float alpha = picture.alpha.empty() ? 1.0f : picture.alpha[i];
             for (size_t n = 0; n < 3; ++n)
-                pixels[i * 4 + 2 - n] = static_cast<unsigned char>(std::clamp(picture.pixels[i * 3 + n], 0.0f, 1.0f) * 255 + 0.5f);
+                pixels[i * 4 + 2 - n] = alpha > 0 ? byte(picture.pixels[i * 3 + n] / alpha) : 0;
+            pixels[i * 4 + 3] = byte(alpha);
+        }
         return sandbox::png::Save(pixels, picture.width, picture.height, file);
     }
 }

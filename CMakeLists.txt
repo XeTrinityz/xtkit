@@ -91,20 +91,76 @@ xtkit_embed(NovusDisplayRegular "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Displa
 xtkit_embed(NovusDisplayMedium "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Display-Medium.ttf")
 xtkit_embed(NovusDisplaySemiBold "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/Display-SemiBold.ttf")
 
+# The dev-only pipe a script drives the menu through, compiled into the kit. See dev/remote.py. It's never part of a
+# release, and dev/pack.py refuses a file that has it.
+function(xtkit_remote)
+    get_target_property(added xtkit XTKIT_HAS_REMOTE)
+    if(added)
+        return()
+    endif()
+    set_target_properties(xtkit PROPERTIES XTKIT_HAS_REMOTE TRUE)
+    target_sources(xtkit PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/xt/dev/remote.cpp")
+    target_compile_definitions(xtkit PRIVATE XTKIT_REMOTE)
+endfunction()
+
 # A dev-only loader for a mod, <target>Dev.asi. It loads plugins/<target>/dev/<target>.asi and loads it again whenever
-# that file is replaced, so a change is in the running game without a restart. Call it from a dev build only. It's never
-# part of a release.
+# that file is replaced, so a change is in the running game without a restart. The pipe comes with it. Call it from a dev
+# build only. It's never part of a release.
 function(xtkit_hotload target)
     add_library(${target}Dev MODULE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dev/hotload/hotload.cpp")
     set_target_properties(${target}Dev PROPERTIES SUFFIX ".asi")
     target_compile_definitions(${target}Dev PRIVATE XT_HOTLOAD_ID="${target}" WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
     target_compile_options(${target}Dev PRIVATE /W4 /WX /permissive- /utf-8)
     target_compile_features(${target}Dev PRIVATE cxx_std_20)
+    xtkit_remote()
+endfunction()
+
+# The Unreal layer, for a mod whose game runs on it: the object array, names, properties by name, ProcessEvent and console
+# variables. ENGINE is the game's engine, like 4.27 or 5.2. LAYOUT is a header of the mod's, as the mod includes it, with
+# that engine's offsets in namespace xt::unreal::off. The code is compiled into the mod, so a mod that doesn't call this
+# has none of it.
+function(xtkit_unreal target)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "ENGINE;LAYOUT" "")
+    if(NOT arg_LAYOUT OR NOT arg_ENGINE MATCHES "^([45])\\.([0-9]+)$")
+        message(FATAL_ERROR "xtkit_unreal needs ENGINE, like 4.27 or 5.2, and LAYOUT, the mod's header of offsets.")
+    endif()
+    math(EXPR version "${CMAKE_MATCH_1} * 100 + ${CMAKE_MATCH_2}")
+    set(unreal "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/unreal")
+    target_sources(${target} PRIVATE
+        "${unreal}/xt/unreal/cvar.cpp"
+        "${unreal}/xt/unreal/engine.cpp"
+        "${unreal}/xt/unreal/gamethread.cpp"
+        "${unreal}/xt/unreal/reflect.cpp"
+    )
+    target_include_directories(${target} PRIVATE "${unreal}")
+    target_compile_definitions(${target} PRIVATE XT_UNREAL_VERSION=${version} XT_UNREAL_LAYOUT="${arg_LAYOUT}")
+endfunction()
+
+# A dev-only program that draws the mod's own pages to pictures, <target>Shots, with no game and no window. It isn't part
+# of a normal build. dev/shoot.py builds it and hands it a plan, which says what a plan looks like.
+function(xtkit_shots target)
+    set(kit "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    get_target_property(sources ${target} SOURCES)
+    get_target_property(home ${target} SOURCE_DIR)
+    list(FILTER sources INCLUDE REGEX "\\.(c|cc|cpp|cxx)$")
+    set(files "")
+    foreach(source IN LISTS sources)
+        cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${home}")
+        list(APPEND files "${source}")
+    endforeach()
+    add_executable(${target}Shots EXCLUDE_FROM_ALL ${files} "${kit}/shots/main.cpp" "${kit}/offline/picture.cpp"
+        "${kit}/offline/stage.cpp" "${kit}/sandbox/png.cpp")
+    target_include_directories(${target}Shots PRIVATE $<TARGET_PROPERTY:${target},INCLUDE_DIRECTORIES> "${kit}/offline" "${kit}/sandbox")
+    target_compile_definitions(${target}Shots PRIVATE $<TARGET_PROPERTY:${target},COMPILE_DEFINITIONS> XTKIT_SHOTS)
+    target_compile_options(${target}Shots PRIVATE /W4 /WX /permissive- /utf-8 /MP)
+    target_compile_features(${target}Shots PRIVATE cxx_std_20)
+    target_link_libraries(${target}Shots PRIVATE xtkit::xtkit $<TARGET_PROPERTY:${target},LINK_LIBRARIES> windowscodecs)
 endfunction()
 
 # A stand-in game to try the kit in, and the menu drawn to pictures with no window. Only built here, not when a mod
 # pulls the kit in.
 if(PROJECT_IS_TOP_LEVEL)
+    xtkit_remote()
     add_subdirectory(sandbox)
     add_subdirectory(offline)
 endif()

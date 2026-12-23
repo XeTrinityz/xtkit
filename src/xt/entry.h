@@ -54,6 +54,14 @@ namespace xt
 // The whole DllMain of a mod, plus an exported xt_Shutdown for loaders that unload mods. One per mod, in its main file.
 //
 //     XT_MOD({.game = "Pacific Drive", .version = "1.3.0", .pages = &pages::Add, .start = &game::Start});
+#ifdef XTKIT_SHOTS
+// The shot program has no game to start in, so it only takes the mod's parts. See xtkit_shots.
+#define XT_MOD(...)                                                                                                     \
+    ::xt::Setup xt_ShotSetup()                                                                                          \
+    {                                                                                                                   \
+        return ::xt::Setup __VA_ARGS__;                                                                                 \
+    }
+#else
 #define XT_MOD(...)                                                                                                     \
     BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID)                                                         \
     {                                                                                                                   \
@@ -68,3 +76,4 @@ namespace xt
     {                                                                                                                   \
         return ::xt::Stop();                                                                                            \
     }
+#endif

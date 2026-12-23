@@ -107,6 +107,34 @@ the player pick only icons or dots, the size, the opacity and whether distances 
 A mod's overlay can draw the same button prompts the menu does, for the pad or keyboard in use, with
 `xt::novus::prompts::DrawRow`. A free camera's key hints are one call.
 
+## Unreal games
+
+`xtkit_unreal(ThatGameMod ENGINE 5.2 LAYOUT game/layout.h)` compiles the kit's Unreal layer into the mod: the object array,
+names, properties by name, `ProcessEvent`, the game thread and console variables, under `xt::unreal`. The kit has the
+code and none of the numbers. The layout header is the mod's, with every offset, vtable slot, flag and pattern of its
+game's engine in `namespace xt::unreal::off`. Vectors are floats before UE 5 and doubles after. A mod that doesn't call it
+has none of this in it.
+
+## Developer tools
+
+These need Python 3.11 or newer. The first three only work with a dev build, one that calls `xtkit_hotload`.
+
+`dev/remote.py` drives the menu of a running game through a local pipe, by row id and without focus. `list` shows every
+row, `set player.god on` sets one, `press` and `run` do what a click does, and `save lists.json` writes down what every
+browser holds. `--help` has the rest. A button that asks first is refused until it gets `--yes`.
+
+`dev/checks.py` runs the checks in a mod's `dev/checks.toml` and sorts every row into seen working, partly checked or never
+run. A row that took its value is only partly checked. It counts as seen when something read from the game proves it.
+
+`dev/shoot.py` draws the pages in a plan to transparent PNGs, in either layout. It needs `xtkit_shots(<target>)` in the
+mod's CMakeLists.txt after `xtkit_hotload`.
+
+`dev/pack.py` makes a mod's release zip from its release build and `dev/mod.toml`. It refuses a build that's out of date,
+needs a runtime or has any of the dev tools in it.
+
+`dev/drive.py` works every row of the sandbox through the pipe and checks each one. With
+`--exe build/release/offline/Release/xtoffline.exe --serve` it opens no window.
+
 ## Building on its own
 
 `dev/build.ps1` builds the library alone, plus the sandbox. It needs Visual Studio with the C++ CMake tools.
@@ -130,6 +158,8 @@ Options pick how the game reads its input, so it can act like the games the kit 
 - `--prompts xbox` or `playstation` pins the pad's button prompts.
 - `--items 3000` fills the Spawn browser with that many entries, for a stress run.
 - `--contact-sheet` draws every glyph with its name over the game.
+
+- `--background` opens it behind every other window, for driving it with `dev/remote.py`.
 
 The lines at the bottom right show what reached the game.
 

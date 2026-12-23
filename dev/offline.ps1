@@ -1,12 +1,12 @@
 # Builds the offline renderer and runs every scene in it. Each draws the real menu and toasts to pictures and checks
 # how they act, with no window and no focus, so it can run while a game does. -Only picks scenes, like toast-rules or
-# toast*. -Backdrop day or night puts a made-up game behind the menu. New scenes go in offline/menu.cpp and
-# offline/toasts.cpp.
-param([string]$Only = '*', [ValidateSet('', 'day', 'night')][string]$Backdrop = '')
+# toast*. -Backdrop day or night puts a made-up game behind the menu. -Preset builds in another folder. New scenes go in
+# offline/menu.cpp, offline/input.cpp and offline/toasts.cpp.
+param([string]$Only = '*', [ValidateSet('', 'day', 'night')][string]$Backdrop = '', [string]$Preset = 'release')
 
 $root = Split-Path $PSScriptRoot
-$exe = Join-Path $root 'build\release\offline\Release\xtoffline.exe'
-& (Join-Path $PSScriptRoot 'build.ps1') -Target xtoffline
+$exe = Join-Path $root "build\$Preset\offline\Release\xtoffline.exe"
+& (Join-Path $PSScriptRoot 'build.ps1') -Preset $Preset -Target xtoffline
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 $scenes = @(& $exe --list | Where-Object { $_ -like $Only })

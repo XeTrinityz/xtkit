@@ -2,8 +2,8 @@
 
 #include <span>
 
-// To add a scene, write a function that works the stage and give it a line in the table at the end of menu.cpp or
-// toasts.cpp. dev/offline.ps1 runs every scene there is, each in a process of its own, so none sees what another left.
+// To add a scene, write a function that works the stage and give it a line in the table at the end of its file.
+// dev/offline.ps1 runs every scene there is, each in a process of its own, so none sees what another left.
 namespace offline
 {
     struct Scene
@@ -15,6 +15,7 @@ namespace offline
         void (*play)();
     };
 
+    std::span<const Scene> InputScenes();
     std::span<const Scene> MenuScenes();
     std::span<const Scene> ToastScenes();
 }

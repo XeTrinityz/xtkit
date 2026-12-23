@@ -312,7 +312,7 @@ namespace xt::render
             input::keyboard::SetWantsText(typing && io.WantTextInput);
         }
         // Without its hooks the cursor guard can't stop the game locking the cursor, so free it every frame.
-        if (input::CursorMode())
+        if (input::CursorMode() && input::Focused())
             input::oscursor::Free();
         input::Tick();
         novus::menu::Frame(input::MenuOpen());

@@ -13,6 +13,7 @@
 #include "xt/core/hooks.h"
 #include "xt/core/log.h"
 #include "xt/input/actions.h"
+#include "xt/input/buttons.h"
 #include "xt/input/keyboard.h"
 #include "xt/input/wndproc.h"
 #include "xt/render/render.h"
@@ -29,6 +30,9 @@ namespace xt::input::rawinput
 
         constexpr USHORT Releases = RI_MOUSE_BUTTON_1_UP | RI_MOUSE_BUTTON_2_UP | RI_MOUSE_BUTTON_3_UP |
                                     RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_UP;
+
+        constexpr USHORT Presses = RI_MOUSE_BUTTON_1_DOWN | RI_MOUSE_BUTTON_2_DOWN | RI_MOUSE_BUTTON_3_DOWN |
+                                   RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN;
 
         // DirectInput reads raw input itself, and the DirectInput hooks take care of what it hands the game. Changing it
         // here as well would starve those of the mouse and the keys.
@@ -113,14 +117,48 @@ namespace xt::input::rawinput
             }
         }
 
-        void Still(RAWINPUT& input)
+        std::mutex buttonLock;
+        Buttons buttons;
+        // The last mouse event read by its handle, for the same reason as the last key.
+        HRAWINPUT lastMouse = nullptr;
+        USHORT lastFlags = 0;
+        USHORT lastKept = 0;
+
+        // The button flags the game may see. Flags come in pairs, a press and then its release one bit up.
+        USHORT GameButtons(const RAWMOUSE& mouse, HRAWINPUT handle, bool menus)
         {
-            if (input.header.dwType != RIM_TYPEMOUSE)
-                return;
+            std::scoped_lock guard(buttonLock);
+            const USHORT flags = mouse.usButtonFlags;
+            if (handle && handle == lastMouse && flags == lastFlags)
+                return lastKept;
+            USHORT kept = flags & ~(Presses | Releases);
+            for (USHORT press = RI_MOUSE_BUTTON_1_DOWN; press <= RI_MOUSE_BUTTON_5_DOWN; press <<= 2)
+                for (const bool down : {true, false})
+                    if (const USHORT flag = down ? press : static_cast<USHORT>(press << 1);
+                        (flags & flag) && buttons.Pass(press, down, menus))
+                        kept |= flag;
+            lastMouse = handle;
+            lastFlags = flags;
+            lastKept = kept;
+            return kept;
+        }
+
+        // Leaves the game its own part of a mouse event.
+        void Mouse(RAWINPUT& input, HRAWINPUT handle)
+        {
             RAWMOUSE& mouse = input.data.mouse;
+            const bool menus = CursorMode();
+            const USHORT kept = GameButtons(mouse, handle, menus);
+            if (!menus)
+            {
+                Used(input);
+                mouse.usButtonFlags = kept;
+                return;
+            }
+            Wheel(input, handle);
             mouse.lLastX = 0;
             mouse.lLastY = 0;
-            mouse.usButtonFlags &= Releases;
+            mouse.usButtonFlags = kept & Releases;
             mouse.usButtonData = 0;
         }
 
@@ -137,13 +175,7 @@ namespace xt::input::rawinput
             else if (raw->header.dwType == RIM_TYPEMOUSE)
             {
                 Log("messages");
-                if (CursorMode())
-                {
-                    Wheel(*raw, input);
-                    Still(*raw);
-                }
-                else
-                    Used(*raw);
+                Mouse(*raw, input);
             }
             return result;
         }
@@ -162,13 +194,7 @@ namespace xt::input::rawinput
                 else if (raw->header.dwType == RIM_TYPEMOUSE)
                 {
                     Log("buffers");
-                    if (CursorMode())
-                    {
-                        Wheel(*raw, nullptr);
-                        Still(*raw);
-                    }
-                    else
-                        Used(*raw);
+                    Mouse(*raw, nullptr);
                 }
                 // NEXTRAWINPUTBLOCK, spelled out: its QWORD isn't declared with WIN32_LEAN_AND_MEAN.
                 raw = reinterpret_cast<RAWINPUT*>((reinterpret_cast<uintptr_t>(raw) + raw->header.dwSize + 7) & ~uintptr_t{7});
@@ -200,8 +226,11 @@ namespace xt::input::rawinput
         RAWINPUT raw{};
         UINT size = sizeof(raw);
         const auto input = reinterpret_cast<HRAWINPUT>(handle);
-        if (originalData(input, RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1) ||
-            raw.header.dwType != RIM_TYPEKEYBOARD)
+        if (originalData(input, RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1))
+            return false;
+        if (raw.header.dwType == RIM_TYPEMOUSE)
+            return (GameButtons(raw.data.mouse, input, CursorMode()) & Releases) != 0;
+        if (raw.header.dwType != RIM_TYPEKEYBOARD)
             return false;
         Keyboard(raw, input);
         return true;

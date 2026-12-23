@@ -1,12 +1,13 @@
 # Plays every sandbox script on every kind of game input and prints what failed. Each run brings the sandbox window to
 # the front for a few seconds, so the PC can't be used while it runs. The full suite takes a long time and is for rare
 # checks. -Quick plays a few scripts on the default setup only, for a check after each change.
-param([string]$Only = '', [switch]$Quick)
+# -Preset plays the sandbox from another build folder.
+param([string]$Only = '', [switch]$Quick, [string]$Preset = 'release')
 
 $quickScripts = @('smoke', 'keys-mnk', 'pad-rows', 'browser-mnk')
 
 $root = Split-Path $PSScriptRoot
-$exe = Join-Path $root 'build\release\sandbox\Release\xtsandbox.exe'
+$exe = Join-Path $root "build\$Preset\sandbox\Release\xtsandbox.exe"
 if (-not (Test-Path $exe)) { throw "Build first with dev/build.ps1. $exe isn't there." }
 
 $setups = @(
@@ -20,6 +21,7 @@ $setups = @(
     '--mouse raw',
     '--mouse raw-nolegacy',
     '--mouse dinput',
+    '--mouse dinput --mouse-snapshots',
     '--keys dinput-exclusive --mouse raw-nolegacy --pad fake-nested'
 )
 # Scripts that only touch the pad don't change with the keyboard and mouse setup, so they run once.

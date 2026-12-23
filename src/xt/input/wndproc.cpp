@@ -1,5 +1,6 @@
 #include "xt/input/wndproc.h"
 
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstdlib>
@@ -13,6 +14,7 @@
 #include "xt/features/catalog.h"
 #include "xt/features/settings.h"
 #include "xt/input/actions.h"
+#include "xt/input/buttons.h"
 #include "xt/input/camera.h"
 #include "xt/input/oscursor.h"
 #include "xt/input/dinput.h"
@@ -185,17 +187,24 @@ namespace xt::input
             return (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || message == WM_INPUT;
         }
 
-        // The buttons whose press reached the game. The game thread only.
-        unsigned gameButtons = 0;
+        // The game thread only.
+        Buttons buttons;
 
         bool PointerIsMenus()
         {
             return open && (keyboardMenu ? pointerOn.load() : cursor.load());
         }
 
-        // Whether this release is the game's. One held when the menu took the mouse is, so it doesn't stick. A click in
-        // the menu isn't, since some games press what is under the mouse on the release alone.
-        bool TakeRelease(UINT message, WPARAM wParam)
+        enum class Release
+        {
+            None,
+            Games,
+            Menus,
+        };
+
+        // Whose release this is, when it is one. Some games press what is under the mouse on the release alone, so a
+        // click in the menu keeps its own.
+        Release TakeRelease(UINT message, WPARAM wParam)
         {
             const unsigned extra = GET_XBUTTON_WPARAM(wParam) == XBUTTON2 ? 16u : 8u;
             unsigned button = 0;
@@ -231,13 +240,10 @@ namespace xt::input
                 button = extra;
                 break;
             default:
-                return false;
+                return Release::None;
             }
-            const bool held = (gameButtons & button) != 0;
-            gameButtons &= ~button;
-            if (down && !PointerIsMenus())
-                gameButtons |= button;
-            return !down && held;
+            const bool pass = buttons.Pass(button, down, PointerIsMenus());
+            return down ? Release::None : pass ? Release::Games : Release::Menus;
         }
 
         // Runs on the game thread, the same one that hid the cursor, so the show counter matches.
@@ -386,22 +392,26 @@ namespace xt::input
                 MouseUsed(1000);
         }
 
-        // Enter, Backspace, Esc and Space also arrive as characters. One from a press the menu took is the menu's too.
-        bool TakenCharacter(WPARAM character)
+        // By scan code, whether the menu took the key's last press. The game thread only.
+        std::array<bool, 512> scanTaken{};
+
+        size_t ScanOf(LPARAM lParam)
         {
-            switch (character)
-            {
-            case '\r':
-                return keyboard::Taken(VK_RETURN);
-            case '\b':
-                return keyboard::Taken(VK_BACK);
-            case 0x1B:
-                return keyboard::Taken(VK_ESCAPE);
-            case ' ':
-                return keyboard::Taken(VK_SPACE);
-            default:
-                return false;
-            }
+            return static_cast<size_t>(lParam >> 16) & 0x1FF;
+        }
+
+        // A key also arrives as the character it makes, with the key's own scan code. One from a press the menu took is
+        // the menu's too, and stays so while the key is held after the menu closes.
+        bool TakenCharacter(UINT message, LPARAM lParam)
+        {
+            return (message == WM_CHAR || message == WM_DEADCHAR) && scanTaken[ScanOf(lParam)];
+        }
+
+        void FeedImGui(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+        {
+            std::scoped_lock held(render::InputLock());
+            if (ImGui::GetCurrentContext())
+                ImGui_ImplWin32_WndProcHandler(hwnd, message, wParam, lParam);
         }
 
         LRESULT CALLBACK Proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
@@ -449,9 +459,10 @@ namespace xt::input
 
             if (message == WM_DEVICECHANGE)
                 pad::Rescan();
-            // A raw key is the game's to read, minus the keys the menu has. Only the raw mouse is held back.
-            const bool rawKey = message == WM_INPUT && rawinput::Read(lParam);
-            const bool mouseInput = IsMouseInput(message) && !rawKey;
+            // A raw key is the game's to read, minus the keys the menu has. Of the raw mouse it only gets the release of a
+            // button it holds.
+            const bool rawGames = message == WM_INPUT && rawinput::Read(lParam);
+            const bool mouseInput = IsMouseInput(message) && !rawGames;
             // The releases of whatever is held go to the window that took over.
             if (message == WM_KILLFOCUS || (message == WM_ACTIVATEAPP && !wParam))
                 keyboard::Clear();
@@ -462,28 +473,26 @@ namespace xt::input
             const bool keyUp = message == WM_KEYUP || message == WM_SYSKEYUP;
             const bool taken = (keyDown || keyUp) && keyboard::OnKey(keyboard::Source::Window, static_cast<UINT>(wParam),
                                                          keyDown, (lParam & (1 << 30)) != 0);
+            if (keyDown || keyUp)
+                scanTaken[ScanOf(lParam)] = keyDown && taken;
             NoteMouse(message, lParam);
-            const bool gameRelease = TakeRelease(message, wParam);
+            const Release release = TakeRelease(message, wParam);
 
             // The keyboard and mouse menu is ImGui's: it gets every message and the mouse is the menu's.
             if (open && keyboardMenu && pointerOn)
             {
-                {
-                    std::scoped_lock held(render::InputLock());
-                    if (ImGui::GetCurrentContext())
-                        ImGui_ImplWin32_WndProcHandler(hwnd, message, wParam, lParam);
-                }
+                FeedImGui(hwnd, message, wParam, lParam);
                 // The game's own answer would put its cursor back, or none at all.
                 if (message == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT)
                 {
                     oscursor::Set(oscursor::Drawn() ? nullptr : arrow);
                     return TRUE;
                 }
-                if (message == WM_INPUT && !rawKey)
+                if (message == WM_INPUT && !rawGames)
                     return DefWindowProcW(hwnd, message, wParam, lParam);
-                if (mouseInput && !gameRelease)
+                if (mouseInput && release != Release::Games)
                     return 0;
-                if (taken || (message == WM_CHAR && (keyboard::WantsText() || TakenCharacter(wParam))))
+                if (taken || (message == WM_CHAR && keyboard::WantsText()) || TakenCharacter(message, lParam))
                     return 0;
                 return CallWindowProcW(original, hwnd, message, wParam, lParam);
             }
@@ -499,6 +508,16 @@ namespace xt::input
                 return 0;
             }
 
+            if (TakenCharacter(message, lParam))
+                return 0;
+            // A click that began in the menu and ends after it let go of the mouse. ImGui still has to hear of it, since
+            // it captured the mouse for the click.
+            if (release == Release::Menus && !PointerIsMenus())
+            {
+                FeedImGui(hwnd, message, wParam, lParam);
+                return 0;
+            }
+
             // The controller menu's own pointer. The keyboard and mouse menu's is handled above.
             const bool padPointer = open && !keyboardMenu && cursor;
             if (!(padPointer && mouseInput) && camera::OnMessage(message, wParam, lParam))
@@ -506,9 +525,6 @@ namespace xt::input
 
             if (!open)
                 return CallWindowProcW(original, hwnd, message, wParam, lParam);
-
-            if (message == WM_CHAR && TakenCharacter(wParam))
-                return 0;
 
             if (padPointer)
             {
@@ -518,7 +534,7 @@ namespace xt::input
                     return TRUE;
                 }
                 // WM_INPUT must reach DefWindowProc so the system frees the raw input.
-                if (message == WM_INPUT && !rawKey)
+                if (message == WM_INPUT && !rawGames)
                     return DefWindowProcW(hwnd, message, wParam, lParam);
                 if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK)
                     PushButton(true);
@@ -528,7 +544,7 @@ namespace xt::input
                     Push(Action::Back);
                 else if (message == WM_MOUSEWHEEL)
                     PushWheel(static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA);
-                if (mouseInput && !gameRelease)
+                if (mouseInput && release != Release::Games)
                     return 0;
             }
 

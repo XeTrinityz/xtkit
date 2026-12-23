@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <mutex>
 
 #define DIRECTINPUT_VERSION 0x0800
@@ -27,6 +28,8 @@ namespace sandbox::game
         std::mutex lock;
         Seen seen;
         std::array<bool, 256> held{};
+        std::array<bool, 6> buttons{};
+        BYTE lastButtons[8]{};
         WORD padHeld = 0;
         float yaw = 0;
         float pitch = 0;
@@ -46,6 +49,7 @@ namespace sandbox::game
             if (key >= 256)
                 return;
             std::scoped_lock guard(lock);
+            seen.events.push_back({Event::Kind::Key, key, down});
             if (down && !held[key])
                 seen.key[key] = true;
             held[key] = down;
@@ -56,15 +60,28 @@ namespace sandbox::game
             if (!dx && !dy)
                 return;
             std::scoped_lock guard(lock);
+            seen.events.push_back({Event::Kind::Move});
             seen.mouseTravel += std::labs(dx) + std::labs(dy);
             yaw += static_cast<float>(dx) * 0.1f;
             pitch = std::clamp(pitch - static_cast<float>(dy) * 0.1f, -80.0f, 80.0f);
         }
 
-        void Clicked()
+        // From 1 to 5. The rest of what a mouse can have isn't kept.
+        void Button(UINT button, bool down)
+        {
+            if (button < 1 || button >= buttons.size())
+                return;
+            std::scoped_lock guard(lock);
+            seen.events.push_back({Event::Kind::Button, button, down});
+            buttons[button] = down;
+            if (down)
+                ++seen.clicks;
+        }
+
+        void Wheel()
         {
             std::scoped_lock guard(lock);
-            ++seen.clicks;
+            seen.events.push_back({Event::Kind::Wheel});
         }
 
         UINT FromScan(DWORD code)
@@ -190,6 +207,23 @@ namespace sandbox::game
         {
             if (!mouse)
                 return;
+            if (options.mouseSnapshots)
+            {
+                DIMOUSESTATE2 state{};
+                if (FAILED(mouse->GetDeviceState(sizeof(state), &state)))
+                {
+                    mouse->Acquire();
+                    return;
+                }
+                Moved(state.lX, state.lY);
+                if (state.lZ)
+                    Wheel();
+                for (UINT i = 0; i < 8; ++i)
+                    if ((state.rgbButtons[i] ^ lastButtons[i]) & 0x80)
+                        Button(i + 1, (state.rgbButtons[i] & 0x80) != 0);
+                std::copy(std::begin(state.rgbButtons), std::end(state.rgbButtons), lastButtons);
+                return;
+            }
             DIDEVICEOBJECTDATA events[64];
             DWORD count = 64;
             if (FAILED(mouse->GetDeviceData(sizeof(DIDEVICEOBJECTDATA), events, &count, 0)))
@@ -204,8 +238,10 @@ namespace sandbox::game
                     Moved(value, 0);
                 else if (events[i].dwOfs == DIMOFS_Y)
                     Moved(0, value);
-                else if (events[i].dwOfs >= DIMOFS_BUTTON0 && events[i].dwOfs <= DIMOFS_BUTTON7 && (value & 0x80))
-                    Clicked();
+                else if (events[i].dwOfs == DIMOFS_Z)
+                    Wheel();
+                else if (events[i].dwOfs >= DIMOFS_BUTTON0 && events[i].dwOfs <= DIMOFS_BUTTON7)
+                    Button(events[i].dwOfs - DIMOFS_BUTTON0 + 1, (value & 0x80) != 0);
             }
         }
 
@@ -287,6 +323,11 @@ namespace sandbox::game
             direct->Release();
         direct = nullptr;
         ClipCursor(nullptr);
+        lastKeys = {};
+        std::ranges::fill(lastButtons, BYTE{0});
+        std::scoped_lock guard(lock);
+        held = {};
+        buttons = {};
     }
 
     void Frame()
@@ -310,11 +351,12 @@ namespace sandbox::game
                 Key(Plain(static_cast<UINT>(wParam)), message == WM_KEYDOWN || message == WM_SYSKEYDOWN);
             return false;
         case WM_CHAR:
+        {
+            std::scoped_lock guard(lock);
+            seen.events.push_back({Event::Kind::Character, static_cast<UINT>(wParam), true});
             if (wParam >= 0x20 && wParam != 0x7F)
-            {
-                std::scoped_lock guard(lock);
                 seen.typed.push_back(static_cast<wchar_t>(wParam));
-            }
+        }
             result = 0;
             return true;
         case WM_INPUT:
@@ -323,18 +365,7 @@ namespace sandbox::game
             UINT size = sizeof(raw);
             if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) !=
                 static_cast<UINT>(-1))
-            {
-                if (raw.header.dwType == RIM_TYPEKEYBOARD && options.keys == "raw")
-                    Key(Plain(raw.data.keyboard.VKey), !(raw.data.keyboard.Flags & RI_KEY_BREAK));
-                else if (raw.header.dwType == RIM_TYPEMOUSE && options.mouse.starts_with("raw"))
-                {
-                    if (!(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE))
-                        Moved(raw.data.mouse.lLastX, raw.data.mouse.lLastY);
-                    if (raw.data.mouse.usButtonFlags &
-                        (RI_MOUSE_BUTTON_1_DOWN | RI_MOUSE_BUTTON_2_DOWN | RI_MOUSE_BUTTON_3_DOWN))
-                        Clicked();
-                }
-            }
+                OnRaw(raw);
             result = DefWindowProcW(hwnd, message, wParam, lParam);
             return true;
         }
@@ -355,10 +386,28 @@ namespace sandbox::game
             }
             return false;
         case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
         case WM_RBUTTONDOWN:
+        case WM_RBUTTONUP:
         case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP:
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONUP:
             if (options.mouse == "messages")
-                Clicked();
+            {
+                const bool down = message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN ||
+                                  message == WM_XBUTTONDOWN;
+                const UINT button = message == WM_LBUTTONDOWN || message == WM_LBUTTONUP   ? 1u
+                                    : message == WM_RBUTTONDOWN || message == WM_RBUTTONUP ? 2u
+                                    : message == WM_MBUTTONDOWN || message == WM_MBUTTONUP ? 3u
+                                    : GET_XBUTTON_WPARAM(wParam) == XBUTTON1               ? 4u
+                                                                                           : 5u;
+                Button(button, down);
+            }
+            return false;
+        case WM_MOUSEWHEEL:
+            if (options.mouse == "messages")
+                Wheel();
             return false;
         case WM_SETCURSOR:
             // A game with mouse look shows no cursor of its own.
@@ -372,6 +421,72 @@ namespace sandbox::game
         default:
             return false;
         }
+    }
+
+    void OnRaw(const RAWINPUT& raw)
+    {
+        if (raw.header.dwType == RIM_TYPEKEYBOARD && options.keys == "raw")
+        {
+            // 0xFF is no key.
+            if (raw.data.keyboard.VKey < 0xFF)
+                Key(Plain(raw.data.keyboard.VKey), !(raw.data.keyboard.Flags & RI_KEY_BREAK));
+        }
+        else if (raw.header.dwType == RIM_TYPEMOUSE && options.mouse.starts_with("raw"))
+        {
+            const RAWMOUSE& read = raw.data.mouse;
+            if (!(read.usFlags & MOUSE_MOVE_ABSOLUTE))
+                Moved(read.lLastX, read.lLastY);
+            if (read.usButtonFlags & RI_MOUSE_WHEEL)
+                Wheel();
+            for (UINT button = 1; button <= 5; ++button)
+            {
+                const auto press = static_cast<USHORT>(RI_MOUSE_BUTTON_1_DOWN << ((button - 1) * 2));
+                if (read.usButtonFlags & press)
+                    Button(button, true);
+                if (read.usButtonFlags & (press << 1))
+                    Button(button, false);
+            }
+        }
+    }
+
+    std::string Describe(const std::vector<Event>& events)
+    {
+        std::string text;
+        for (const Event& event : events)
+        {
+            text += text.empty() ? "" : ", ";
+            switch (event.kind)
+            {
+            case Event::Kind::Key:
+                text += std::format("key {:#04x} {}", event.code, event.down ? "down" : "up");
+                break;
+            case Event::Kind::Button:
+                text += std::format("button {} {}", event.code, event.down ? "down" : "up");
+                break;
+            case Event::Kind::Wheel:
+                text += "wheel";
+                break;
+            case Event::Kind::Move:
+                text += "move";
+                break;
+            case Event::Kind::Character:
+                text += std::format("character {:#04x}", event.code);
+                break;
+            }
+        }
+        return text.empty() ? "nothing" : text;
+    }
+
+    bool Holds(Event::Kind kind, UINT code)
+    {
+        std::scoped_lock guard(lock);
+        return kind == Event::Kind::Button ? code < buttons.size() && buttons[code] : code < held.size() && held[code];
+    }
+
+    bool HoldsAnything()
+    {
+        std::scoped_lock guard(lock);
+        return std::ranges::count(held, true) || std::ranges::count(buttons, true);
     }
 
     Seen Read()
@@ -417,13 +532,11 @@ namespace sandbox::game
             text += text.empty() ? "" : " ";
             text += narrow;
         }
+        for (size_t button = 1; button < buttons.size(); ++button)
+            if (buttons[button])
+                text += std::format("{}Mouse{}", text.empty() ? "" : " ", button);
         if (padHeld)
-        {
-            char buttons[16];
-            std::snprintf(buttons, sizeof(buttons), "pad 0x%04X", padHeld);
-            text += text.empty() ? "" : " ";
-            text += buttons;
-        }
+            text += std::format("{}pad {:#06X}", text.empty() ? "" : " ", padHeld);
         return text.empty() ? "nothing" : text;
     }
 

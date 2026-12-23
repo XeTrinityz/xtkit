@@ -24,6 +24,7 @@ namespace sandbox::pages
         std::atomic<int> ticks = 0;
         std::string name = "Sandbox";
         std::string search;
+        std::string spotName = "Spot";
 
         void AddPlayer()
         {
@@ -134,8 +135,11 @@ namespace sandbox::pages
 
             auto* spot = Make<Toggle>("items.list.pinned", "Saved Spot", "Has its own options.");
             spot->options = {
-                Make<TextField>("items.list.rename", "Rename", "A new name.", [] { return std::string("Spot"); },
-                    [](std::string text) { log::Info("sandbox: renamed to {}", text); }),
+                Make<TextField>("items.list.rename", "Rename", "A new name.", [] { return spotName; },
+                    [](std::string text) {
+                        log::Info("sandbox: renamed to {}", text);
+                        spotName = std::move(text);
+                    }),
                 Make<Toggle>("items.list.pin", "Pin", "Keeps it on top."),
                 Make<Button>("items.list.delete", "Delete", "Removes it.", [] { log::Info("sandbox: deleted"); }),
             };

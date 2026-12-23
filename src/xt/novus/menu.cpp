@@ -17,6 +17,9 @@
 #include "xt/novus/pad.h"
 #include "xt/novus/shell.h"
 #include "xt/novus/theme.h"
+#ifdef XTKIT_REMOTE
+#include "xt/dev/remote.h"
+#endif
 
 namespace xt::novus::menu
 {
@@ -84,6 +87,9 @@ namespace xt::novus::menu
             for (const auto& tab : page.tabs)
                 if (tab.browser)
                     tab.browser->Sync();
+#ifdef XTKIT_REMOTE
+        remote::Frame();
+#endif
 
         auto& io = ImGui::GetIO();
         Anim::NewFrame(io.DeltaTime);

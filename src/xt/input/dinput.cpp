@@ -18,6 +18,7 @@
 #include "xt/core/hooks.h"
 #include "xt/core/log.h"
 #include "xt/input/actions.h"
+#include "xt/input/buttons.h"
 #include "xt/input/keyboard.h"
 #include "xt/input/oscursor.h"
 #include "xt/input/wndproc.h"
@@ -73,6 +74,9 @@ namespace xt::input::dinput
         ImVec2 pointer;
         std::array<bool, 8> buttonsDown{};
         std::atomic<bool> drivesPointer = false;
+        // Whose each button is, in the events and in the snapshots. Under keyLock.
+        Buttons eventButtons;
+        Buttons stateButtons;
 
         void LogMouse(const char* how)
         {
@@ -134,12 +138,13 @@ namespace xt::input::dinput
         {
             if (key >= keyDown.size())
                 return false;
-            if (keyDown[key] != down)
-            {
-                keyDown[key] = down;
-                hidden[key] = keyboard::OnKey(keyboard::Source::DirectInput, VirtualKey(key), down);
-            }
-            return hidden[key];
+            if (keyDown[key] == down)
+                return hidden[key];
+            keyDown[key] = down;
+            const bool menus = keyboard::OnKey(keyboard::Source::DirectInput, VirtualKey(key), down);
+            // Its release is the menu's too, but after that the key is free again.
+            hidden[key] = menus && down;
+            return menus;
         }
 
         // Which devices are keyboards and which are mice. A game can let a device go and make another at the same
@@ -206,19 +211,27 @@ namespace xt::input::dinput
                     return result;
                 LogMouse(size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2) ? "snapshots" : "snapshots in its own layout");
                 const bool plain = size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2);
+                auto* state = static_cast<DIMOUSESTATE2*>(data);
+                const int count = size == sizeof(DIMOUSESTATE2) ? 8 : 4;
+                unsigned down = 0;
+                for (int i = 0; plain && i < count; ++i)
+                    if (state->rgbButtons[i] & 0x80)
+                        down |= 1u << i;
+                const unsigned games = stateButtons.Snapshot(down, CursorMode());
                 if (!CursorMode())
                 {
                     ReleasePointer();
-                    if (plain)
-                        MouseUsed(std::abs(static_cast<const DIMOUSESTATE*>(data)->lX) +
-                                  std::abs(static_cast<const DIMOUSESTATE*>(data)->lY));
+                    if (!plain)
+                        return result;
+                    MouseUsed(std::abs(state->lX) + std::abs(state->lY));
+                    for (int i = 0; i < count; ++i)
+                        if ((down & ~games) & (1u << i))
+                            state->rgbButtons[i] = 0;
                     return result;
                 }
                 if (KeyboardLayout() && plain)
                 {
-                    const auto* state = static_cast<const DIMOUSESTATE2*>(data);
                     std::array<int, 8> buttons{};
-                    const int count = size == sizeof(DIMOUSESTATE2) ? 8 : 4;
                     for (int i = 0; i < 8; ++i)
                         buttons[i] = i < count ? ((state->rgbButtons[i] & 0x80) ? 1 : 0) : -1;
                     FeedPointer(static_cast<float>(state->lX), static_cast<float>(state->lY), static_cast<float>(state->lZ),
@@ -267,9 +280,10 @@ namespace xt::input::dinput
                         travel += std::abs(static_cast<LONG>(event->dwData));
                 MouseUsed(travel);
             }
-            if (device && device->mouse && CursorMode())
+            if (device && device->mouse)
             {
-                if (KeyboardLayout() && !peek)
+                const bool menus = CursorMode();
+                if (menus && KeyboardLayout() && !peek)
                 {
                     float dx = 0, dy = 0, wheel = 0;
                     std::array<int, 8> buttons;
@@ -289,14 +303,18 @@ namespace xt::input::dinput
                     }
                     FeedPointer(dx, dy, wheel, buttons);
                 }
-                // Releases still reach the game, so a button held when cursor mode started doesn't stick.
                 DWORD kept = 0;
                 for (DWORD i = 0; i < *count; ++i)
                 {
                     auto* event = EventAt(data, size, i);
-                    const bool release = event->dwOfs >= DIMOFS_BUTTON0 && event->dwOfs <= DIMOFS_BUTTON7 &&
-                                         !(event->dwData & 0x80);
-                    if (!release)
+                    bool pass = !menus;
+                    if (event->dwOfs >= DIMOFS_BUTTON0 && event->dwOfs <= DIMOFS_BUTTON7)
+                    {
+                        const unsigned button = 1u << (event->dwOfs - DIMOFS_BUTTON0);
+                        const bool down = (event->dwData & 0x80) != 0;
+                        pass = peek ? eventButtons.Peek(button, down, menus) : eventButtons.Pass(button, down, menus);
+                    }
+                    if (!pass)
                         continue;
                     if (kept != i)
                         std::memmove(EventAt(data, size, kept), event, size);

@@ -46,6 +46,7 @@ namespace
             "  --keys messages|raw|dinput|dinput-exclusive   how the game reads its keys\n"
             "  --key-snapshots                               DirectInput keys by GetDeviceState\n"
             "  --mouse messages|raw|raw-nolegacy|dinput      how the game reads its mouse\n"
+            "  --mouse-snapshots                             DirectInput mouse by GetDeviceState\n"
             "  --recenter on|off                             mouse look that keeps the cursor in the middle\n"
             "  --pad none|xinput1_4|xinput1_3|xinput9_1_0|fake|fake-nested\n"
             "  --early                                       hook the kit in before the swap chain is made\n"
@@ -55,6 +56,7 @@ namespace
             "  --items N                                    how many entries the Spawn browser has, 240 by default\n"
             "  --contact-sheet                              every glyph with its name over the game\n"
             "  --camera-panel                               the free camera's controls over the game\n"
+            "  --background                                 open behind everything and never take focus\n"
             "  --fresh                                       start from default settings\n"
             "  --welcomed                                    skip the welcome\n"
             "  --script FILE   play a test, then close. Its own --options lines count too.\n"
@@ -75,6 +77,8 @@ namespace
                 options.keySnapshots = true;
             else if (arg == "--mouse")
                 options.mouse = value();
+            else if (arg == "--mouse-snapshots")
+                options.mouseSnapshots = true;
             else if (arg == "--recenter")
                 options.recenter = value() != "off";
             else if (arg == "--pad")
@@ -91,6 +95,8 @@ namespace
                 options.contactSheet = true;
             else if (arg == "--camera-panel")
                 options.cameraPanel = true;
+            else if (arg == "--background")
+                options.background = true;
             else if (arg == "--items")
                 options.items = std::max(1, std::atoi(value().c_str()));
             else if (arg == "--fresh")
@@ -261,7 +267,10 @@ int main(int argc, char** argv)
     const HWND window = MakeWindow();
     if (!window)
         return 1;
-    ShowWindow(window, SW_SHOWNORMAL);
+    if (options.background)
+        SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    else
+        ShowWindow(window, SW_SHOWNORMAL);
     if (!sandbox::game::Start(window, options))
         std::printf("the game's input didn't all start, see the log\n");
 

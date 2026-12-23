@@ -29,6 +29,8 @@ namespace offline::stage
     ImVec2 mouse = Nowhere;
     bool button = false;
     float frameTime = 1.0f / 60.0f;
+    input::Device pad = input::Device::Xbox;
+    std::function<void()> eachFrame;
     ImRect toasts;
 
     namespace
@@ -71,12 +73,14 @@ namespace offline::stage
                 for (const auto& tab : page.tabs)
                     if (tab.browser)
                         tab.browser->Sync();
+            if (eachFrame)
+                eachFrame();
             novus::Anim::NewFrame(io.DeltaTime);
             static const auto scale = dynamic_cast<const Slider*>(catalog::Find("settings.menu.scale"));
             novus::ThemeStore::Resolve(io.DisplaySize.y, std::max({desktopScale, 1.0f, io.DisplaySize.y / 1080.0f}),
                 scale ? scale->Value() / 100.0f : 1.0f);
 
-            input::SetLastDevice(desk ? input::Device::Keyboard : input::Device::Xbox);
+            input::SetLastDevice(desk ? input::Device::Keyboard : pad);
             static bool wasDesk = desk;
             if (desk != wasDesk)
             {
@@ -162,6 +166,15 @@ namespace offline::stage
             std::printf("shot  %s\n", paths::Text(file).c_str());
         else
             Check(false, "couldn't write " + paths::Text(file));
+    }
+
+    Picture Cutout()
+    {
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        Picture picture = Clear(static_cast<int>(size.x), static_cast<int>(size.y));
+        Step();
+        Rasterise(ImGui::GetDrawData(), picture);
+        return picture;
     }
 
     void Check(bool ok, const std::string& what)

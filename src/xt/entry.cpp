@@ -18,6 +18,9 @@
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
 #include "xt/pages/settings.h"
+#ifdef XTKIT_REMOTE
+#include "xt/dev/remote.h"
+#endif
 
 namespace xt
 {
@@ -64,6 +67,9 @@ namespace xt
                     setup.start();
                 started = true;
                 log::Info("start: {} {} is up", mod::Name(), mod::Version());
+#ifdef XTKIT_REMOTE
+                remote::Start();
+#endif
             }
             catch (const std::exception& error)
             {
@@ -131,6 +137,9 @@ namespace xt
             starter.request_stop();
             starter.join();
         }
+#ifdef XTKIT_REMOTE
+        remote::Stop();
+#endif
         if (started)
             Restore();
         settings::SaveNow();

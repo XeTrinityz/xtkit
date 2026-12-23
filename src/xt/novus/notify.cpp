@@ -18,6 +18,9 @@
 #include "xt/novus/pad.h"
 #include "xt/novus/theme.h"
 #include "xt/novus/widgets/widgets.h"
+#ifdef XTKIT_REMOTE
+#include "xt/dev/remote.h"
+#endif
 
 namespace xt::novus {
 namespace {
@@ -432,6 +435,11 @@ void Notify::Post(ToastKind kind, std::string title, std::string text) {
         case ToastKind::Warning: Log::Warn(Cat::Ui, "{}", flat); break;
         default: Log::Info(Cat::Ui, "{}", flat); break;
     }
+
+#ifdef XTKIT_REMOTE
+    static constexpr const char* kKinds[] = {"info", "success", "warning", "error"};
+    remote::Toasted(kKinds[static_cast<size_t>(kind)], title, text);
+#endif
 
     // Translated here since a toast is a caller-built string with no later chance.
     Posted post{kind, core::I18n::TrCopy(title), core::I18n::TrCopy(text)};

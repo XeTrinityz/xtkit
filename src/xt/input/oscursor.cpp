@@ -5,6 +5,7 @@
 
 #include "xt/core/hooks.h"
 #include "xt/core/log.h"
+#include "xt/input/actions.h"
 #include "xt/input/wndproc.h"
 
 namespace xt::input::oscursor
@@ -23,6 +24,8 @@ namespace xt::input::oscursor
 
         std::atomic<bool> holding = false;
         std::atomic<bool> drawn = false;
+        // The game was in front when the menu took the cursor, so there's a place to put it back to.
+        bool moved = false;
         thread_local int ours = 0;
         std::mutex lock;
         // What the game last asked for, put back when the menu lets go.
@@ -137,6 +140,10 @@ namespace xt::input::oscursor
             }
             const bool hidden = !Showing();
             holding = true;
+            // Behind another window the cursor is that window's, so it isn't freed or moved.
+            moved = Focused();
+            if (!moved)
+                return;
             RealClip(nullptr);
             // Nobody saw where the game left a hidden cursor, and that can be anywhere.
             RECT client{};
@@ -151,6 +158,8 @@ namespace xt::input::oscursor
         }
         holding = false;
         drawn = false;
+        if (!moved || !Focused())
+            return;
         std::scoped_lock guard(lock);
         RealSetPos(gamePosition.x, gamePosition.y);
         RealClip(gameClipped ? &gameClip : nullptr);

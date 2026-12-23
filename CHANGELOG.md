@@ -8,10 +8,25 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 
 - `xt::novus::Notify::Post` takes a kind, a title and a text. The `Info`, `Success`, `Warn` and `Error` next to it,
   `ToastField`, the toast history and the `LogRow` widget are gone. Nothing changes for a mod that uses `xt::toast`.
+- Nothing has to change for the new developer tools. To use them:
+  - Add `xtkit_shots(<target>)` after `xtkit_hotload` for pictures of the mod's pages.
+  - Add `dev/mod.toml` and pack with the kit's `dev/pack.py` in place of a copy of it. The top of that script says what
+    goes in the file.
+  - An Unreal mod can call `xtkit_unreal(<target> ENGINE 5.2 LAYOUT game/layout.h)` and drop its own `src/core`. The
+    header holds the engine offsets of its game in `xt::unreal::off`.
 
 ### Changes
 
-- A click in the menu no longer reaches the game. Its release got through, and some games press their buttons on that alone.
+- A click in the menu no longer reaches the game. Its release got through, and some games press their buttons on that
+  alone. This holds for games that read raw input or DirectInput too, and for a click that ends after the menu closed.
+- A mouse button held while the menu opens no longer sticks in a game that reads raw input.
+- A letter still held after the menu closed no longer types into the game.
+- A dev build with `xtkit_hotload` can be driven by a script. `dev/remote.py` lists, sets and presses rows over a pipe only
+  this user on this PC can open, with the game in the background. `dev/checks.py` runs a mod's list of checks with it.
+- `dev/shoot.py` draws a mod's own pages to transparent pictures, with no game and no window.
+- `dev/pack.py` and `dev/build-mod.ps1` build a release for any mod. A zip with any dev part in it is refused.
+- `xtkit_unreal` adds the code Unreal mods used to copy, for UE 4 with float vectors and UE 5 with doubles.
+- A menu opened while the game is in the background leaves the cursor alone.
 - `markers::Marker::glyph` draws a marker as a round pin with a glyph, and `spent` greys it out. Markers without one look
   the same as before.
 - The keyboard layout shows eight pages in the left bar before it scrolls, up from seven.

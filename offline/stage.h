@@ -7,6 +7,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include "picture.h"
 #include "xt/input/actions.h"
 
 // The menu with no window behind it. A scene sets where the pointer is and what's open, runs frames and takes shots.
@@ -19,6 +20,10 @@ namespace offline::stage
     extern ImVec2 mouse;
     extern bool button;
     extern float frameTime;
+    // Whose buttons the controller layout shows.
+    extern xt::input::Device pad;
+    // Inside every frame, before the menu draws.
+    extern std::function<void()> eachFrame;
     // Around the toasts the last frame drew. Empty when there were none.
     extern ImRect toasts;
 
@@ -31,6 +36,8 @@ namespace offline::stage
     void Steps(int frames);
     // The next frame, as a picture.
     void Shot(const std::string& name);
+    // The next frame with nothing behind it, see-through where the menu doesn't draw.
+    Picture Cutout();
     void Check(bool ok, const std::string& what);
     int Failures();
 

@@ -250,14 +250,6 @@ namespace xt::input::keyboard
         return taken[key];
     }
 
-    bool Taken(UINT key)
-    {
-        if (!key || key >= 256)
-            return false;
-        std::scoped_lock guard(lock);
-        return taken[key];
-    }
-
     void Clear()
     {
         std::scoped_lock guard(lock);

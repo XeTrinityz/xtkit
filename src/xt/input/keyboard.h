@@ -18,8 +18,6 @@ namespace xt::input::keyboard
     // A key went down or came up, as a virtual key. True when the menu has this press and the source must keep it from
     // the game. Repeat is a held key's own repeat, which only the window sends.
     bool OnKey(Source source, UINT key, bool down, bool repeat = false);
-    // Whether a held key is the menu's, for a source that hands the game the whole keyboard at once.
-    bool Taken(UINT key);
     // The game lost the keyboard, so the releases aren't coming.
     void Clear();
 
