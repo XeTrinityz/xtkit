@@ -158,6 +158,28 @@ function(xtkit_shots target)
     target_link_libraries(${target}Shots PRIVATE xtkit::xtkit $<TARGET_PROPERTY:${target},LINK_LIBRARIES> windowscodecs)
 endfunction()
 
+# A mod's whole target, from the sources in its src folder: <target>.asi with the kit in it, MOD_VERSION from project(), and
+# the dev tools when MOD_HOTLOAD is on, which only a dev preset does. Anything else the mod needs goes on the target after.
+function(xtkit_mod target)
+    file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
+    add_library(${target} MODULE ${sources})
+    set_target_properties(${target} PROPERTIES SUFFIX ".asi")
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(${target} PRIVATE MOD_VERSION="${PROJECT_VERSION}")
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    # Release keeps a PDB for reading crash reports. It is never shipped.
+    target_compile_options(${target} PRIVATE /W4 /WX /permissive- /utf-8 /MP $<$<CONFIG:Release>:/Zi>)
+    target_link_options(${target} PRIVATE $<$<CONFIG:Release>:/DEBUG /OPT:REF /OPT:ICF>)
+    target_link_libraries(${target} PRIVATE xtkit::xtkit)
+
+    option(MOD_HOTLOAD "Build ${target}Dev.asi, which reloads the mod in a running game, and the other dev tools" OFF)
+    if(MOD_HOTLOAD)
+        xtkit_hotload(${target})
+        # At the end of the mod's CMakeLists.txt, so the pictures get the sources xtkit_unreal adds after this.
+        cmake_language(EVAL CODE "cmake_language(DEFER CALL xtkit_shots [[${target}]])")
+    endif()
+endfunction()
+
 # A stand-in game to try the kit in, and the menu drawn to pictures with no window. Only built here, not when a mod
 # pulls the kit in.
 if(PROJECT_IS_TOP_LEVEL)
