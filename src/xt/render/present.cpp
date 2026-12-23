@@ -1,5 +1,6 @@
 #include "xt/render/host.h"
 
+#include <atomic>
 #include <string>
 
 #include <d3d11.h>
@@ -10,6 +11,7 @@
 #include "xt/core/log.h"
 #include "xt/mod.h"
 #include "xt/render/dx.h"
+#include "xt/render/hdr.h"
 
 // The DXGI driver, for D3D11 and D3D12 games. It hooks every way a game presents and resizes a swap chain, and picks
 // the backend from the swap chain's device.
@@ -22,6 +24,7 @@ namespace xt::render::dxgi
         using ResizeBuffersFn = HRESULT(WINAPI*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
         using ResizeBuffers1Fn = HRESULT(WINAPI*)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*,
             IUnknown* const*);
+        using SetColorSpace1Fn = HRESULT(WINAPI*)(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE);
         using CreateSwapChainFn = HRESULT(WINAPI*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
         using CreateForHwndFn = HRESULT(WINAPI*)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*,
             const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**);
@@ -30,6 +33,7 @@ namespace xt::render::dxgi
         constexpr int PresentIndex = 8;
         constexpr int ResizeBuffersIndex = 13;
         constexpr int Present1Index = 22;
+        constexpr int SetColorSpace1Index = 38;
         constexpr int ResizeBuffers1Index = 39;
         constexpr int CreateSwapChainIndex = 10;
         constexpr int CreateForHwndIndex = 15;
@@ -38,6 +42,7 @@ namespace xt::render::dxgi
         Present1Fn originalPresent1 = nullptr;
         ResizeBuffersFn originalResizeBuffers = nullptr;
         ResizeBuffers1Fn originalResizeBuffers1 = nullptr;
+        SetColorSpace1Fn originalSetColorSpace1 = nullptr;
         CreateSwapChainFn originalCreateSwapChain = nullptr;
         CreateForHwndFn originalCreateForHwnd = nullptr;
 
@@ -56,24 +61,9 @@ namespace xt::render::dxgi
             }
         };
 
-        // The menu is drawn for SDR. Both formats also carry SDR, so this is a hint for a bug report. Said once.
-        void WarnIfHdr(IDXGISwapChain* swapChain)
-        {
-            static bool warned = false;
-            DXGI_SWAP_CHAIN_DESC desc{};
-            if (warned || FAILED(swapChain->GetDesc(&desc)))
-                return;
-            const DXGI_FORMAT format = desc.BufferDesc.Format;
-            if (format != DXGI_FORMAT_R10G10B10A2_UNORM && format != DXGI_FORMAT_R16G16B16A16_FLOAT)
-                return;
-            warned = true;
-            log::Warn("render swap chain format {} may be HDR, and the menu is drawn for SDR", static_cast<int>(format));
-        }
-
         std::unique_ptr<Backend> Make(void* surface)
         {
             auto* swapChain = static_cast<IDXGISwapChain*>(surface);
-            WarnIfHdr(swapChain);
             ID3D11Device* device11 = nullptr;
             if (SUCCEEDED(swapChain->GetDevice(IID_PPV_ARGS(&device11))))
             {
@@ -142,13 +132,33 @@ namespace xt::render::dxgi
             return originalResizeBuffers1(swapChain, count, width, height, format, flags, nodeMasks, queues);
         }
 
+        HRESULT WINAPI SetColorSpace1Detour(IDXGISwapChain3* swapChain, DXGI_COLOR_SPACE_TYPE space)
+        {
+            hooks::Guard guard;
+            const HRESULT result = originalSetColorSpace1(swapChain, space);
+            // Some games set it every frame.
+            static std::atomic<int> said = -1;
+            if (said.exchange(space) != space)
+                log::Info("render the game set colour space {}, {:#x}", static_cast<int>(space), static_cast<unsigned>(result));
+            if (SUCCEEDED(result))
+                hdr::Note(swapChain, space);
+            return result;
+        }
+
+        void Made(IDXGISwapChain* swapChain, IUnknown* device)
+        {
+            NoteDx12Queue(swapChain, device);
+            // Its address can be that of one that's gone, which may have been in HDR.
+            hdr::Note(swapChain, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+        }
+
         HRESULT WINAPI CreateSwapChainDetour(IDXGIFactory* factory, IUnknown* device, DXGI_SWAP_CHAIN_DESC* desc,
             IDXGISwapChain** swapChain)
         {
             hooks::Guard guard;
             const HRESULT result = originalCreateSwapChain(factory, device, desc, swapChain);
             if (SUCCEEDED(result) && swapChain)
-                NoteDx12Queue(*swapChain, device);
+                Made(*swapChain, device);
             return result;
         }
 
@@ -159,7 +169,7 @@ namespace xt::render::dxgi
             hooks::Guard guard;
             const HRESULT result = originalCreateForHwnd(factory, device, window, desc, fullscreen, output, swapChain);
             if (SUCCEEDED(result) && swapChain)
-                NoteDx12Queue(*swapChain, device);
+                Made(*swapChain, device);
             return result;
         }
 
@@ -170,6 +180,7 @@ namespace xt::render::dxgi
             // Null on a system whose swap chains or factories don't have them.
             void* present1 = nullptr;
             void* resizeBuffers1 = nullptr;
+            void* setColorSpace1 = nullptr;
             void* createSwapChain = nullptr;
             void* createForHwnd = nullptr;
         };
@@ -228,6 +239,7 @@ namespace xt::render::dxgi
                 if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&swapChain3))))
                 {
                     found.resizeBuffers1 = Table(swapChain3)[ResizeBuffers1Index];
+                    found.setColorSpace1 = Table(swapChain3)[SetColorSpace1Index];
                     swapChain3->Release();
                 }
                 IDXGIFactory2* factory = nullptr;
@@ -265,6 +277,10 @@ namespace xt::render::dxgi
             hooks::Create("CreateSwapChain", found.createSwapChain, &CreateSwapChainDetour, &originalCreateSwapChain);
         if (found.createForHwnd)
             hooks::Create("CreateSwapChainForHwnd", found.createForHwnd, &CreateForHwndDetour, &originalCreateForHwnd);
+
+        // Without it a 10-bit game counts as SDR, unless the HDR setting says otherwise.
+        if (found.setColorSpace1)
+            hooks::Create("SetColorSpace1", found.setColorSpace1, &SetColorSpace1Detour, &originalSetColorSpace1);
 
         // The resizes first. Alone they do nothing, where a present alone would draw with no resize handling.
         if (!hooks::Create("ResizeBuffers", found.resizeBuffers, &ResizeBuffersDetour, &originalResizeBuffers))

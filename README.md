@@ -159,6 +159,7 @@ Options pick how the game reads its input, so it can act like the games the kit 
 - `--items 3000` fills the Spawn browser with that many entries, for a stress run.
 - `--contact-sheet` draws every glyph with its name over the game.
 
+- `--hdr pq` and `--hdr scrgb` give the game an HDR picture. Windows has to have HDR on to show it.
 - `--background` opens it behind every other window, for driving it with `dev/remote.py`.
 
 The lines at the bottom right show what reached the game.

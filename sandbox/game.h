@@ -15,6 +15,8 @@ namespace sandbox
     {
         // d3d11 or d3d12.
         std::string api = "d3d12";
+        // off, pq or scrgb.
+        std::string hdr = "off";
         // messages, raw, dinput or dinput-exclusive. Raw and exclusive DirectInput leave the window without key messages.
         std::string keys = "messages";
         // Snapshots with GetDeviceState instead of buffered events, for the DirectInput keys.

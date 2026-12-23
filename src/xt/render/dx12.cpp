@@ -12,6 +12,7 @@
 
 #include "xt/core/hooks.h"
 #include "xt/core/log.h"
+#include "xt/render/hdr.h"
 
 namespace xt::render
 {
@@ -114,7 +115,7 @@ namespace xt::render
                         caught->Release();
                 }
 
-                D3D12_DESCRIPTOR_HEAP_DESC rtvDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, MaxBuffers};
+                D3D12_DESCRIPTOR_HEAP_DESC rtvDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, MaxBuffers + 1};
                 D3D12_DESCRIPTOR_HEAP_DESC srvDesc{
                     D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SrvCount, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE};
                 if (FAILED(device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&rtvHeap))) ||
@@ -147,7 +148,14 @@ namespace xt::render
                     return false;
 
                 // ImGui's pipeline is built for one target format, so a format change means a fresh start.
-                if (imguiReady && desc.BufferDesc.Format != format)
+                space = hdrFailed ? hdr::Space::Sdr : hdr::Of(swapChain, desc);
+                const DXGI_FORMAT wanted = space == hdr::Space::Sdr ? desc.BufferDesc.Format : hdr::MenuFormat;
+                if (space == hdr::Space::Sdr && menu)
+                {
+                    WaitIdle();
+                    DropPictures();
+                }
+                if (imguiReady && wanted != format)
                 {
                     log::Info("render d3d12 format changed");
                     WaitIdle();
@@ -156,7 +164,7 @@ namespace xt::render
                 }
 
                 // ImGui uploads its textures through the game's queue, so it can't start before we know it.
-                if (!imguiReady && !StartImGui(desc.BufferDesc.Format))
+                if (!imguiReady && !StartImGui(wanted))
                     return false;
                 ImGui_ImplDX12_NewFrame();
                 return true;
@@ -184,6 +192,16 @@ namespace xt::render
                 ID3D12Resource* target = nullptr;
                 if (FAILED(swapChain->GetBuffer(index, IID_PPV_ARGS(&target))))
                     return Alive();
+                // Before the list is open, since making the pictures can wait for the GPU.
+                if (space != hdr::Space::Sdr && !ReadyHdr(target))
+                {
+                    target->Release();
+                    if (!Alive())
+                        return false;
+                    log::Error("render d3d12 HDR failed, the menu is drawn for SDR");
+                    hdrFailed = true;
+                    return true;
+                }
                 D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtvHeap->GetCPUDescriptorHandleForHeapStart();
                 rtv.ptr += index * rtvStep;
                 device->CreateRenderTargetView(target, nullptr, rtv);
@@ -191,20 +209,16 @@ namespace xt::render
                 frame.allocator->Reset();
                 list->Reset(frame.allocator, nullptr);
 
-                D3D12_RESOURCE_BARRIER barrier{};
-                barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-                barrier.Transition.pResource = target;
-                barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-                barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
-                barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-                list->ResourceBarrier(1, &barrier);
-
-                list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
                 list->SetDescriptorHeaps(1, &srvHeap);
-                ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), list);
-
-                std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-                list->ResourceBarrier(1, &barrier);
+                if (space == hdr::Space::Sdr)
+                {
+                    Turn(target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                    ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), list);
+                }
+                else
+                    DrawHdr(target, rtv);
+                Turn(target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
                 list->Close();
 
                 ID3D12CommandList* lists[] = {list};
@@ -230,6 +244,9 @@ namespace xt::render
                     ImGui_ImplDX12_Shutdown();
                 imguiReady = false;
 
+                DropPictures();
+                Release(pipeline);
+                Release(signature);
                 for (auto& frame : frames)
                     Release(frame.allocator);
                 Release(list);
@@ -249,6 +266,159 @@ namespace xt::render
                 ID3D12CommandAllocator* allocator = nullptr;
                 UINT64 fenceValue = 0;
             };
+
+            void Turn(ID3D12Resource* resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
+            {
+                D3D12_RESOURCE_BARRIER barrier{};
+                barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                barrier.Transition.pResource = resource;
+                barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                barrier.Transition.StateBefore = from;
+                barrier.Transition.StateAfter = to;
+                list->ResourceBarrier(1, &barrier);
+            }
+
+            // Only with the GPU past every frame that drew with them.
+            void DropPictures()
+            {
+                Release(menu);
+                Release(game);
+            }
+
+            bool MakePipeline(DXGI_FORMAT targetFormat)
+            {
+                Release(pipeline);
+                if (!signature)
+                {
+                    D3D12_DESCRIPTOR_RANGE ranges[2]{};
+                    D3D12_ROOT_PARAMETER parameters[3]{};
+                    for (UINT i = 0; i < 2; ++i)
+                    {
+                        ranges[i] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, i, 0, 0};
+                        parameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                        parameters[i].DescriptorTable = {1, &ranges[i]};
+                        parameters[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+                    }
+                    parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+                    parameters[2].Constants = {0, 0, sizeof(hdr::Constants) / 4};
+                    parameters[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+                    const D3D12_ROOT_SIGNATURE_DESC desc{3, parameters, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+                    ID3DBlob* bytes = nullptr;
+                    const bool ok =
+                        SUCCEEDED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &bytes, nullptr)) &&
+                        SUCCEEDED(device->CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(),
+                            IID_PPV_ARGS(&signature)));
+                    Release(bytes);
+                    if (!ok)
+                        return false;
+                }
+                ID3DBlob* vs = hdr::Compile("vs");
+                ID3DBlob* ps = hdr::Compile("ps");
+                bool ok = false;
+                if (vs && ps)
+                {
+                    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+                    desc.pRootSignature = signature;
+                    desc.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
+                    desc.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+                    desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                    desc.SampleMask = UINT_MAX;
+                    desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                    desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                    desc.NumRenderTargets = 1;
+                    desc.RTVFormats[0] = targetFormat;
+                    desc.SampleDesc.Count = 1;
+                    ok = SUCCEEDED(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipeline)));
+                }
+                Release(vs);
+                Release(ps);
+                return ok;
+            }
+
+            bool ReadyHdr(ID3D12Resource* target)
+            {
+                const D3D12_RESOURCE_DESC want = target->GetDesc();
+                if (game && menu)
+                {
+                    const D3D12_RESOURCE_DESC have = game->GetDesc();
+                    if (have.Width == want.Width && have.Height == want.Height && have.Format == want.Format)
+                        return true;
+                }
+                WaitIdle();
+                DropPictures();
+                if (!menuSrv.cpu.ptr)
+                {
+                    AllocSrv(&menuSrv.cpu, &menuSrv.gpu);
+                    AllocSrv(&gameSrv.cpu, &gameSrv.gpu);
+                }
+                if (!menuSrv.cpu.ptr || !gameSrv.cpu.ptr)
+                    return false;
+                if (!pipeline || pipelineFormat != want.Format)
+                {
+                    if (!MakePipeline(want.Format))
+                        return false;
+                    pipelineFormat = want.Format;
+                }
+
+                D3D12_HEAP_PROPERTIES heap{};
+                heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+                D3D12_RESOURCE_DESC desc{};
+                desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+                desc.Width = want.Width;
+                desc.Height = want.Height;
+                desc.DepthOrArraySize = 1;
+                desc.MipLevels = 1;
+                desc.Format = want.Format;
+                desc.SampleDesc.Count = 1;
+                if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&game))))
+                    return false;
+                desc.Format = hdr::MenuFormat;
+                desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+                D3D12_CLEAR_VALUE clear{};
+                clear.Format = hdr::MenuFormat;
+                if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, IID_PPV_ARGS(&menu))))
+                    return false;
+                device->CreateShaderResourceView(menu, nullptr, menuSrv.cpu);
+                device->CreateShaderResourceView(game, nullptr, gameSrv.cpu);
+                menuRtv = rtvHeap->GetCPUDescriptorHandleForHeapStart();
+                menuRtv.ptr += static_cast<SIZE_T>(MaxBuffers) * rtvStep;
+                device->CreateRenderTargetView(menu, nullptr, menuRtv);
+                return true;
+            }
+
+            // Leaves the target ready to draw on, like the SDR path does.
+            void DrawHdr(ID3D12Resource* target, D3D12_CPU_DESCRIPTOR_HANDLE rtv)
+            {
+                Turn(target, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                Turn(game, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+                Turn(menu, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                list->CopyResource(game, target);
+                const float clear[4]{};
+                list->ClearRenderTargetView(menuRtv, clear, 0, nullptr);
+                list->OMSetRenderTargets(1, &menuRtv, FALSE, nullptr);
+                ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), list);
+
+                Turn(target, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                Turn(game, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                Turn(menu, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                const D3D12_RESOURCE_DESC size = target->GetDesc();
+                const D3D12_VIEWPORT whole{0, 0, static_cast<float>(size.Width), static_cast<float>(size.Height), 0, 1};
+                const D3D12_RECT all{0, 0, static_cast<LONG>(size.Width), static_cast<LONG>(size.Height)};
+                const hdr::Constants values = hdr::For(swapChain, space);
+                list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                list->SetGraphicsRootSignature(signature);
+                list->SetPipelineState(pipeline);
+                list->SetGraphicsRootDescriptorTable(0, menuSrv.gpu);
+                list->SetGraphicsRootDescriptorTable(1, gameSrv.gpu);
+                list->SetGraphicsRoot32BitConstants(2, sizeof(values) / 4, &values, 0);
+                list->RSSetViewports(1, &whole);
+                list->RSSetScissorRects(1, &all);
+                list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                list->DrawInstanced(3, 1, 0, 0);
+            }
 
             bool StartImGui(DXGI_FORMAT targetFormat)
             {
@@ -386,6 +556,22 @@ namespace xt::render
             UINT rtvStep = 0;
             UINT srvStep = 0;
             DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+            struct Srv
+            {
+                D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
+                D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
+            };
+            hdr::Space space = hdr::Space::Sdr;
+            bool hdrFailed = false;
+            // The menu alone, and the game's picture under it. One of each, since our work runs in order on one queue.
+            ID3D12Resource* menu = nullptr;
+            ID3D12Resource* game = nullptr;
+            D3D12_CPU_DESCRIPTOR_HANDLE menuRtv{};
+            Srv menuSrv;
+            Srv gameSrv;
+            ID3D12RootSignature* signature = nullptr;
+            ID3D12PipelineState* pipeline = nullptr;
+            DXGI_FORMAT pipelineFormat = DXGI_FORMAT_UNKNOWN;
             bool imguiReady = false;
             bool failed = false;
             bool lost = false;

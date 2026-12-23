@@ -15,6 +15,7 @@ namespace offline
         void (*play)();
     };
 
+    std::span<const Scene> HdrScenes();
     std::span<const Scene> InputScenes();
     std::span<const Scene> MenuScenes();
     std::span<const Scene> ToastScenes();

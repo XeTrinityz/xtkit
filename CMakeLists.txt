@@ -59,6 +59,7 @@ add_library(xtkit STATIC
     src/xt/pages/settings.cpp
     src/xt/render/dx11.cpp
     src/xt/render/dx12.cpp
+    src/xt/render/hdr.cpp
     src/xt/render/host.cpp
     src/xt/render/present.cpp
     src/xt/ui/icons.cpp

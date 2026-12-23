@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <utility>
 
 #include <d3d11.h>
@@ -26,6 +27,7 @@ namespace sandbox::gpu
 
         HWND window = nullptr;
         bool twelve = true;
+        std::string hdr;
         std::atomic<bool> resized = false;
         IDXGIFactory2* factory = nullptr;
         IDXGISwapChain1* swapChain = nullptr;
@@ -90,13 +92,24 @@ namespace sandbox::gpu
         bool Make(IUnknown* presentsWith)
         {
             DXGI_SWAP_CHAIN_DESC1 desc{};
-            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.Format = hdr == "pq"      ? DXGI_FORMAT_R10G10B10A2_UNORM
+                          : hdr == "scrgb" ? DXGI_FORMAT_R16G16B16A16_FLOAT
+                                           : DXGI_FORMAT_R8G8B8A8_UNORM;
             desc.SampleDesc.Count = 1;
             desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
             desc.BufferCount = Buffers;
             desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
             if (FAILED(factory->CreateSwapChainForHwnd(presentsWith, window, &desc, nullptr, nullptr, &swapChain)))
                 return false;
+            if (hdr == "pq")
+            {
+                IDXGISwapChain3* swap3 = nullptr;
+                if (FAILED(swapChain->QueryInterface(IID_PPV_ARGS(&swap3))))
+                    return false;
+                if (FAILED(swap3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)))
+                    xt::log::Error("sandbox: SetColorSpace1 failed");
+                swap3->Release();
+            }
             // Alt+Enter would switch to exclusive fullscreen behind the script's back.
             factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
             return Targets();
@@ -132,6 +145,18 @@ namespace sandbox::gpu
                 return false;
             fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
             return Make(queue);
+        }
+
+        // The background is grey enough that Rec. 2020 or 709 makes no odds. Its white is 200 nits.
+        float Encode(float value)
+        {
+            const float nits = std::pow(value, 2.2f) * 200.0f;
+            if (hdr == "scrgb")
+                return nits / 80.0f;
+            if (hdr != "pq")
+                return value;
+            const float p = std::pow(nits / 10000.0f, 0.1593017578125f);
+            return std::pow((0.8359375f + 18.8515625f * p) / (1.0f + 18.6875f * p), 78.84375f);
         }
 
         void Resize()
@@ -183,8 +208,9 @@ namespace sandbox::gpu
         }
     }
 
-    bool Start(HWND target, const std::string& api)
+    bool Start(HWND target, const std::string& api, const std::string& space)
     {
+        hdr = space;
         window = target;
         twelve = api != "d3d11";
         if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
@@ -206,7 +232,7 @@ namespace sandbox::gpu
             return;
         if (resized.exchange(false))
             Resize();
-        const float colour[4] = {red, green, blue, 1.0f};
+        const float colour[4] = {Encode(red), Encode(green), Encode(blue), 1.0f};
         if (twelve)
             Draw12(colour);
         else

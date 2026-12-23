@@ -19,6 +19,9 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 
 - A click in the menu no longer reaches the game. Its release got through, and some games press their buttons on that
   alone. This holds for games that read raw input or DirectInput too, and for a click that ends after the menu closed.
+- The menu draws right in HDR games, in HDR10 and scRGB, on D3D11 and D3D12. It looks like it does in SDR, and HDR
+  Brightness in Settings says how bright its white is. The HDR setting turns it on or off by hand for a game the kit gets
+  wrong. Both rows only show in a game they matter to.
 - A mouse button held while the menu opens no longer sticks in a game that reads raw input.
 - A letter still held after the menu closed no longer types into the game.
 - A dev build with `xtkit_hotload` can be driven by a script. `dev/remote.py` lists, sets and presses rows over a pipe only

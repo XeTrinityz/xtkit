@@ -13,6 +13,7 @@
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
 #include "xt/novus/anim.h"
+#include "xt/render/hdr.h"
 
 namespace xt::pages
 {
@@ -94,6 +95,13 @@ namespace xt::pages
         scale->onRelease = true;
         auto* opacity = Make<Slider>("settings.menu.opacity", "Opacity", "How solid the menu is.", 30.0f, 100.0f, 5.0f,
             100.0f, "%");
+        auto* hdr = Make<Choice>("settings.menu.hdr", "HDR", "Auto follows the game.",
+            std::vector<std::string>{"Auto", "On", "Off"});
+        // Only for a game whose picture can be HDR.
+        hdr->hidden = [] { return !render::hdr::Possible(); };
+        auto* white = Make<Slider>("settings.menu.hdrwhite", "HDR Brightness", "How bright the menu's white is.", 80.0f,
+            500.0f, 10.0f, 200.0f, " nits");
+        white->hidden = [] { return !render::hdr::Active(); };
         auto* motion = Make<Toggle>("settings.menu.motion", "Animations", "Slides and fades in the menu.", true);
         motion->changed = [motion] { novus::Anim::SetEnabled(motion->On()); };
 
@@ -119,7 +127,8 @@ namespace xt::pages
         side->hidden = [] { return input::KeyboardLayout(); };
         prompts->hidden = [] { return input::KeyboardLayout(); };
 
-        for (Feature* row : {static_cast<Feature*>(scale), static_cast<Feature*>(opacity), static_cast<Feature*>(motion),
+        for (Feature* row : {static_cast<Feature*>(scale), static_cast<Feature*>(opacity), static_cast<Feature*>(hdr),
+                 static_cast<Feature*>(white), static_cast<Feature*>(motion),
                  static_cast<Feature*>(openKey), static_cast<Feature*>(side), static_cast<Feature*>(prompts)})
             row->preference = true;
 
@@ -140,7 +149,7 @@ namespace xt::pages
         welcome->preference = true;
         welcome->options = {layout, prompts, side, done};
 
-        Add(general, "Menu", {layout, scale, opacity, motion, openKey}).Look("sliders", "blue");
+        Add(general, "Menu", {layout, scale, opacity, hdr, white, motion, openKey}).Look("sliders", "blue");
         Add(general, "Controller", {side, prompts, padOpen}).Look("gamepad", "purple");
         AddAbout(page);
         return page;

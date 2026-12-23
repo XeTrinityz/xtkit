@@ -31,7 +31,7 @@ namespace
     std::vector<offline::Scene> Scenes()
     {
         std::vector<offline::Scene> scenes;
-        for (const auto& table : {offline::MenuScenes(), offline::InputScenes(), offline::ToastScenes()})
+        for (const auto& table : {offline::MenuScenes(), offline::HdrScenes(), offline::InputScenes(), offline::ToastScenes()})
             scenes.insert(scenes.end(), table.begin(), table.end());
         return scenes;
     }

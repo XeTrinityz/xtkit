@@ -43,6 +43,7 @@ namespace
         std::printf(
             "xtsandbox [options]\n"
             "  --api d3d11|d3d12\n"
+            "  --hdr off|pq|scrgb                            the colours the game's picture is in\n"
             "  --keys messages|raw|dinput|dinput-exclusive   how the game reads its keys\n"
             "  --key-snapshots                               DirectInput keys by GetDeviceState\n"
             "  --mouse messages|raw|raw-nolegacy|dinput      how the game reads its mouse\n"
@@ -71,6 +72,8 @@ namespace
             const auto value = [&]() -> std::string { return i + 1 < args.size() ? args[++i] : std::string(); };
             if (arg == "--api")
                 options.api = value();
+            else if (arg == "--hdr")
+                options.hdr = value();
             else if (arg == "--keys")
                 options.keys = value();
             else if (arg == "--key-snapshots")
@@ -281,7 +284,7 @@ int main(int argc, char** argv)
         for (int i = 0; i < 500 && !xt::Hooked(); ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    if (!sandbox::gpu::Start(window, options.api))
+    if (!sandbox::gpu::Start(window, options.api, options.hdr))
     {
         std::printf("%s didn't start\n", options.api.c_str());
         return 1;
