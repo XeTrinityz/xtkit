@@ -431,6 +431,8 @@ namespace xt
         const auto kept = std::ranges::find(list, choices[index]);
         index = kept == list.end() ? 0 : static_cast<int>(kept - list.begin());
         choices = std::move(list);
+        if (initial >= Count())
+            initial = 0;
     }
 
     void Choice::Pick(int next)

@@ -96,7 +96,24 @@ namespace xt
         for (int i = 0; i < static_cast<int>(entries.size()); ++i)
             if (key && entries[static_cast<size_t>(i)].key == key)
                 selected = i;
+        // An empty list can still get its groups, and the player's sort has to last until then.
+        if (sort && !entries.empty())
+            sort->SetOptions(SortOptions(grouped));
         dirty = true;
+    }
+
+    std::vector<std::string> Browser::SortOptions(bool sections) const
+    {
+        std::vector<std::string> sorts = {"Name A to Z", "Name Z to A"};
+        for (const auto& column : columns)
+        {
+            sorts.push_back(column.name + " low to high");
+            sorts.push_back(column.name + " high to low");
+        }
+        // Last, so mods can pick the others by number.
+        if (sections)
+            sorts.push_back("By section");
+        return sorts;
     }
 
     std::string Browser::ValueText() const
@@ -113,13 +130,10 @@ namespace xt
             [this](std::string text) { query = Trimmed(std::move(text)); });
         search->blank = true;
 
-        std::vector<std::string> sorts = {"Name A to Z", "Name Z to A"};
-        for (const auto& column : columns)
-        {
-            sorts.push_back(column.name + " low to high");
-            sorts.push_back(column.name + " high to low");
-        }
-        sort = Make<Choice>(Id() + ".sort", "Sort", "The order of the list.", sorts);
+        // Starts by section, before the entries say whether they have any, so a saved one loads.
+        std::vector<std::string> sorts = SortOptions(true);
+        const int last = static_cast<int>(sorts.size()) - 1;
+        sort = Make<Choice>(Id() + ".sort", "Sort", "The order of the list.", std::move(sorts), last);
         view = Make<Choice>(Id() + ".view", "View", "A grid of pictures or a list.",
             std::vector<std::string>{"Grid", "List"}, 1);
 
@@ -211,12 +225,10 @@ namespace xt
         const int sortIndex = sort ? sort->Index() : 0;
         const std::string wanted = Fold(query);
         const int state = State();
-        if (!dirty && sortIndex == lastSort * 2 + (lastDescending ? 1 : 0) && wanted == lastQuery &&
-            category == lastCategory && state == lastState)
+        if (!dirty && sortIndex == lastSort && wanted == lastQuery && category == lastCategory && state == lastState)
             return;
         dirty = false;
-        lastSort = sortIndex / 2;
-        lastDescending = sortIndex % 2 == 1;
+        lastSort = sortIndex;
         lastQuery = wanted;
         lastCategory = category;
         lastState = state;
@@ -233,11 +245,12 @@ namespace xt
                 continue;
             shown.push_back(i);
         }
-        const int by = lastSort;
-        const bool down = lastDescending;
+        const int by = SortBy();
+        const bool down = Descending();
+        const bool sections = Grouped();
         std::stable_sort(shown.begin(), shown.end(), [&](int a, int b) {
-            // Groups first, in the mod's order, so each heading's entries sit together.
-            if (grouped && groupRank[static_cast<size_t>(a)] != groupRank[static_cast<size_t>(b)])
+            // Sections in the mod's order.
+            if (sections && groupRank[static_cast<size_t>(a)] != groupRank[static_cast<size_t>(b)])
                 return groupRank[static_cast<size_t>(a)] < groupRank[static_cast<size_t>(b)];
             const auto& left = entries[static_cast<size_t>(a)];
             const auto& right = entries[static_cast<size_t>(b)];
@@ -308,13 +321,22 @@ namespace xt
 
     bool Browser::Grouped() const
     {
-        return grouped;
+        return grouped && sort && sort->Index() == sort->Count() - 1;
     }
 
     const std::string& Browser::GroupOf(int entry) const
     {
         static const std::string none;
         return entry >= 0 && entry < static_cast<int>(entries.size()) ? entries[static_cast<size_t>(entry)].group : none;
+    }
+
+    std::string Browser::NoteOf(const browse::Entry& entry) const
+    {
+        const bool known = entry.category >= 0 && entry.category < static_cast<int>(categories.size()) &&
+                           categories[static_cast<size_t>(entry.category)].name == entry.group;
+        if (entry.group.empty() || known || Grouped())
+            return entry.detail;
+        return entry.detail.empty() ? entry.group : entry.group + "  \xC2\xB7  " + entry.detail;
     }
 
     int Browser::Category() const
@@ -343,12 +365,16 @@ namespace xt
 
     int Browser::SortBy() const
     {
-        return sort ? sort->Index() / 2 : 0;
+        const int by = sort ? sort->Index() / 2 : 0;
+        return by <= static_cast<int>(columns.size()) ? by : 0;
     }
 
     const std::string& Browser::SortName() const
     {
         static const std::string name = "Name";
+        static const std::string section = "Section";
+        if (Grouped())
+            return section;
         const int by = SortBy() - 1;
         return by >= 0 && by < static_cast<int>(columns.size()) ? columns[static_cast<size_t>(by)].name : name;
     }

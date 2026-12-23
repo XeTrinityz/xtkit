@@ -2,6 +2,13 @@
 
 Each release lists what a mod has to change to move to it under "Mod changes". Everything else is under "Changes".
 
+## Unreleased
+
+- A sort runs through the whole item browser. It only sorted inside each section before. A list with sections has a By
+  section order, which it starts in, and a third press on a column's name goes back to it.
+- A row says which section it's from while the list is sorted another way.
+- A mod that picks a sort for a list with sections now gets one list with no headings. Leave the sort alone to keep them.
+
 ## 0.3.0
 
 ### Mod changes

@@ -440,7 +440,7 @@ namespace xt::novus
         std::vector<int> ColumnsIn(const Browser& browser, float width)
         {
             const bool details =
-                std::ranges::any_of(browser.Entries(), [](const browse::Entry& entry) { return !entry.detail.empty(); });
+                std::ranges::any_of(browser.Entries(), [&](const browse::Entry& entry) { return !browser.NoteOf(entry).empty(); });
             const float room = width - Px(NameRoom);
             const int all = static_cast<int>(std::min(browser.columns.size(), browse::Entry{}.values.size()));
             const int least = room >= Px(ColumnWidth) ? 1 : 0;
@@ -473,7 +473,8 @@ namespace xt::novus
             return ColumnsIn(browser, ListWidth(pageW, paneW) - Px(ScrollLane) - NameLeft(Textured(browser)) - T().space.md);
         }
 
-        // The names over the numbers. A press sorts by one, and another turns the order around.
+        // The names over the numbers. A press sorts by one, and another turns the order around. In a list with sections a
+        // third goes back to them.
         void DrawHead(Browser& browser, const std::vector<int>& columns, float width)
         {
             const Theme& t = T();
@@ -488,7 +489,7 @@ namespace xt::novus
                 // The text keeps clear of the focus ring. A number's name only needs that at its right end.
                 const float from = number ? left : left - t.space.sm;
                 const Pressed hit = Hit("##head", ImVec2(from, origin.y), ImVec2(right + t.space.sm - from, height));
-                const bool on = browser.SortBy() == by;
+                const bool on = !browser.Grouped() && browser.SortBy() == by;
                 const float lit = Anim::To(hit.id, on || hit.hovered ? 1.0f : 0.0f, t.motion.fast);
                 const float used = std::min(MeasureText(t.type.micro, text.c_str(), nullptr, TextWeight::Semibold).x,
                     right - left - arrow - t.space.xs);
@@ -501,7 +502,13 @@ namespace xt::novus
                         ImVec2(number ? x - t.space.xs - arrow * 0.5f : x + used + t.space.xs + arrow * 0.5f, midY), arrow,
                         t.color.accent, 1.4f);
                 if (hit.clicked || hit.keyed)
-                    browser.sort->Pick(by * 2 + (on && !browser.Descending() ? 1 : 0));
+                {
+                    const bool sections = browser.sort->Count() > static_cast<int>(browser.columns.size() + 1) * 2;
+                    browser.sort->Pick(!on                      ? by * 2
+                                       : !browser.Descending() ? by * 2 + 1
+                                       : sections              ? browser.sort->Count() - 1
+                                                               : by * 2);
+                }
             };
             float right = origin.x + width - t.space.md;
             for (size_t i = columns.size(); i-- > 0;)
@@ -587,14 +594,14 @@ namespace xt::novus
             const float nameY = artMin.y + art + t.space.sm;
             const float room = size.x - t.space.sm * 2.0f;
             DrawLines(dl, name, t.type.small, TextWeight::Medium, ImVec2(min.x + t.space.sm, nameY), room, true, t.color.ink);
-            if (!entry.detail.empty())
+            if (const std::string note = browser.NoteOf(entry); !note.empty())
             {
-                const float used = std::min(MeasureText(t.type.micro, entry.detail.c_str()).x, room);
+                const float used = std::min(MeasureText(t.type.micro, note.c_str()).x, room);
                 const float midY = nameY + static_cast<float>(name.size()) * t.type.small * NameLeading + t.space.xs +
                                    t.type.micro * NameLeading * 0.5f;
                 DrawStringClipped(dl, t.type.micro,
                     ImVec2(min.x + t.space.sm + (room - used) * 0.5f, TextTopForCentre(t.type.micro, midY)), t.color.inkFaint,
-                    entry.detail.c_str(), room);
+                    note.c_str(), room);
             }
             run = run || hit.twice || hit.keyed;
             // The ring picks what it lands on, like the pad does.
@@ -645,9 +652,10 @@ namespace xt::novus
             const float nameFull = MeasureText(t.type.body, entry.name.c_str(), nullptr, TextWeight::Medium).x;
             const float lockW = locked ? t.space.sm + t.type.body : 0.0f;
             const float spare = right - nameX - nameFull - lockW - t.space.md;
-            const float tagW = entry.detail.empty()
+            const std::string note = browser.NoteOf(entry);
+            const float tagW = note.empty()
                                    ? 0.0f
-                                   : std::min(MeasureText(t.type.micro, entry.detail.c_str(), nullptr, TextWeight::Semibold).x +
+                                   : std::min(MeasureText(t.type.micro, note.c_str(), nullptr, TextWeight::Semibold).x +
                                                   t.space.sm * 2.0f,
                                          std::max(spare, Px(TagRoom) - t.space.md));
             // Only under All of several categories, with the name whole. With one picked, every row's chip would say the
@@ -667,7 +675,7 @@ namespace xt::novus
                 dl->AddRectFilled(tagMin, tagMax, Col::White(0.06f), t.radius.pill);
                 DrawStringClipped(dl, t.type.micro,
                     ImVec2(tagMin.x + t.space.sm, TextTopForCentre(t.type.micro, midY, TextWeight::Semibold)), t.color.inkMute,
-                    entry.detail.c_str(), tagW - t.space.sm * 2.0f, TextWeight::Semibold);
+                    note.c_str(), tagW - t.space.sm * 2.0f, TextWeight::Semibold);
                 right = tagMin.x - t.space.md;
             }
 
@@ -766,7 +774,7 @@ namespace xt::novus
                         {
                             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(shown[lines[i].first + n])];
                             height = std::max(height, CellHeight(std::min(CellNameLines(entry, cellW), CellLines)) +
-                                                          (entry.detail.empty() ? 0.0f : CellDetailHeight()));
+                                                          (browser.NoteOf(entry).empty() ? 0.0f : CellDetailHeight()));
                         }
                 }
                 if (lines[from].heading)
@@ -1626,7 +1634,7 @@ namespace xt::novus
             const size_t columns = ColumnsOn(browser, pageW, paneW).size();
             const bool sorts = columns == 0 || columns < browser.columns.size();
             // As wide as its longest name, so it doesn't move when another is picked.
-            float named = DropdownFieldWidth("Name", true);
+            float named = DropdownFieldWidth(browser.Grouped() ? "Section" : "Name", true);
             for (const browse::Column& column : browser.columns)
                 named = std::max(named, DropdownFieldWidth(column.name.c_str(), true));
             HeadPlan plan;
@@ -1738,7 +1746,7 @@ namespace xt::novus
             const std::string tip = named ? std::string("Sort") : "Sort, " + browser.sort->Selected();
             ImGui::SetCursorScreenPos(ImVec2(x, y));
             if (DropdownField("##sort", &index, names.data(), static_cast<int>(names.size()), plan.sort, tip.c_str(),
-                    IconRef(browser.Descending() ? Icon::ArrowDown : Icon::ArrowUp), t.color.accent,
+                    IconRef(browser.Grouped() ? Icon::Sort : browser.Descending() ? Icon::ArrowDown : Icon::ArrowUp), t.color.accent,
                     named ? browser.SortName().c_str() : ""))
                 browser.sort->Pick(index);
             x += plan.sort + t.space.sm;

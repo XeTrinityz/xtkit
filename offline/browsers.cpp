@@ -846,6 +846,45 @@ namespace offline
             Press(Select);
             Check(roster->SortBy() == 0 && roster->Descending(), "Enter on a column's name sorts");
             Shot("ring-names-sorted");
+
+            // A sort runs through the whole list, and a third press goes back to the sections.
+            stash = Open(3, 0);
+            const auto ordered = [&](auto&& less) {
+                return std::ranges::is_sorted(stash->Shown(), less, [&](int at) { return stash->Entries()[static_cast<size_t>(at)]; });
+            };
+            const auto fewest = [](const browse::Entry& a, const browse::Entry& b) { return a.values[0] < b.values[0]; };
+            const auto most = [](const browse::Entry& a, const browse::Entry& b) { return a.values[0] > b.values[0]; };
+            Check(stash->Grouped() && !ordered(fewest), "a list with groups starts in its sections");
+            const ImVec2 numbers = On(648, 106);
+            ClickAt(numbers);
+            Check(!stash->Grouped() && stash->SortBy() == 1 && ordered(fewest), "a press on Count sorts every section as one list");
+            ClickAt(numbers);
+            Check(!stash->Grouped() && stash->Descending() && ordered(most), "another press turns the whole list around");
+            ClickAt(numbers);
+            Check(stash->Grouped(), "a third press goes back to the sections");
+            ClickAt(On(60, 106));
+            Check(!stash->Grouped() && stash->SortBy() == 0 &&
+                      ordered([](const browse::Entry& a, const browse::Entry& b) { return a.name < b.name; }),
+                "a press on Name sorts every section as one list");
+            stash->sort->Reset();
+            Check(stash->Grouped(), "a reset sort is by section");
+            roster->sort->Reset();
+            Check(roster->sort->Index() == 0 && roster->sort->Count() == 8, "a list with no groups has no section sort");
+        }
+
+        // Lists with groups, in their sections and then sorted as one, as rows and as pictures.
+        void Sorted(bool layout)
+        {
+            for (const int view : {1, 0})
+                for (const int sort : {-1, 0, 3})
+                    for (const auto& [page, tab] : {std::pair{3, 0}, {4, 2}, {5, 0}})
+                    {
+                        Browser* browser = catalog::Pages()[static_cast<size_t>(page)].tabs[static_cast<size_t>(tab)].browser;
+                        browser->view->Pick(view);
+                        browser->sort->Pick(sort < 0 ? browser->sort->Count() - 1 : std::min(sort, browser->sort->Count() - 2));
+                        Show(layout, page, tab, std::format("{}-{}-{}", view ? "list" : "grid", browser->Id().substr(2),
+                            sort < 0 ? "sections" : sort == 0 ? "name" : "down"));
+                    }
         }
 
         constexpr Scene scenes[] = {
@@ -856,6 +895,8 @@ namespace offline
             {"browser-pad-more", &Pages, [] { Shapes(false, true, true); }},
             {"browser-desk-grid", &Pages, [] { Grids(true); }},
             {"browser-pad-grid", &Pages, [] { Grids(false); }},
+            {"browser-desk-sorted", &Pages, [] { Sorted(true); }},
+            {"browser-pad-sorted", &Pages, [] { Sorted(false); }},
             {"browser-desk-screens", &Pages, [] { Screens(true); }},
             {"browser-pad-screens", &Pages, [] { Screens(false); }},
         };

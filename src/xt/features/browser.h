@@ -177,10 +177,12 @@ namespace xt
         int State() const;
         // How many entries are in a state, whatever their category.
         int CountInState(int state) const;
-        // Whether any entry has a group, so the list shows headings. A heading goes before each shown entry whose group
-        // differs from the one before it.
+        // Whether the list is in its sections, each under a heading. Any other sort runs through the whole list. A heading
+        // goes before each shown entry whose group differs from the one before it.
         bool Grouped() const;
         const std::string& GroupOf(int entry) const;
+        // The small text by an entry's name: its detail, after its group when no heading says that.
+        std::string NoteOf(const browse::Entry& entry) const;
 
         int Category() const;
         // -1 for every category.
@@ -188,7 +190,7 @@ namespace xt
         // Steps the category, through All. False at either end, for the caller to move on.
         bool StepCategory(int direction);
         std::string Query() const;
-        // Sort 0 is by name, the rest by column.
+        // Sort 0 is by name, the rest by column. It's also 0 while the list is in its sections.
         int SortBy() const;
         // The name of what it's sorted by, without the way round.
         const std::string& SortName() const;
@@ -222,6 +224,7 @@ namespace xt
 
     private:
         void Refilter();
+        std::vector<std::string> SortOptions(bool sections) const;
 
         // When the menu last asked for the shown list, in steady clock milliseconds.
         std::atomic<int64_t> listedAt = 0;
@@ -240,7 +243,6 @@ namespace xt
         bool dirty = true;
         // What the filter was made from, so it only runs again when one of them moves.
         int lastSort = -1;
-        bool lastDescending = false;
         std::string lastQuery;
         int lastCategory = -2;
         int lastState = -2;

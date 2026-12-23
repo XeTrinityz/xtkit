@@ -2457,7 +2457,7 @@ namespace xt::novus::pad
                 const float fixed = gaps + viewW + showW;
                 const float sortRoom = width - fixed - std::min(needs(search), S(150));
                 const std::string& sorted =
-                    needs(browser->sort->Selected()) <= sortRoom ? browser->sort->Selected() : browser->SortName();
+                    !entries.empty() && needs(browser->sort->Selected()) <= sortRoom ? browser->sort->Selected() : browser->SortName();
                 const float sortW = std::min(needs(sorted), sortRoom);
                 float x = left;
                 for (size_t i = 0; i < bar.size(); ++i)
@@ -2474,6 +2474,7 @@ namespace xt::novus::pad
                     const Icon glyph = isSearch ? Icon::Search
                                      : isShow   ? Icon::Filter
                                      : isView   ? (browser->Grid() ? Icon::Grid : Icon::List)
+                                     : browser->Grouped()    ? Icon::Sort
                                      : browser->Descending() ? Icon::ArrowDown
                                                              : Icon::ArrowUp;
                     // A picked state lights its glyph, so a filtered list is plain from the toolbar.
@@ -2550,7 +2551,7 @@ namespace xt::novus::pad
             // The selected entry, at the bottom. Its height goes by the browser and not the entry, so the list above stays
             // put while the focus moves. An empty list has none, and says why in the middle.
             const bool stats = browser->columns.size() > 1;
-            const bool third = browser->lock || std::ranges::any_of(entries, [](const auto& e) { return !e.detail.empty(); });
+            const bool third = browser->lock || std::ranges::any_of(entries, [&](const auto& e) { return !browser->NoteOf(e).empty(); });
             float headerH = S(third ? 136.0f : 112.0f);
             // The choices for the whole list sit under the entry, each under its name, where the eye is before the
             // action runs. More changes them.
@@ -2668,8 +2669,8 @@ namespace xt::novus::pad
                     const bool foot =
                         (low ? spare > 0 : spare >= 0) && (!look.heading.empty() || browser->columns.size() == 1);
                     // The detail only when the chip doesn't already say it.
-                    const bool detail =
-                        spare > 0 && !(low && foot) && !entry->detail.empty() && look.heading.rfind(entry->detail, 0) != 0;
+                    const std::string note = browser->NoteOf(*entry);
+                    const bool detail = spare > 0 && !(low && foot) && !note.empty() && look.heading.rfind(note, 0) != 0;
                     const float nameLine = S(25), line = S(21), chipH = S(26), chipGap = S(low ? 4.0f : 8.0f);
                     const float block = nameLine * static_cast<float>(name.size()) +
                                         line * static_cast<float>(why.size() + (detail ? 1 : 0)) + (foot ? chipGap + chipH : 0.0f);
@@ -2686,7 +2687,7 @@ namespace xt::novus::pad
                     }
                     if (detail)
                     {
-                        Text(dl, entry->detail, x, lineY + line * 0.5f, S(HelpSize), t.color.inkMute, Weight::Regular, Face::Body,
+                        Text(dl, note, x, lineY + line * 0.5f, S(HelpSize), t.color.inkMute, Weight::Regular, Face::Body,
                             right - x);
                         lineY += line;
                     }
@@ -2819,7 +2820,7 @@ namespace xt::novus::pad
                 for (int i = rows.first[static_cast<size_t>(row)]; i < rows.first[static_cast<size_t>(row) + 1]; ++i)
                 {
                     lines = std::max(lines, nameOf(i).size());
-                    detail = detail || !entries[static_cast<size_t>(shown[static_cast<size_t>(i)])].detail.empty();
+                    detail = detail || !browser->NoteOf(entries[static_cast<size_t>(shown[static_cast<size_t>(i)])]).empty();
                 }
                 const float names = namePitch * static_cast<float>(lines);
                 const float cellH = across > 1 ? S(14) + art + S(10) + names + S(12)
@@ -2905,14 +2906,15 @@ namespace xt::novus::pad
                     {
                         const float cy = (a.y + b.y) * 0.5f;
                         const float x = a.x + nameX;
-                        const float under = entry.detail.empty() ? 0.0f : detailH;
+                        const std::string note = browser->NoteOf(entry);
+                        const float under = note.empty() ? 0.0f : detailH;
                         EntryArt(dl, *browser, entry, ImVec2(a.x + S(12), cy - art * 0.5f), ImVec2(a.x + S(12) + art, cy + art * 0.5f));
                         if (column >= 0)
                             TextRight(dl, browser->Format(column, entry.values[static_cast<size_t>(column)]), b.x - S(16), cy,
                                 S(HelpSize), focused ? t.color.ink : t.color.inkMute, Weight::Medium, Face::Body, valueW);
                         TextLines(dl, name, x, cy - under * 0.5f, nameSize, namePitch, t.color.ink);
                         if (under > 0)
-                            Text(dl, entry.detail, x, cy + namePitch * 0.5f * static_cast<float>(name.size()), S(HelpSize - 2),
+                            Text(dl, note, x, cy + namePitch * 0.5f * static_cast<float>(name.size()), S(HelpSize - 2),
                                 t.color.inkFaint, Weight::Regular, Face::Body, nameW);
                         if (locked)
                             DrawIconCentred(dl, Icon::Lock, ImVec2(b.x - S(16) - valueW - S(16), cy), S(16), t.color.warn);
