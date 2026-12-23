@@ -2401,11 +2401,14 @@ namespace xt::novus::pad
             const auto& page = pages[to.to];
             const Hint hint = to.direction > 0 ? Hint::NextTab : Hint::PrevTab;
             const char* words = "Press again for";
-            const float inset = S(12), gap = S(8), tile = S(20), half = S(TabHeight) * 0.5f;
-            const float cap = prompts::HintWidth(prompts::Device(), hint, S(PromptHeight));
+            // A key fills its whole height and a bumper doesn't, so a key is smaller and has more room around it.
+            const bool key = prompts::Device() == input::Device::Keyboard;
+            const float hintH = S(key ? 24.0f : PromptHeight), half = S(key ? 34.0f : TabHeight) * 0.5f;
+            const float inset = S(12), end = S(key ? 6.0f : 8.0f), gap = S(8), tile = S(20);
+            const float cap = prompts::HintWidth(prompts::Device(), hint, hintH);
             const float wordsW = Measure(FontOf(Weight::Medium), S(CaptionSize), words).x + gap;
             const float nameW = Measure(FontOf(Weight::SemiBold), S(CaptionSize), page.name).x + S(1);
-            const float rest = inset + tile + gap + gap + cap + inset;
+            const float rest = inset + tile + gap + gap + cap + end;
             const bool whole = wordsW + nameW + rest <= right - left;
             const float width = std::min((whole ? wordsW : 0.0f) + nameW + rest, right - left);
             const int first = dl->VtxBuffer.Size;
@@ -2420,9 +2423,9 @@ namespace xt::novus::pad
             }
             PageTile(dl, page, ImVec2(x, cy - tile * 0.5f), tile, S(6));
             x += tile + gap;
-            const float capX = right - inset - cap;
+            const float capX = right - end - cap;
             Text(dl, page.name, x, cy, S(CaptionSize), t.color.ink, Weight::SemiBold, Face::Body, capX - gap - x);
-            prompts::DrawHint(dl, prompts::Device(), hint, ImVec2(capX, cy), S(PromptHeight));
+            prompts::DrawHint(dl, prompts::Device(), hint, ImVec2(capX, cy), hintH);
             Dim(dl, first, alpha);
         }
 

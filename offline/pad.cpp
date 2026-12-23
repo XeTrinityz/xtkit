@@ -125,6 +125,10 @@ namespace offline
             Press(Action::NextTab);
             Check(At(0, 1), "RB at the last tab stays there and names the next page");
             Shot("leaving");
+            const auto was = pad;
+            pad = input::Device::Keyboard;
+            Shot("leaving-keyboard");
+            pad = was;
             Press(Action::NextTab);
             Check(At(1, 0), "and one more goes to it");
             Shot("left");
