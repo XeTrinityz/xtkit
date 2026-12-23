@@ -134,6 +134,53 @@ namespace
         throw Bad("'" + page + "' has no list to pick '" + name + "' from");
     }
 
+    // Made-up entries for every list, a few in each of its categories and states.
+    void FillSamples()
+    {
+        for (const auto& row : xt::catalog::All())
+        {
+            const auto browser = dynamic_cast<xt::Browser*>(row.get());
+            if (!browser)
+                continue;
+            const int categories = std::max(static_cast<int>(browser->categories.size()), 1);
+            const int states = static_cast<int>(browser->states.size());
+            std::vector<xt::browse::Entry> list;
+            for (int i = 0; i < 24; ++i)
+            {
+                xt::browse::Entry entry;
+                entry.key = static_cast<uint64_t>(i) + 1;
+                entry.name = "Sample " + std::to_string(i + 1);
+                entry.detail = "One line about it";
+                entry.about = "Fact: Its value\nA longer line about this entry that goes on for long enough to wrap.";
+                entry.category = i % categories;
+                entry.state = states ? i % states : -1;
+                // Small, since a mod's column can look its text up by the number.
+                entry.values.fill(static_cast<float>(i % 3));
+                list.push_back(std::move(entry));
+            }
+            browser->art = nullptr;
+            browser->Set(std::move(list));
+        }
+    }
+
+    // Every tab of every page in both layouts, with the first entry of a list picked.
+    json EveryShot()
+    {
+        json shots = json::array();
+        for (const auto& page : xt::catalog::Pages())
+            for (const auto& tab : page.tabs)
+                for (const char* layout : {"keyboard", "controller"})
+                {
+                    std::string file = page.name + "-" + tab.name + "-" + layout;
+                    std::ranges::replace_if(file, [](char c) { return std::string_view("<>:\"/\\|?* ").find(c) != std::string_view::npos; }, '-');
+                    json shot = {{"file", file}, {"layout", layout}, {"page", page.name}, {"tab", tab.name}};
+                    if (tab.browser)
+                        shot["select"] = "Sample 1";
+                    shots.push_back(std::move(shot));
+                }
+        return shots;
+    }
+
     Picture Crop(const Picture& from, int left, int top, int width, int height)
     {
         Picture to = offline::Clear(width, height);
@@ -251,7 +298,9 @@ namespace
         io.LogFilename = nullptr;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
         const xt::Setup setup = xt_ShotSetup();
-        xt::mod::Set(setup.game, setup.version);
+        const bool every = plan.value("every", false);
+        // Those pictures are compared from one version to the next, so the menu's own version stays out of them.
+        xt::mod::Set(setup.game, every ? "1.0.0" : setup.version);
         xt::novus::render::Fonts::Load();
         xt::novus::ThemeStore::Load("custom");
         if (setup.pages)
@@ -272,10 +321,19 @@ namespace
         xt::novus::look::CheckNames();
         if (const std::string data = plan.value("data", ""); !data.empty())
             Fill(Load(beside / Path(data)));
+        else if (every)
+        {
+            if (const auto clashes = xt::settings::Clashes(); !clashes.empty())
+                throw Bad(clashes.front() + " goes on from another row's id, so settings.toml can't hold both");
+            // A game does this a second after it starts.
+            xt::settings::Touched();
+            xt::settings::SaveNow();
+            FillSamples();
+        }
 
         stage::Start(out, {});
         stage::Size(plan.value("width", 3840), plan.value("height", 2160));
-        for (const json& shot : plan.at("shots"))
+        for (const json& shot : every ? EveryShot() : plan.at("shots"))
             Take(shot, out);
         stage::Stop();
         ImGui::DestroyContext();

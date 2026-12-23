@@ -26,7 +26,9 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) { throw "CMake is mi
 if (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = Join-Path $vs 'VC\vcpkg' }
 if (-not (Test-Path (Join-Path $env:VCPKG_ROOT 'scripts\buildsystems\vcpkg.cmake'))) { throw "vcpkg not found at $env:VCPKG_ROOT. Set VCPKG_ROOT." }
 
-cmake --preset $Preset
+# Named here since a build folder remembers the kit it was first made with.
+$kit = (Split-Path -Parent $PSScriptRoot) -replace '\\', '/'
+cmake --preset $Preset "-DXTKIT_DIR=$kit"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 $only = if ($Target) { @('--target', $Target) } else { @() }

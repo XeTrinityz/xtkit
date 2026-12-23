@@ -15,8 +15,9 @@ The mod's dev build needs xtkit_shots(<target>) after xtkit_hotload in its CMake
     ]
   }
 
-The files it names are looked up beside it. A controller shot with no page is the page list, and its `prompts` are
-xbox, playstation or keyboard. `select` picks an entry in the tab's list. The lists come from the running game with
+With "every": true in place of the shots it's every page in both layouts, with made-up entries in the lists. That's what
+dev/update.py compares. The files it names are looked up beside it. A controller shot with no page is the page list, and
+its `prompts` are xbox, playstation or keyboard. `select` picks an entry in the tab's list. The lists come from the running game with
 python dev/remote.py save entries.json, or by hand, where an entry only needs a key and a name:
 
   { "items.spawn": [ { "key": 1, "name": "Medkit", "detail": "Heals", "category": 0, "values": [5, 0, 0, 0] } ] }
