@@ -128,7 +128,7 @@ namespace offline
             }
             for (const int scale : {1, 2})
             {
-                Size(1200 * scale, 420 * scale);
+                Size(1200 * scale, 450 * scale);
                 eachFrame = [&] { Small(static_cast<float>(scale), 1.0f); };
                 Shot(scale == 1 ? "small" : "small-4k");
                 // The heaviest the menu draws them.

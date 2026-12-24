@@ -1719,6 +1719,168 @@ void Body(Icon icon, const Pen& p) {
             }
             break;
 
+        case Icon::Saucer: {
+            const End rim(join, {1.f, -0.27f});
+            p.dl->PathClear();
+            p.ArcTo(12.f, 14.75f, 10.f, 4.5f, 0.f, 1.f);
+            p.Close();
+            p.Move(6.5f, 10.99f);
+            p.Curve(6.5f, 6.f, 8.75f, 3.5f, 12.f, 3.5f);
+            p.Curve(15.25f, 3.5f, 17.5f, 6.f, 17.5f, 10.99f);
+            p.Stroke(rim, End(join, {1.f, 0.27f}));
+            for (const float x : {7.f, 12.f, 17.f}) p.Dot(x, 14.75f, 1.25f);
+            break;
+        }
+
+        case Icon::Alien:
+            p.Move(12.f, 2.f);
+            p.Curve(17.25f, 2.f, 20.5f, 5.25f, 20.5f, 9.75f);
+            p.Curve(20.5f, 15.f, 15.5f, 22.f, 12.f, 22.f);
+            p.Curve(8.5f, 22.f, 3.5f, 15.f, 3.5f, 9.75f);
+            p.Curve(3.5f, 5.25f, 6.75f, 2.f, 12.f, 2.f);
+            p.Close();
+            for (const Pen& half : {p, p.Flipped()}) half.Oval(8.f, 11.75f, 2.9f, 1.8f, 0.11f);
+            if (p.Fine()) p.Thin().Line(11.f, 18.f, 13.f, 18.f);
+            break;
+
+        case Icon::Raygun:
+            p.Rect(1.75f, 5.f, 8.5f, 8.f, 3.f);
+            p.Solid({{2.5f, 0.5f, 0.4f}, {8.5f, 4.f}, {4.25f, 4.f}});
+            p.Path({{3.75f, 13.f}, {2.25f, 21.f, 1.25f}, {7.25f, 21.f, 1.25f}, {8.5f, 13.f}}, End(join, {1.f, 0.f}), End(join, {1.f, 0.f}));
+            // Rings that get smaller along the barrel, down to a ball.
+            if (p.Fine(18.f)) {
+                p.Line(10.25f, 9.f, 13.75f, 9.f, join, join);
+                p.Line(13.75f, 5.25f, 13.75f, 12.75f);
+                p.Line(13.75f, 9.f, 17.5f, 9.f, join, join);
+                p.Line(17.5f, 6.75f, 17.5f, 11.25f);
+                p.Line(17.5f, 9.f, 19.75f, 9.f, join, cut);
+            } else {
+                p.Line(10.25f, 9.f, 14.75f, 9.f, join, join);
+                p.Line(14.75f, 5.5f, 14.75f, 12.5f);
+                p.Line(14.75f, 9.f, 19.75f, 9.f, join, cut);
+            }
+            p.Dot(21.25f, 9.f, 1.6f);
+            break;
+
+        case Icon::Cow:
+            p.Rect(4.75f, 14.5f, 14.5f, 7.25f, 3.f);
+            p.Path({{6.25f, 14.92f}, {6.25f, 7.f, 2.f}, {17.75f, 7.f, 2.f}, {17.75f, 14.92f}}, End(join, {1.f, -0.6f}), End(join, {1.f, 0.6f}));
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Oval(2.75f, 9.75f, 2.25f, 1.5f, 0.05f);
+                half.Path({{8.75f, 7.f}, {8.25f, 5.f, 1.f}, {5.5f, 4.25f, 1.5f}, {5.5f, 1.75f}}, End(join, {1.f, 0.f}), round);
+                half.Dot(9.5f, 11.f, 1.25f);
+                half.Dot(9.25f, 18.125f, 1.25f);
+            }
+            break;
+
+        case Icon::Brain: {
+            p.Move(12.f, 5.25f);
+            p.Curve(11.f, 1.75f, 6.75f, 1.75f, 6.4f, 5.75f);
+            p.Curve(2.75f, 6.25f, 1.f, 10.25f, 3.6f, 12.5f);
+            p.Curve(1.75f, 15.5f, 3.5f, 18.5f, 6.6f, 18.25f);
+            p.Curve(7.25f, 22.f, 11.f, 22.f, 12.f, 19.f);
+            p.Curve(13.f, 22.f, 16.75f, 22.f, 17.4f, 18.25f);
+            p.Curve(20.5f, 18.5f, 22.25f, 15.5f, 20.4f, 12.5f);
+            p.Curve(23.f, 10.25f, 21.25f, 6.25f, 17.6f, 5.75f);
+            p.Curve(17.25f, 1.75f, 13.f, 1.75f, 12.f, 5.25f);
+            p.Close();
+            p.Line(12.f, 5.25f, 12.f, 19.f, End(Cap::Point, {1.f, -3.5f}), End(Cap::Point, {1.f, 3.f}));
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Move(3.6f, 12.5f);
+                half.Curve(5.5f, 13.75f, 8.f, 12.75f, 8.25f, 10.25f);
+                half.Stroke(End(Cap::Point, {-2.6f, -2.25f}, {-1.85f, 3.f}), round);
+            }
+            break;
+        }
+
+        case Icon::Jetpack:
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Rect(3.25f, 2.25f, 6.25f, 11.5f, 3.f);
+                half.Move(6.375f, 23.25f);
+                half.Curve(4.75f, 21.75f, 4.f, 20.25f, 4.f, 18.5f);
+                half.Curve(4.f, 17.f, 5.f, 16.25f, 6.375f, 16.25f);
+                half.Curve(7.75f, 16.25f, 8.75f, 17.f, 8.75f, 18.5f);
+                half.Curve(8.75f, 20.25f, 8.f, 21.75f, 6.375f, 23.25f);
+                half.Fill();
+            }
+            p.Line(9.5f, 6.f, 14.5f, 6.f, join, join);
+            p.Line(9.5f, 10.f, 14.5f, 10.f, join, join);
+            break;
+
+        case Icon::Probe:
+            p.Circle(12.f, 11.f, 5.5f);
+            p.Dot(12.f, 11.f, 2.f);
+            p.Line(12.f, 16.5f, 12.f, 21.f, join, round);
+            for (const Pen& half : {p, p.Flipped()}) {
+                half.Line(8.11f, 7.11f, 5.5f, 4.5f, join, cut);
+                half.Dot(4.25f, 3.25f, 1.75f);
+                half.Path({{7.81f, 14.58f}, {4.25f, 17.5f}, {6.25f, 22.25f}}, End(join, {1.f, 1.17f}), round);
+            }
+            break;
+
+        case Icon::Psychic:
+            p.Move(4.f, 21.75f);
+            p.To(4.f, 16.5f);
+            p.Curve(2.5f, 14.75f, 1.75f, 12.5f, 1.75f, 10.f);
+            p.Curve(1.75f, 5.75f, 4.25f, 3.f, 7.75f, 3.f);
+            p.Curve(11.25f, 3.f, 13.f, 5.5f, 13.f, 9.f);
+            p.To(14.5f, 12.75f);
+            p.To(13.f, 13.25f);
+            p.To(13.f, 17.75f);
+            p.To(9.75f, 17.75f);
+            p.To(9.75f, 21.75f);
+            p.Stroke();
+            p.Dot(7.25f, 8.75f, 2.f);
+            p.Arc(7.25f, 8.75f, 10.5f, -0.1f, 0.03f);
+            p.Arc(7.25f, 8.75f, 14.75f, -0.09f, 0.03f);
+            break;
+
+        case Icon::Abduct:
+            p.Move(1.75f, 5.5f);
+            p.Curve(3.f, 4.25f, 5.25f, 3.75f, 7.5f, 3.6f);
+            p.Curve(8.f, 0.25f, 16.f, 0.25f, 16.5f, 3.6f);
+            p.Curve(18.75f, 3.75f, 21.f, 4.25f, 22.25f, 5.5f);
+            p.Curve(19.5f, 7.75f, 4.5f, 7.75f, 1.75f, 5.5f);
+            p.Fill();
+            for (const Pen& half : {p, p.Flipped()}) half.Line(6.5f, 10.f, 2.75f, 21.75f);
+            p.Dot(12.f, 11.25f, 1.75f);
+            p.Path({{8.75f, 12.75f}, {12.f, 15.25f}, {15.25f, 12.75f}});
+            p.Line(12.f, 15.25f, 12.f, 18.f, End(Cap::Point, {3.25f, -2.5f}), End(Cap::Point, {2.f, 3.75f}));
+            p.Path({{10.f, 21.75f}, {12.f, 18.f}, {14.f, 21.75f}});
+            break;
+
+        case Icon::Hologram: {
+            // Someone in the light of a projector, cut by a scan line.
+            const auto slice = [&](float from, float to) {
+                const float a = std::asin((from - 16.f) / 5.5f) / kTurn, b = std::asin((to - 16.f) / 5.5f) / kTurn;
+                p.dl->PathClear();
+                p.ArcTo(12.f, 16.f, 6.f, 5.5f, a, b);
+                p.ArcTo(12.f, 16.f, 6.f, 5.5f, 0.5f - b, 0.5f - a);
+                p.Fill();
+            };
+            p.Dot(12.f, 5.5f, 3.75f);
+            if (p.Fine(20.f)) {
+                slice(10.5f, 13.f);
+                slice(14.25f, 16.75f);
+            } else {
+                slice(10.5f, 16.75f);
+            }
+            for (const Pen& half : {p, p.Flipped()}) half.Thin().Line(1.25f, 4.f, 4.f, 18.f);
+            p.Oval(12.f, 20.75f, 7.5f, 1.75f);
+            break;
+        }
+
+        case Icon::Turret:
+            p.Line(1.75f, 20.25f, 20.f, 20.25f);
+            p.Move(3.f, 20.25f);
+            p.ArcTo(9.5f, 14.5f, 6.5f, 0.5f, 1.f);
+            p.To(16.f, 20.25f);
+            p.Stroke(join, join);
+            p.Line(13.76f, 9.61f, 20.36f, 5.8f, End(join, {4.89f, 4.26f}), round);
+            p.Line(15.88f, 13.29f, 22.49f, 9.49f, End(join, {1.21f, 6.38f}), round);
+            p.Dot(9.5f, 14.5f, 1.75f);
+            break;
+
         case Icon::Keyboard:
             p.Rect(2.f, 5.5f, 20.f, 13.f, 2.5f);
             for (const float x : {6.f, 10.f, 14.f, 18.f}) p.Dot(x, 9.75f, 1.1f);
@@ -1923,6 +2085,17 @@ constexpr IconName kNames[] = {
     {"scroll", Icon::Scroll, "Game"},
     {"ghost", Icon::Ghost, "Game"},
     {"wings", Icon::Wings, "Game"},
+    {"saucer", Icon::Saucer, "Game"},
+    {"alien", Icon::Alien, "Game"},
+    {"raygun", Icon::Raygun, "Game"},
+    {"cow", Icon::Cow, "Game"},
+    {"brain", Icon::Brain, "Game"},
+    {"jetpack", Icon::Jetpack, "Game"},
+    {"probe", Icon::Probe, "Game"},
+    {"psychic", Icon::Psychic, "Game"},
+    {"abduct", Icon::Abduct, "Game"},
+    {"hologram", Icon::Hologram, "Game"},
+    {"turret", Icon::Turret, "Game"},
     {"keyboard", Icon::Keyboard, "Devices"},
     {"monitor", Icon::Monitor, "Devices"},
     {"gamepad", Icon::Gamepad, "Devices"},

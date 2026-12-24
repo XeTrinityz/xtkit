@@ -19,7 +19,12 @@ namespace xt::unreal::engine
     namespace
     {
         ue::FChunkedFixedUObjectArray* objects = nullptr;
+#if XT_UNREAL_VERSION >= 423
         ue::FNamePool* names = nullptr;
+#else
+        // The engine makes the table the first time it needs a name, so this is where its pointer is kept.
+        ue::FNameTable** names = nullptr;
+#endif
         ue::UObject** world = nullptr;
         ProcessEventFn processEvent = nullptr;
         std::atomic<bool> ready = false;
@@ -31,6 +36,67 @@ namespace xt::unreal::engine
             WideCharToMultiByte(CP_UTF8, 0, text, length, result.data(), size, nullptr, nullptr);
             return result;
         }
+
+        struct NameEntry
+        {
+            const uint8_t* text = nullptr;
+            int length = 0;
+            bool wide = false;
+        };
+
+#if XT_UNREAL_VERSION >= 423
+        bool NamesReady()
+        {
+            return names->Blocks[0];
+        }
+
+        NameEntry EntryOf(ue::FName name)
+        {
+            if (!names)
+                return {};
+            const auto block = static_cast<uint32_t>(name.ComparisonIndex) >> 16;
+            const auto offset = (static_cast<uint32_t>(name.ComparisonIndex) & 0xFFFF) * ue::FNamePool::Stride;
+            if (block > names->CurrentBlock || block >= ue::FNamePool::MaxBlocks || !names->Blocks[block])
+                return {};
+
+            // A stale object can carry any index, so keep every read inside the written part of the block.
+            const uint32_t used = block == names->CurrentBlock ? names->CurrentByteCursor : ue::FNamePool::BlockSize;
+            if (offset + 2 > used)
+                return {};
+
+            const uint8_t* entry = names->Blocks[block] + offset;
+            uint16_t header;
+            std::memcpy(&header, entry, sizeof(header));
+            const bool wide = header & 1;
+            const int length = header >> 6;
+            if (offset + 2 + static_cast<uint32_t>(length) * (wide ? 2 : 1) > used)
+                return {};
+            return {entry + 2, length, wide};
+        }
+#else
+        bool NamesReady()
+        {
+            return *names && (*names)->NumElements > 0;
+        }
+
+        NameEntry EntryOf(ue::FName name)
+        {
+            const auto table = names ? *names : nullptr;
+            const auto index = name.ComparisonIndex;
+            if (!table || index < 0 || index >= table->NumElements)
+                return {};
+            const auto chunk = table->Chunks[index / ue::FNameTable::ElementsPerChunk];
+            const auto entry = chunk ? chunk[index % ue::FNameTable::ElementsPerChunk] : nullptr;
+            if (!entry)
+                return {};
+            constexpr size_t longest = 1024;
+            const auto text = entry + off::NameEntryText;
+            const bool wide = ue::Read<int32_t>(entry, off::NameEntryIndex) & 1;
+            const auto length = wide ? wcsnlen(reinterpret_cast<const wchar_t*>(text), longest)
+                                     : strnlen(reinterpret_cast<const char*>(text), longest);
+            return {text, static_cast<int>(length), wide};
+        }
+#endif
 
         ue::FUObjectItem* ItemAt(int32_t index)
         {
@@ -81,7 +147,7 @@ namespace xt::unreal::engine
         if (const auto at = scan::Global("GObjects", off::GObjectsPattern, 3, 7))
             objects = reinterpret_cast<ue::FChunkedFixedUObjectArray*>(*at);
         if (const auto at = scan::Global("GNames", off::GNamesPattern, 3, 7))
-            names = reinterpret_cast<ue::FNamePool*>(*at);
+            names = reinterpret_cast<decltype(names)>(*at);
         if (const auto at = scan::Global("GWorld", off::GWorldPattern, 3, 7))
             world = reinterpret_cast<ue::UObject**>(*at);
 
@@ -93,7 +159,7 @@ namespace xt::unreal::engine
 
         using namespace std::chrono;
         const auto deadline = steady_clock::now() + 60s;
-        while (objects->NumElements < 1000 || !names->Blocks[0])
+        while (objects->NumElements < 1000 || !NamesReady())
         {
             if (stop.stop_requested())
                 return false;
@@ -131,29 +197,11 @@ namespace xt::unreal::engine
 
     std::string Name(ue::FName name)
     {
-        if (!names)
+        const auto entry = EntryOf(name);
+        if (!entry.text)
             return {};
-
-        const auto block = static_cast<uint32_t>(name.ComparisonIndex) >> 16;
-        const auto offset = (static_cast<uint32_t>(name.ComparisonIndex) & 0xFFFF) * ue::FNamePool::Stride;
-        if (block > names->CurrentBlock || block >= ue::FNamePool::MaxBlocks || !names->Blocks[block])
-            return {};
-
-        // A stale object can carry any index, so keep every read inside the written part of the block.
-        const uint32_t used = block == names->CurrentBlock ? names->CurrentByteCursor : ue::FNamePool::BlockSize;
-        if (offset + 2 > used)
-            return {};
-
-        const uint8_t* entry = names->Blocks[block] + offset;
-        uint16_t header;
-        std::memcpy(&header, entry, sizeof(header));
-        const bool wide = header & 1;
-        const int length = header >> 6;
-        if (offset + 2 + static_cast<uint32_t>(length) * (wide ? 2 : 1) > used)
-            return {};
-
-        std::string text = wide ? Narrow(reinterpret_cast<const wchar_t*>(entry + 2), length)
-                                : std::string(reinterpret_cast<const char*>(entry + 2), length);
+        std::string text = entry.wide ? Narrow(reinterpret_cast<const wchar_t*>(entry.text), entry.length)
+                                      : std::string(reinterpret_cast<const char*>(entry.text), entry.length);
         if (name.Number > 0)
             text += "_" + std::to_string(name.Number - 1);
         return text;
@@ -161,24 +209,14 @@ namespace xt::unreal::engine
 
     bool NameEquals(ue::FName name, std::string_view text)
     {
-        if (!names || name.Number != 0)
+        if (name.Number != 0)
             return Name(name) == text;
-
-        const auto block = static_cast<uint32_t>(name.ComparisonIndex) >> 16;
-        const auto offset = (static_cast<uint32_t>(name.ComparisonIndex) & 0xFFFF) * ue::FNamePool::Stride;
-        if (block > names->CurrentBlock || block >= ue::FNamePool::MaxBlocks || !names->Blocks[block])
+        const auto entry = EntryOf(name);
+        if (!entry.text)
             return false;
-        const uint32_t used = block == names->CurrentBlock ? names->CurrentByteCursor : ue::FNamePool::BlockSize;
-        if (offset + 2 > used)
-            return false;
-
-        const uint8_t* entry = names->Blocks[block] + offset;
-        uint16_t header;
-        std::memcpy(&header, entry, sizeof(header));
-        if (header & 1)
+        if (entry.wide)
             return Name(name) == text;
-        const size_t length = header >> 6;
-        return length == text.size() && offset + 2 + length <= used && std::memcmp(entry + 2, text.data(), length) == 0;
+        return static_cast<size_t>(entry.length) == text.size() && std::memcmp(entry.text, text.data(), text.size()) == 0;
     }
 
     bool NameMatches(ue::FName name, std::string_view text)

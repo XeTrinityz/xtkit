@@ -25,8 +25,7 @@ namespace xt::unreal::reflect
 
         bool KindIs(const ue::FProperty* property, std::string_view name)
         {
-            const auto kind = ue::Read<const uint8_t*>(property, off::FFieldClass);
-            return kind && engine::NameEquals(ue::Read<ue::FName>(kind, 0), name);
+            return engine::NameEquals(ue::KindOf(property), name);
         }
 
         void Collect(const ue::FProperty* property, uint8_t* at, std::vector<Number>& out)

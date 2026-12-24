@@ -144,7 +144,7 @@ namespace xt
 
     std::string Browser::ValueText() const
     {
-        return std::format("{} items", entries.size());
+        return std::format("{} item{}", entries.size(), entries.size() == 1 ? "" : "s");
     }
 
     void Browser::Finish()

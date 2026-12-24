@@ -1116,7 +1116,7 @@ namespace xt::novus
                 if (trimmed != browser->Query())
                     text = browser->Query();
                 const int holds = browser->CountIn(-1);
-                const std::string hint = holds > 0 ? std::format("Search {} items", holds) : std::string("Search");
+                const std::string hint = holds > 0 ? std::format("Search {} item{}", holds, holds == 1 ? "" : "s") : std::string("Search");
                 const std::string found = std::format("{} of {}", browser->Shown().size(), browser->CountIn(-1));
                 if (SearchField("##browse", &text, hint.c_str(), found.c_str()))
                     browser->search->Set(text);

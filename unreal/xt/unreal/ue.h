@@ -129,6 +129,7 @@ namespace xt::unreal::ue
         int32_t NumChunks;
     };
 
+#if XT_UNREAL_VERSION >= 423
     struct FNamePool
     {
         static constexpr uint32_t MaxBlocks = 8192;
@@ -141,6 +142,19 @@ namespace xt::unreal::ue
         uint8_t* Blocks[MaxBlocks];
     };
     static_assert(offsetof(FNamePool, Blocks) == 0x10);
+#else
+    // Before 4.23 every name is an entry of its own, found through chunks of pointers.
+    struct FNameTable
+    {
+        static constexpr int32_t MaxChunks = 256;
+        static constexpr int32_t ElementsPerChunk = 16 * 1024;
+
+        uint8_t** Chunks[MaxChunks];
+        int32_t NumElements;
+        int32_t NumChunks;
+    };
+    static_assert(offsetof(FNameTable, NumElements) == 0x800);
+#endif
 
     // TSoftObjectPtr and TSoftClassPtr as the engine lays them out: a weak pointer, a tag, then the asset's path. UE 5.1
     // split the path's name in two.
@@ -212,6 +226,7 @@ namespace xt::unreal::ue
         return Read<UStruct*>(type, off::StructSuper);
     }
 
+#if XT_UNREAL_VERSION >= 425
     inline FField* ChildPropertiesOf(const UStruct* type)
     {
         return Read<FField*>(type, off::StructChildProperties);
@@ -226,6 +241,44 @@ namespace xt::unreal::ue
     {
         return Read<FName>(field, off::FFieldName);
     }
+
+    // What sort of property it is, like FloatProperty.
+    inline FName KindOf(const FProperty* property)
+    {
+        const auto kind = Read<const uint8_t*>(property, off::FFieldClass);
+        return kind ? Read<FName>(kind, 0) : FName{};
+    }
+#else
+    // Before 4.25 a property is an object, in one list with the functions. The class says which of the two it is.
+    inline FField* FirstProperty(FField* field)
+    {
+        constexpr uint64_t propertyCastFlag = 0x8000;
+        while (field && !(Read<uint64_t>(Read<const void*>(field, off::ObjectClass), off::ClassCastFlags) & propertyCastFlag))
+            field = Read<FField*>(field, off::FieldNext);
+        return field;
+    }
+
+    inline FField* ChildPropertiesOf(const UStruct* type)
+    {
+        return FirstProperty(Read<FField*>(type, off::StructChildren));
+    }
+
+    inline FField* NextOf(const FField* field)
+    {
+        return FirstProperty(Read<FField*>(field, off::FieldNext));
+    }
+
+    inline FName NameOf(const FField* field)
+    {
+        return Read<FName>(field, off::ObjectName);
+    }
+
+    // What sort of property it is, like FloatProperty.
+    inline FName KindOf(const FProperty* property)
+    {
+        return Read<FName>(Read<const void*>(property, off::ObjectClass), off::ObjectName);
+    }
+#endif
 
     inline int32_t OffsetOf(const FProperty* property)
     {

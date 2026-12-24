@@ -1202,7 +1202,8 @@ namespace xt::novus
             float nameW = 0.0f;
             for (const browse::AboutLine& line : lines)
                 nameW = std::max(nameW, MeasureText(t.type.small, line.name.c_str()).x);
-            const float left = std::min(nameW, width * 0.4f);
+            // Without the spare pixel a name can miss its own width by a rounding and lose its last letter to a new line.
+            const float left = std::min(std::ceil(nameW) + 1.0f, width * 0.4f);
             float y = 0.0f;
             for (const browse::AboutLine& line : lines)
             {

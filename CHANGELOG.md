@@ -50,6 +50,10 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - Letters no longer go missing after the menu's size or layout changes. A page's name could show with gaps in it.
 - All the icons are redrawn with more detail, and both layouts have a cleaner look.
 - New icons called ring, amulet, helmet, mask, monolith, chest, door, prism, shard, relic, dna, scroll, ghost and wings.
+- New icons called saucer, alien, raygun, cow, brain, jetpack, probe, psychic, abduct, hologram and turret.
+- The Unreal layer also reads games on 4.22, from before names moved to a pool and properties stopped being objects.
+- A list with one thing in it says "1 item". It said "1 items".
+- A fact's name in an item's panel no longer drops its last letter to a new line.
 - A row says which section it's from while the list is sorted another way.
 - The menu takes about a third of the time it did to draw with keyboard and mouse, and about two thirds with a
   controller. An icon, the menu's background and a marker that stands still are worked out once and kept for as long as
