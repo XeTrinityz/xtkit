@@ -30,6 +30,7 @@
 #include "xt/novus/support.h"
 #include "xt/novus/theme.h"
 #include "xt/pages/settings.h"
+#include "xt/update.h"
 
 // Last, since it makes `small` a macro and the theme has a token called that.
 #include <objbase.h>
@@ -302,6 +303,7 @@ namespace
         const bool every = plan.value("every", false);
         // Those pictures are compared from one version to the next, so the menu's own version stays out of them.
         xt::mod::Set(setup.game, every ? "1.0.0" : setup.version);
+        xt::update::SetPage(setup.download);
         xt::novus::render::Fonts::Load();
         xt::novus::ThemeStore::Load("custom");
         if (setup.pages)

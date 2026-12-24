@@ -9,6 +9,9 @@ namespace xt::pages
     // Its first tab is General.
     catalog::Page& AddSettings();
 
+    // Looks for a newer version of the mod, unless the player turned that off. After settings::Load.
+    void CheckForUpdate();
+
     // Turn Everything Off, as the last section of General. Its question names every page but this one, so it goes in
     // after the mod's other pages.
     void AddReset(catalog::Tab& general);

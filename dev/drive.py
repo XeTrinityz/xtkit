@@ -17,7 +17,8 @@ from pathlib import Path
 
 from remote import Refused, Remote, rows_of
 
-OPENS_A_WINDOW = {"settings.about.github", "settings.about.nexus", "settings.about.logs"}
+OPENS_A_WINDOW = {"settings.about.github", "settings.about.nexus", "settings.about.logs",
+                  "settings.updates.get"}
 # Picked by the layout checks. Setting it in the middle of a run would move the menu under the other rows.
 LAYOUT = "settings.menu.layout"
 

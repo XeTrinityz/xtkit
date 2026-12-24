@@ -18,6 +18,7 @@
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
 #include "xt/pages/settings.h"
+#include "xt/update.h"
 #ifdef XTKIT_REMOTE
 #include "xt/dev/remote.h"
 #endif
@@ -67,6 +68,7 @@ namespace xt
                     setup.start();
                 started = true;
                 log::Info("start: {} {} is up", mod::Name(), mod::Version());
+                pages::CheckForUpdate();
 #ifdef XTKIT_REMOTE
                 remote::Start();
 #endif
@@ -104,6 +106,7 @@ namespace xt
     {
         setup = std::move(given);
         mod::Set(setup.game, setup.version);
+        update::SetPage(setup.download);
         // A second copy of the same mod in one game would hook everything twice.
         single = CreateMutexW(nullptr, TRUE, (L"Local\\" + mod::WideId()).c_str());
         if (single && GetLastError() == ERROR_ALREADY_EXISTS)
@@ -152,6 +155,7 @@ namespace xt
             log::Error("stop: a hook was still busy");
             clean = false;
         }
+        update::Stop();
         if (setup.stop)
             setup.stop();
         log::Info("stop: done");

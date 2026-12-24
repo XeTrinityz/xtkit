@@ -10,10 +10,15 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
   `MOD_VERSION`, links the kit and has the hot loader and the page pictures behind `MOD_HOTLOAD`. It isn't required.
 - A saved row's id can't go on from another saved row's id, like `world.enemies.style` next to `world.enemies`.
   settings.toml can't hold both. That crashed the game on the first save. Now one of them isn't saved, and the log names it.
+- Set `.download` in `XT_MOD`, after `.version`, to the mod's Nexus page to turn on the update check. It isn't required.
+  The mod's GitHub repo needs releases with tags like `v1.3.0`. Put the file on Nexus before the GitHub release goes up,
+  since that's when players are told.
 - A mod that picks a sort for a list with sections now gets one list with no headings. Leave the sort alone to keep them.
 
 ### Changes
 
+- A mod can tell the player when a newer version is out. It asks GitHub once when the game starts, shows a note and puts a
+  button on the About tab that opens the mod's page. It never downloads anything. Check for Updates turns it off.
 - A class the game was still loading could crash a lookup in the Unreal layer. The crash was caught but the lock stayed
   held, so every feature that looked something up after it was off until restart. Lookups hold no lock while they read
   the game now, and try again later.

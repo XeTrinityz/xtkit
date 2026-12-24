@@ -14,12 +14,14 @@
 #include "xt/mod.h"
 #include "xt/novus/anim.h"
 #include "xt/render/hdr.h"
+#include "xt/update.h"
 
 namespace xt::pages
 {
     namespace
     {
         constexpr const char* PageName = "Settings";
+        constexpr const char* UpdateCheck = "settings.updates.check";
 
         // Like "the Player, Car and World pages".
         std::string PageList()
@@ -51,6 +53,22 @@ namespace xt::pages
             ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
 
+        void AddUpdates(catalog::Tab& about)
+        {
+            using namespace catalog;
+            auto* check = Make<Toggle>(UpdateCheck, "Check for Updates", "Asks GitHub when the game starts.", true);
+            check->preference = true;
+            check->changed = &CheckForUpdate;
+            auto* get = Make<Button>("settings.updates.get", "Get the Update", "Opens the download page.", [] {
+                const std::string& url = update::Page();
+                Open(std::wstring(url.begin(), url.end()));
+            });
+            get->link = "download";
+            get->value = &update::Found;
+            get->hidden = [] { return update::Found().empty(); };
+            Add(about, "Updates", {check, get}).Look("refresh", "emerald");
+        }
+
         void AddAbout(catalog::Page& page)
         {
             using namespace catalog;
@@ -61,6 +79,8 @@ namespace xt::pages
                     Fixed("settings.about.author", "Made By", "XeTrinityz"),
                 })
                 .Look("info", "purple");
+            if (!update::Page().empty())
+                AddUpdates(about);
 
             auto* github = Make<Button>("settings.about.github", "GitHub", "My mods and their source.",
                 [] { Open(L"https://github.com/XeTrinityz"); });
@@ -156,6 +176,13 @@ namespace xt::pages
         Add(general, "Controller", {side, prompts, padOpen}).Look("gamepad", "purple");
         AddAbout(page);
         return page;
+    }
+
+    void CheckForUpdate()
+    {
+        const auto check = dynamic_cast<const Toggle*>(catalog::Find(UpdateCheck));
+        if (check && check->On())
+            update::Check();
     }
 
     void AddReset(catalog::Tab& general)

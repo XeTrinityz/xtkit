@@ -19,6 +19,7 @@
 #include "xt/novus/theme.h"
 #include "xt/novus/widgets/widgets.h"
 #include "xt/toast.h"
+#include "xt/update.h"
 
 namespace offline
 {
@@ -397,6 +398,34 @@ namespace offline
             eachFrame = nullptr;
         }
 
+        void UpdatePages()
+        {
+            xt::update::SetPage("https://www.nexusmods.com/profile/XeTrinityz");
+            SandboxPages();
+        }
+
+        // The sandbox is 0.1.0 here. Nothing goes over the network.
+        void Updates()
+        {
+            const auto get = xt::catalog::Find("settings.updates.get");
+            for (const char* reply : {"", "not json", "[]", "{}", R"({"tag_name":7})", R"({"tag_name":"nightly"})",
+                     R"({"tag_name":"v9.0.0-beta"})", R"({"tag_name":"v0.0.9"})", R"({"tag_name":"v0.1.0"})",
+                     R"({"tag_name":"0.1"})"})
+            {
+                xt::update::Read(reply);
+                Check(xt::update::Found().empty() && get->hidden(), std::string("no update from ") + reply);
+            }
+            const int page = static_cast<int>(xt::catalog::Pages().size()) - 1;
+            Menu(true, true, page, 1);
+            Shot("none");
+            xt::update::Read(R"({"tag_name":"v0.10.0"})");
+            Check(xt::update::Found() == "0.10.0" && !get->hidden(), "0.10.0 is newer than 0.1.0");
+            Steps(30);
+            Shot("found-mnk");
+            Menu(false, true, page, 1);
+            Shot("found-pad");
+        }
+
         constexpr Scene scenes[] = {
             {"pages", &SandboxPages, &Pages},
             {"layouts", &SandboxPages, &Layouts},
@@ -406,6 +435,7 @@ namespace offline
             {"desk-screens", &SandboxPages, &DeskScreens},
             {"two-up", &SandboxPages, &TwoUp},
             {"text-sizes", &SandboxPages, &TextSizes},
+            {"updates", &UpdatePages, &Updates},
         };
     }
 

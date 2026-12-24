@@ -48,6 +48,7 @@ game thread before it lets go.
 XT_MOD({
     .game = "Pacific Drive",      // the mod is "That Pacific Drive Mod"
     .version = "1.3.0",
+    .download = "https://www.nexusmods.com/pacificdrive/mods/1",  // optional, turns on the update check
     .pages = &pages::Add,
     .art = &art::Load,            // optional, game art for rows through xt::ui::icons
     .start = &game::Start,        // scans, and the game-thread hook that calls xt::ticker::Tick
@@ -60,6 +61,11 @@ inside DllMain, `settings` for the mod's own cards on the Settings page, `loaded
 setting, `ticks` for the mod's own work around the 20 Hz ticks, and `overlay` for anything else drawn outside the
 menu. `xt::game::Post` runs a job on the game thread from anywhere. A loader that unloads
 mods calls the exported `xt_Shutdown`.
+
+With `download` set, the mod asks GitHub for the latest release of its repo when the game starts. The repo is
+`XeTrinityz/` and the mod's id, like `XeTrinityz/ThatPacificDriveMod`, and has to be public. If the release's tag, like
+`v1.4.0`, is newer than `version`, the player gets a note and a button that opens the `download` page. Nothing is
+downloaded, and Check for Updates on the About tab turns it off. Put the file on Nexus before the GitHub release goes up.
 
 The kit calls the mod "That <Game> Mod" and draws that title, its mark and the About page itself. Pages and cards use
 the kit's own glyphs by name, so a mod with no game art still looks finished.

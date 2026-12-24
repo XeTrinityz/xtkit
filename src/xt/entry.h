@@ -16,6 +16,10 @@ namespace xt
         // The game's name the way players write it, like "Pacific Drive". The mod is "That Pacific Drive Mod".
         std::string_view game;
         std::string_view version;
+        // Where players get the mod, like "https://www.nexusmods.com/pacificdrive/mods/1". Optional. With it the mod looks
+        // for a newer release in its GitHub repo when the game starts, and this is the page the player is sent to. The
+        // repo is named after the mod, like XeTrinityz/ThatPacificDriveMod, and its release tags look like v1.3.0.
+        std::string_view download;
         // Inside Start, on the thread that loads the mod, before Start returns. Hooks that must be in before the game
         // makes its window or swap chain go here, and they go on as soon as it returns. The log is open and the data folder is
         // known, but settings.toml isn't read yet. From XT_MOD this runs under the loader lock, so it mustn't load a
