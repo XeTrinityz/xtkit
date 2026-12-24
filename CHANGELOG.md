@@ -17,6 +17,7 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 
 ### Changes
 
+- Help and notes in the kit's own menu text have no full stop at the end, like the mods' rows.
 - A mod can tell the player when a newer version is out. It asks GitHub once when the game starts, shows a note and puts a
   button on the About tab that opens the mod's page. It never downloads anything. Check for Updates turns it off.
 - A class the game was still loading could crash a lookup in the Unreal layer. The crash was caught but the lock stayed

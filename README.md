@@ -75,7 +75,7 @@ A page looks like this.
 ```cpp
 auto& page = AddPage("Player", "user");
 auto& basics = AddTab(page, "Basics");
-auto* god = Make<Toggle>("player.basics.god", "God Mode", "Nothing can hurt you.");
+auto* god = Make<Toggle>("player.basics.god", "Invincibility", "Nothing hurts you");
 god->tick = [] { game::SetGod(true); };
 Add(basics, "Health", {god}).Look("shield", "rose");
 ```
@@ -84,7 +84,7 @@ A big list from the game, like every item, goes in a browser that takes a whole 
 art and what to do with one. The kit draws it in both layouts.
 
 ```cpp
-auto* spawn = Make<Browser>("items.spawn", "Spawn", "Every item there is.");
+auto* spawn = Make<Browser>("items.spawn", "Spawn", "Every item there is");
 spawn->categories = {{"Weapons", "crosshair", "rose"}, {"Food", "heart", "emerald"}};
 spawn->columns = {{"Weight", " kg"}, {"Value", ""}};
 spawn->primary = {"Spawn", [](const browse::Entry& entry, int count) { return game::Spawn(entry.key, count); }, 99};

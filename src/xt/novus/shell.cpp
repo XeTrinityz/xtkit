@@ -1203,7 +1203,7 @@ namespace xt::novus
                 if (sections.empty())
                 {
                     if (searching)
-                        EmptyState(icons::Search, "Nothing matches", "Try a shorter word, or clear the search.");
+                        EmptyState(icons::Search, "Nothing matches", "Try a shorter word, or clear the search");
                     else if (tabCount > 0 && page.tabs[static_cast<size_t>(state.tab)].empty)
                     {
                         const std::string why = page.tabs[static_cast<size_t>(state.tab)].empty();
@@ -1297,15 +1297,15 @@ namespace xt::novus
                 if (Segmented("##layout", &index, names.data(), static_cast<int>(names.size())))
                     layout->Pick(index);
                 Spacer(t.space.xs);
-                MutedWrapped("Auto follows what you used last, keyboard and mouse or a controller.");
+                MutedWrapped("Auto follows what you used last, keyboard and mouse or a controller");
                 Spacer(t.space.md);
             }
 
             const std::string key = state.capturing ? std::string("Press a key or mouse button") : Pretty(input::CursorKeyName());
             KeyValue("Look-around key", key.c_str());
             Spacer(t.space.xs);
-            MutedWrapped(state.refused ? "That one can't be used. The open key and the left and right buttons are taken."
-                                       : "With the menu open, press it to look around, and again to use the menu.");
+            MutedWrapped(state.refused ? "That one can't be used. The open key and the left and right buttons are taken"
+                                       : "With the menu open, press it to look around, and again to use the menu");
             Spacer(t.space.md);
             // Both buttons on one line, so the dialog still fits a small window.
             const float row = ImGui::GetContentRegionAvail().x;

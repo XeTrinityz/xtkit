@@ -31,7 +31,7 @@ namespace sandbox::pages
             auto& page = AddPage("Player", "user");
             auto& basics = AddTab(page, "Basics");
 
-            auto* god = Make<Toggle>("player.basics.god", "God Mode", "Nothing can hurt you.");
+            auto* god = Make<Toggle>("player.basics.god", "Invincibility", "Nothing hurts you");
             auto* regen = Make<Toggle>("player.basics.regen", "Regen", "Counts ticks while on.");
             regen->tick = [] { ++ticks; };
             regen->restore = [] { log::Info("sandbox: regen stopped after {} ticks", ticks.load()); };

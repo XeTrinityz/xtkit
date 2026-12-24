@@ -152,29 +152,29 @@ namespace xt
         using catalog::Make;
         // An entry has no number for a column past these.
         columns.resize(std::min(columns.size(), browse::Entry{}.values.size()));
-        search = Make<TextField>(Id() + ".search", "Search", "Matches names and kinds.", [this] { return query; },
+        search = Make<TextField>(Id() + ".search", "Search", "Matches names and kinds", [this] { return query; },
             [this](std::string text) { query = Trimmed(std::move(text)); });
         search->blank = true;
 
         // Starts by section, before the entries say whether they have any, so a saved one loads.
         std::vector<std::string> sorts = SortOptions(true);
         const int last = static_cast<int>(sorts.size()) - 1;
-        sort = Make<Choice>(Id() + ".sort", "Sort", "The order of the list.", std::move(sorts), last);
-        view = Make<Choice>(Id() + ".view", "View", "A grid of pictures or a list.",
+        sort = Make<Choice>(Id() + ".sort", "Sort", "The order of the list", std::move(sorts), last);
+        view = Make<Choice>(Id() + ".view", "View", "A grid of pictures or a list",
             std::vector<std::string>{"Grid", "List"}, 1);
 
         if (!states.empty())
         {
             std::vector<std::string> shows = {"All"};
             shows.insert(shows.end(), states.begin(), states.end());
-            show = Make<Choice>(Id() + ".show", "Show", "Which ones the list shows.", std::move(shows));
+            show = Make<Choice>(Id() + ".show", "Show", "Which ones the list shows", std::move(shows));
         }
 
         if (primary.most > 1 || primary.max)
         {
             // Max is one step past the highest count.
             const float most = static_cast<float>(std::max(primary.most, 1));
-            amount = Make<Slider>(Id() + ".amount", "Amount", "How many to do it to.", 1.0f,
+            amount = Make<Slider>(Id() + ".amount", "Amount", "How many to do it to", 1.0f,
                 primary.max ? most + 1.0f : most, 1.0f, 1.0f, "");
             amount->saved = false;
             amount->preference = true;
@@ -650,7 +650,7 @@ namespace xt
         const std::string& confirm = (second ? secondary : primary).confirm;
         if (marks.size() < 2 || (confirm.empty() && marks.size() <= Lots))
             return confirm;
-        const std::string all = std::format("This is for the {} you selected.", marks.size());
+        const std::string all = std::format("This is for the {} you selected", marks.size());
         return confirm.empty() ? all : all + " " + confirm;
     }
 

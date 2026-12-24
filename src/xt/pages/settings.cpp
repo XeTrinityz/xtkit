@@ -56,10 +56,10 @@ namespace xt::pages
         void AddUpdates(catalog::Tab& about)
         {
             using namespace catalog;
-            auto* check = Make<Toggle>(UpdateCheck, "Check for Updates", "Asks GitHub when the game starts.", true);
+            auto* check = Make<Toggle>(UpdateCheck, "Check for Updates", "Asks GitHub when the game starts", true);
             check->preference = true;
             check->changed = &CheckForUpdate;
-            auto* get = Make<Button>("settings.updates.get", "Get the Update", "Opens the download page.", [] {
+            auto* get = Make<Button>("settings.updates.get", "Get the Update", "Opens the download page", [] {
                 const std::string& url = update::Page();
                 Open(std::wstring(url.begin(), url.end()));
             });
@@ -82,11 +82,11 @@ namespace xt::pages
             if (!update::Page().empty())
                 AddUpdates(about);
 
-            auto* github = Make<Button>("settings.about.github", "GitHub", "My mods and their source.",
+            auto* github = Make<Button>("settings.about.github", "GitHub", "My mods and their source",
                 [] { Open(L"https://github.com/XeTrinityz"); });
-            auto* nexus = Make<Button>("settings.about.nexus", "Nexus Mods", "Where my mods are posted.",
+            auto* nexus = Make<Button>("settings.about.nexus", "Nexus Mods", "Where my mods are posted",
                 [] { Open(L"https://www.nexusmods.com/profile/XeTrinityz"); });
-            auto* logs = Make<Button>("settings.about.logs", "Log Folder", "Opens it, for a bug report.",
+            auto* logs = Make<Button>("settings.about.logs", "Log Folder", "Opens it, for a bug report",
                 [] { Open((paths::DataDir() / "logs").wstring()); });
             github->link = "terminal";
             nexus->link = "globe";
@@ -108,28 +108,28 @@ namespace xt::pages
         auto& page = AddPage(PageName, "cog");
         auto& general = AddTab(page, "General");
 
-        auto* layout = Make<Choice>("settings.menu.layout", "Layout", "Auto follows the device you used last.",
+        auto* layout = Make<Choice>("settings.menu.layout", "Layout", "Auto follows the device you used last",
             std::vector<std::string>{"Auto", "Keyboard & Mouse", "Controller"});
         layout->preference = true;
         layout->changed = [] { input::DeviceChanged(); };
 
-        auto* scale = Make<Slider>("settings.menu.scale", "Menu Scale", "How big the menu is.", 80.0f, 150.0f, 5.0f,
+        auto* scale = Make<Slider>("settings.menu.scale", "Menu Scale", "How big the menu is", 80.0f, 150.0f, 5.0f,
             100.0f, "%");
         scale->onRelease = true;
-        auto* opacity = Make<Slider>("settings.menu.opacity", "Opacity", "How solid the menu is.", 30.0f, 100.0f, 5.0f,
+        auto* opacity = Make<Slider>("settings.menu.opacity", "Opacity", "How solid the menu is", 30.0f, 100.0f, 5.0f,
             100.0f, "%");
-        auto* hdr = Make<Choice>("settings.menu.hdr", "HDR", "Auto follows the game.",
+        auto* hdr = Make<Choice>("settings.menu.hdr", "HDR", "Auto follows the game",
             std::vector<std::string>{"Auto", "On", "Off"});
         // Only for a game whose picture can be HDR.
         hdr->hidden = [] { return !render::hdr::Possible(); };
-        auto* white = Make<Slider>("settings.menu.hdrwhite", "HDR Brightness", "How bright the menu's white is.", 80.0f,
+        auto* white = Make<Slider>("settings.menu.hdrwhite", "HDR Brightness", "How bright the menu's white is", 80.0f,
             500.0f, 10.0f, 200.0f, " nits");
         white->hidden = [] { return !render::hdr::Active(); };
-        auto* motion = Make<Toggle>("settings.menu.motion", "Animations", "Slides and fades in the menu.", true);
+        auto* motion = Make<Toggle>("settings.menu.motion", "Animations", "Slides and fades in the menu", true);
         motion->changed = [motion] { novus::Anim::SetEnabled(motion->On()); };
 
         // [keys] toggle holds it, so the row itself isn't saved. settings::Load shows the saved key on it.
-        auto* openKey = Make<Choice>("settings.menu.openkey", "Open Key", "The key that opens and closes the menu.",
+        auto* openKey = Make<Choice>("settings.menu.openkey", "Open Key", "The key that opens and closes the menu",
             std::vector<std::string>{"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F11", "F12"});
         openKey->saved = false;
         openKey->changed = [openKey] {
@@ -137,13 +137,13 @@ namespace xt::pages
                 log::Warn("keys: {} can't open the menu", openKey->Selected());
         };
 
-        auto* side = Make<Choice>("settings.menu.side", "Menu Side", "Where the controller menu sits.",
+        auto* side = Make<Choice>("settings.menu.side", "Menu Side", "Where the controller menu sits",
             std::vector<std::string>{"Left", "Right"});
-        auto* prompts = Make<Choice>("settings.menu.prompts", "Button Prompts", "Which pad's buttons to show.",
+        auto* prompts = Make<Choice>("settings.menu.prompts", "Button Prompts", "Which pad's buttons to show",
             std::vector<std::string>{"Auto", "Xbox", "PlayStation"});
 
         auto* padOpen = Make<Toggle>("settings.menu.padopen", "Open With Both Sticks",
-            "Press both sticks in to open the menu.", true);
+            "Press both sticks in to open the menu", true);
         padOpen->preference = true;
 
         // Only the controller layout uses these, so the keyboard and mouse one doesn't show them.
@@ -156,12 +156,12 @@ namespace xt::pages
             row->preference = true;
 
         // No row. The cursor key flips it, and it's saved so the menu opens the way it was left.
-        Make<Toggle>("settings.menu.cursor", "Cursor Mode", "Use the mouse in the menu.")->preference = true;
+        Make<Toggle>("settings.menu.cursor", "Cursor Mode", "Use the mouse in the menu")->preference = true;
         // No row. Set once the welcome has been seen, so it only shows the first time.
-        auto* welcomed = Make<Toggle>("settings.menu.welcomed", "Welcomed", "Whether the welcome has been seen.");
+        auto* welcomed = Make<Toggle>("settings.menu.welcomed", "Welcomed", "Whether the welcome has been seen");
         welcomed->preference = true;
         // No row either. What the welcome lists, the same rows as in Settings, so a choice made there is the setting.
-        auto* done = Make<Button>("settings.menu.welcome.done", "Done", "Change any of it later in Settings.",
+        auto* done = Make<Button>("settings.menu.welcome.done", "Done", "Change any of it later in Settings",
             [welcomed] {
                 if (!welcomed->On())
                     welcomed->Step(1);
@@ -188,7 +188,7 @@ namespace xt::pages
     void AddReset(catalog::Tab& general)
     {
         using namespace catalog;
-        auto* allOff = Make<Button>("settings.menu.alloff", "Turn Everything Off", "Turns off all but the settings.", [] {
+        auto* allOff = Make<Button>("settings.menu.alloff", "Turn Everything Off", "Turns off all but the settings", [] {
             for (const auto& feature : catalog::All())
                 if (!feature->preference)
                     feature->Reset();

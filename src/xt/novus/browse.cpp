@@ -930,7 +930,7 @@ namespace xt::novus
             {
                 // One press for the search, the category and the filter, the same as Clear on a pad.
                 ImGui::SetCursorScreenPos(origin);
-                if (EmptyState(icons::Search, "Nothing matches", "Try a shorter word, or pick All.", "Show Everything"))
+                if (EmptyState(icons::Search, "Nothing matches", "Try a shorter word, or pick All", "Show Everything"))
                     browser.ClearFilters();
             }
 
@@ -1589,7 +1589,7 @@ namespace xt::novus
                 ImGui::SetCursorScreenPos(ImVec2(min.x + pad, min.y + pad));
                 ImGui::BeginChild("##nomarks", ImVec2(inner, std::max(1.0f, buttonsY - t.space.sm - min.y - pad)), ImGuiChildFlags_None,
                     ImGuiWindowFlags_NoScrollbar);
-                EmptyState(IconRef(Icon::CheckCircle), "Nothing selected", "Click the ones you want. Shift takes everything in between.");
+                EmptyState(IconRef(Icon::CheckCircle), "Nothing selected", "Click the ones you want. Shift takes everything in between");
                 ImGui::EndChild();
             }
             else
@@ -1672,7 +1672,7 @@ namespace xt::novus
                 ImGui::BeginChild("##detail", ImVec2(inner, size.y - actionsH - pad), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
                 const std::string& help = browser.Help();
                 EmptyState(IconRef(Icon::Package), "Pick something first",
-                    help.empty() ? "Its picture, numbers and actions show here." : help.c_str());
+                    help.empty() ? "Its picture, numbers and actions show here" : help.c_str());
                 ImGui::EndChild();
             }
 
@@ -2001,7 +2001,7 @@ namespace xt::novus
             const std::string why = browser.Blocked();
             ImGui::BeginChild("##none", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
             if (why.empty())
-                EmptyState(icons::Info, "Nothing here yet", "The list hasn't come in from the game yet.");
+                EmptyState(icons::Info, "Nothing here yet", "The list hasn't come in from the game yet");
             else
                 EmptyState(icons::Lock, "Locked", why.c_str());
             ImGui::EndChild();

@@ -16,8 +16,8 @@ namespace xt::novus::panels {
 // The two reasons a control is greyed out, worded as something the player can act on. The
 // technical state belongs in the log.
 inline constexpr const char* kNeedsGame =
-    "The game has not finished loading yet - try again in a moment.";
-inline constexpr const char* kNeedsLevel = "You need to be in a level for this.";
+    "The game has not finished loading yet - try again in a moment";
+inline constexpr const char* kNeedsLevel = "You need to be in a level for this";
 
 // "<label> · <n>", or the bare label when the count is zero, so real counts stand out.
 void TabLabel(char* buf, size_t bufSize, const char* label, int count);

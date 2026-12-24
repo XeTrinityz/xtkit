@@ -522,7 +522,7 @@ namespace xt::novus::pad
         xt::TextField* FindRow()
         {
             static xt::TextField row(
-                "menu.find", "Search", "Finds rows by name, on every page.", [] { return std::string(); },
+                "menu.find", "Search", "Finds rows by name, on every page", [] { return std::string(); },
                 [](std::string text) {
                     findQuery = std::move(text);
                     if (stack.empty() || stack.back().kind != Kind::Find)
@@ -3423,7 +3423,7 @@ namespace xt::novus::pad
                     // brings everything back, with the button as the pad in hand shows it.
                     const bool clears = count == 0 && Filtered(*browser);
                     const std::string why = clears                    ? std::string()
-                                            : browser->Help().empty() ? std::string("Move onto an entry.")
+                                            : browser->Help().empty() ? std::string("Move onto an entry")
                                                                       : browser->Help();
                     const std::string then = "Show Everything";
                     ImFont* font = FontOf(Weight::Medium);
@@ -3600,8 +3600,8 @@ namespace xt::novus::pad
                 const Icon icon = !blocked.empty() ? Icon::Lock : none ? Icon::Info : Icon::Search;
                 const std::string title = !blocked.empty() ? "Locked" : none ? "Nothing here yet" : "Nothing matches";
                 const std::string why = !blocked.empty() ? blocked
-                                        : none           ? std::string("The list hasn't come in from the game yet.")
-                                                         : std::string("Try a shorter word, or pick All.");
+                                        : none           ? std::string("The list hasn't come in from the game yet")
+                                                         : std::string("Try a shorter word, or pick All");
                 const auto& lines = Wrap(Weight::Regular, S(HelpSize), why, width - S(32), 2);
                 const float glyph = S(52), titleH = S(34), lineH = S(22);
                 const float mid = (min.x + max.x) * 0.5f;
@@ -4007,9 +4007,9 @@ namespace xt::novus::pad
                 if (entries.empty())
                 {
                     const auto& tabs = catalog::Pages()[top.page].tabs;
-                    const std::string why = top.kind == Kind::Find                         ? std::string("Nothing matches.")
+                    const std::string why = top.kind == Kind::Find                         ? std::string("Nothing matches")
                                             : top.kind == Kind::Tab && tabs[top.tab].empty ? tabs[top.tab].empty()
-                                                                                           : std::string("Nothing here yet.");
+                                                                                           : std::string("Nothing here yet");
                     const float cy = viewTop + S(60);
                     DrawIconCentred(dl, Icon::Info, ImVec2((left + rightEdge) * 0.5f, cy), S(32), t.color.inkFaint);
                     const ImVec2 extent = Measure(FontOf(Weight::Medium), S(LabelSize - 2), why);

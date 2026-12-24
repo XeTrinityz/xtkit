@@ -106,7 +106,7 @@ namespace xt
     std::string Feature::Stopped() const
     {
         if (ticker::Faulted(this))
-            return "Turned off after an error. Restart the game to try again.";
+            return "Turned off after an error. Restart the game to try again";
         return block ? block() : std::string();
     }
 
