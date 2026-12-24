@@ -28,6 +28,8 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - An entry in the item browser keeps its place while the list is open, even when what it's sorted by changes. A teleport
   list sorted by distance used to move the place you went to away from under you. It sorts again when the player changes
   the sort or a filter, or comes back to the list.
+- The item browser's grid on a controller shows an entry's group or detail under its name, the same as with a mouse. Two
+  entries with the same name looked alike there.
 - The page list on a controller is calmer. Each page is its icon and name, and the one you're on shows its tabs and how much
   is on.
 - Each page's icon has its own colour on a controller, and Settings is grey. A page took its first card's

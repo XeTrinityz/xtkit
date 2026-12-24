@@ -3195,14 +3195,15 @@ namespace xt::novus::pad
             // The selected entry, at the bottom. Its height goes by the browser and not the entry, so the list above stays
             // put while the focus moves. An empty list has none, and says why in the middle.
             const bool stats = browser->columns.size() > 1;
-            const bool third = browser->lock || std::ranges::any_of(entries, [&](const auto& e) { return !browser->NoteOf(e).empty(); });
+            const bool noted = std::ranges::any_of(entries, [&](const auto& e) { return !browser->NoteOf(e).empty(); });
+            const bool third = browser->lock || noted;
             float headerH = S(third ? 136.0f : 112.0f);
             // The choices for the whole list sit under the entry, each under its name, where the eye is before the
             // action runs. More changes them.
             const auto picks = PicksOf(*browser);
             float picksH = picks.empty() ? 0.0f : S(60);
             float statsH = stats ? S(60) : 0.0f;
-            const float rowH = S(across > 1 ? 151.0f : RowHeight + 8.0f);
+            const float rowH = S(across > 1 ? (noted ? 171.0f : 151.0f) : RowHeight + 8.0f);
             const auto rowsOfAll = static_cast<float>((entries.size() + static_cast<size_t>(across) - 1) / static_cast<size_t>(across));
             // Where that leaves the list under three rows, like on a handheld, it all goes on one line, with the choices
             // on a second. The row in focus says most of it too.
@@ -3478,7 +3479,7 @@ namespace xt::novus::pad
                     detail = detail || !browser->NoteOf(entries[static_cast<size_t>(shown[static_cast<size_t>(i)])]).empty();
                 }
                 const float names = namePitch * static_cast<float>(lines);
-                const float cellH = across > 1 ? S(14) + art + S(10) + names + S(12)
+                const float cellH = across > 1 ? S(14) + art + S(10) + names + (detail ? detailH : 0.0f) + S(12)
                                                : std::max(S(RowHeight), S(10) + names + (detail ? detailH : 0.0f) + S(10));
                 rowTops[static_cast<size_t>(row)] = cursor;
                 rowHeights[static_cast<size_t>(row)] = cellH;
@@ -3559,6 +3560,13 @@ namespace xt::novus::pad
                             Text(dl, part, (a.x + b.x - extent.x) * 0.5f, nameY, nameSize, focused ? Col::White() : t.color.inkMute,
                                 Weight::Medium);
                             nameY += namePitch;
+                        }
+                        // Two entries can share a name, and this tells them apart.
+                        if (const std::string note = browser->NoteOf(entry); !note.empty())
+                        {
+                            const float noteW = std::min(Measure(FontOf(Weight::Regular), S(HelpSize - 2), note).x, nameW);
+                            Text(dl, note, (a.x + b.x - noteW) * 0.5f, nameY, S(HelpSize - 2),
+                                focused ? PlateMute() : t.color.inkFaint, Weight::Regular, Face::Body, nameW);
                         }
                     }
                     else
