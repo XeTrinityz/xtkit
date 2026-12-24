@@ -12,6 +12,7 @@
 #include "stage.h"
 #include "xt/features/browser.h"
 #include "xt/features/catalog.h"
+#include "xt/features/game.h"
 #include "xt/novus/widgets/widgets.h"
 
 namespace offline
@@ -40,6 +41,15 @@ namespace offline
         browse::Outcome Nothing(const browse::Entry&, int)
         {
             return {};
+        }
+
+        // Who an action that takes many ran for. The gear can't be given.
+        std::vector<std::string> took;
+
+        browse::Outcome Took(const browse::Entry& entry, int)
+        {
+            took.push_back(entry.name);
+            return {entry.category == 1 ? "No room for it" : "Given", entry.category == 1};
         }
 
         Button* Job(const char* id, const char* label, const char* help, const char* confirm = "")
@@ -137,7 +147,7 @@ namespace offline
             list->states = {"Has", "Missing"};
             list->picks = {catalog::Make<Choice>("b.training.marine", "Marine", "Who it's for",
                 std::vector<std::string>{"Duncan Torrance", "Ezekiel Smith", "Luna Sainz", "Moises Aparicio"}, 1)};
-            list->primary = {"Give", &Nothing, 1, ForGood, "Free, whatever their level"};
+            list->primary = {"Give", &Took, 1, ForGood, "Free, whatever their level", false, true};
             list->secondary = {"Take Away", &Nothing, 1, ForGood, "They lose it"};
             constexpr const char* names[] = {"Avenger", "Bold", "Commander", "Fearless", "Field Surgeon", "Inspiring", "Quick Hands",
                 "Steady Aim", "Tracker"};
@@ -364,7 +374,7 @@ namespace offline
         {
             auto* list = catalog::Make<Browser>("b.items", "Add", "Every item the game hands out");
             list->categories = {{"Tools", "wrench", "amber"}, {"Resources", "package", "teal"}, {"Consumables", "medkit", "rose"}};
-            list->primary = {"Add", &Nothing, 10, "", "Goes where Add To says. Max is a stack", true};
+            list->primary = {"Add", &Took, 10, "", "Goes where Add To says. Max is a stack", true, true};
             list->picks = {catalog::Make<Choice>("b.items.to", "Add To", "Where added items go",
                 std::vector<std::string>{"Backpack", "Trunk", "Garage Locker", "At Your Feet"})};
             list->extras = {Job("b.items.kit1", "Starter Kit", "What you begin with"), Job("b.items.kit2", "Repair Kit", "To fix the car"),
@@ -872,6 +882,105 @@ namespace offline
             Check(roster->sort->Index() == 0 && roster->sort->Count() == 8, "a list with no groups has no section sort");
         }
 
+        // Select mode, with the mouse, the ring and the controller.
+        void Select()
+        {
+            InFront();
+            took.clear();
+            ImGuiIO& io = ImGui::GetIO();
+            Browser* training = Open(0, 1, 0);
+            Check(!Open(0, 0, 0)->selectSeveral, "a list whose actions take one has no Select");
+            training = Open(0, 1, 0);
+            Shot("off");
+            ClickAt(On(590, 18));
+            Check(training->Selecting(), "the Select switch turns it on");
+            Check(!training->run->Blocked().empty(), "with nothing selected the action is locked");
+            Steps(20);
+            Shot("none");
+            for (const float y : {140.0f, 188.0f, 236.0f})
+                ClickAt(On(169, y));
+            ClickAt(On(169, 188));
+            Check(training->MarkCount() == 2 && !training->Marked(training->Shown()[1]), "presses select and one deselects");
+            io.AddKeyEvent(ImGuiMod_Shift, true);
+            ClickAt(On(169, 380));
+            io.AddKeyEvent(ImGuiMod_Shift, false);
+            Steps(20);
+            Check(training->MarkCount() == 6, "Shift takes everything in between");
+            Shot("some");
+            training->search->Set("Drone");
+            Steps(5);
+            training->selectAll->Press();
+            Check(training->MarkCount() == 7, "Select All adds what the search shows");
+            training->ClearFilters();
+            Steps(5);
+            Check(!training->run->confirm.empty() && training->run->confirm != ForGood, "the question says how many");
+            Check(training->runSecond->Blocked() == "Only works on one at a time", "an action for one is locked");
+            ClickAt(On(882, 467));
+            Steps(20);
+            Shot("asks");
+            Press(input::Action::Back);
+            training->run->Press();
+            game::Pump();
+            Check(took.size() == 7, "it ran for each of them");
+            Check(training->run->FlashText() == "3 done, 4 not. No room for it", "it says how that went");
+            Steps(10);
+            Shot("ran");
+            training->SetSelecting(false);
+            Check(training->run->confirm == ForGood && training->run->Blocked().empty(), "the action is back to the picked entry");
+
+            io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            ClickAt(On(169, 236));
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            Check(training->Selecting() && training->MarkCount() == 2, "Ctrl starts it with the picked one and this one");
+            Press(input::Action::Down);
+            Press(input::Action::Select);
+            Steps(10);
+            Shot("ring");
+            Check(training->MarkCount() != 2 && took.size() == 7, "Enter selects and runs nothing");
+            training->SetSelecting(false);
+
+            Browser* items = Open(3, 1, 0);
+            items->view->Pick(0);
+            items->SetSelecting(true);
+            items->MarkShown();
+            items->Mark(items->Shown()[2], false);
+            Check(items->MarkCount() == 47 && !items->run->confirm.empty(), "a lot of them asks first");
+            Steps(20);
+            Shot("grid-all");
+            Size(1280, 720);
+            Steps(20);
+            Shot("grid-small");
+            Size(800, 600);
+            Steps(20);
+            Shot("grid-smallest");
+            Size(1920, 1080);
+            items->SetSelecting(false);
+
+            using enum input::Action;
+            for (Browser* browser : {training, items})
+            {
+                const bool grid = browser == items;
+                const std::string name = grid ? "pad-grid" : "pad-list";
+                Menu(false, true, grid ? 3 : 0, 1);
+                Press(Options);
+                Shot(name + "-more");
+                browser->selectSeveral->Press();
+                Press(Back);
+                Press(Select);
+                Press(Down);
+                Press(Select);
+                Check(browser->MarkCount() == 2, "A selects on a controller");
+                Shot(name);
+                Press(Options);
+                Shot(name + "-actions");
+                Press(Back);
+                Check(browser->Selecting(), "closing the actions keeps the selection");
+                Press(Back);
+                Check(!browser->Selecting(), "B stops selecting");
+            }
+            items->view->Reset();
+        }
+
         // Lists with groups, in their sections and then sorted as one, as rows and as pictures.
         void Sorted(bool layout)
         {
@@ -889,6 +998,7 @@ namespace offline
 
         constexpr Scene scenes[] = {
             {"browser-use", &Pages, &Use},
+            {"browser-select", &Pages, &Select},
             {"browser-desk", &Pages, [] { Shapes(true, true); }},
             {"browser-desk-open", &Pages, [] { Shapes(true, false); }},
             {"browser-pad", &Pages, [] { Shapes(false, true); }},

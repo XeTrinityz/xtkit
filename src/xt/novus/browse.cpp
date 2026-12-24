@@ -275,11 +275,19 @@ namespace xt::novus
         };
 
         // What the mouse does on an entry.
-        void SayEntry(const Browser& browser, const Pressed& hit)
+        void SayEntry(const Browser& browser, const Pressed& hit, bool marked)
         {
             if (!hit.hovered)
                 return;
             using prompts::Hint;
+            if (browser.Selecting())
+            {
+                std::vector<prompts::Prompt> marking = {{Hint::LeftClick, marked ? "Deselect" : "Select"}};
+                if (ImGui::GetScrollMaxY() > 0.0f)
+                    marking.push_back({Hint::Wheel, "Scroll"});
+                legend::Say(std::move(marking));
+                return;
+            }
             std::vector<prompts::Prompt> hints = {{Hint::LeftClick, "Pick"}};
             // With nothing picked the action is locked, but a double click picks first.
             if (browser.run && (browser.SelectedEntry() ? browser.run->Blocked() : browser.Blocked()).empty())
@@ -305,6 +313,33 @@ namespace xt::novus
             result.hovered = ImGui::IsItemHovered();
             result.twice = result.hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             return result;
+        }
+
+        // What a press on an entry does. True when it's now the picked one. The ring picks what it lands on, like the pad
+        // does. Ctrl and Shift start Select mode, the way they pick several in a file list.
+        bool Take(Browser& browser, int index, const Pressed& hit, bool& run)
+        {
+            const bool ringed = hit.focused && browser.Selected() != index;
+            const bool ctrl = hit.clicked && ImGui::GetIO().KeyCtrl;
+            const bool shift = hit.clicked && ImGui::GetIO().KeyShift;
+            if (!browser.Selecting() && !((ctrl || shift) && browser.CanSelect()))
+            {
+                run = run || hit.twice || hit.keyed;
+                return hit.clicked || hit.twice || hit.keyed || ringed;
+            }
+            if (!hit.clicked && !hit.keyed)
+                return ringed;
+            if (!browser.Selecting())
+            {
+                browser.SetSelecting(true);
+                if (!shift && browser.Selected() != index)
+                    browser.Mark(browser.Selected(), true);
+            }
+            if (shift)
+                browser.MarkTo(index);
+            else
+                browser.Mark(index, !browser.Marked(index));
+            return true;
         }
 
         float ChipWidth(const std::string& name, int count)
@@ -599,10 +634,12 @@ namespace xt::novus
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
             const panels::IdScope scope(IdOf(entry));
             const Pressed hit = Hit(EntryId, min, size, home);
-            SayEntry(browser, hit);
+            const bool marked = browser.Marked(index);
+            SayEntry(browser, hit, marked);
             const ImVec2 max(min.x + size.x, min.y + size.y);
             dl->ChannelsSetCurrent(0);
-            const float lift = DrawState(dl, hit.id, min, max, hit.hovered, browser.Selected() == index, t.radius.md);
+            const float lift = DrawState(dl, hit.id, min, max, hit.hovered, browser.Selecting() ? marked : browser.Selected() == index,
+                t.radius.md);
             const float art = Px(CellArt);
             const float artW = wide ? std::min(size.x - t.space.md * 2.0f, std::round(art * CellArtWide)) : art;
             const ImVec2 artMin(std::round((min.x + max.x - artW) * 0.5f), min.y + t.space.md);
@@ -613,6 +650,12 @@ namespace xt::novus
                 DrawGameArt(browser, entry, artMin, artMax, dl, lift, locked ? LockedAlpha : 1.0f, true);
             else
                 DrawArt(browser, entry, artMin, artMax, dl, lift, locked ? LockedAlpha : 1.0f);
+            if (browser.Selecting())
+            {
+                dl->ChannelsSetCurrent(2);
+                const float mark = Px(22.0f);
+                DrawMark(dl, ImVec2(min.x + t.space.sm + mark * 0.5f, min.y + t.space.sm + mark * 0.5f), mark, marked);
+            }
             dl->ChannelsSetCurrent(0);
             // The same lock the controller layout puts on a locked cell.
             if (locked)
@@ -635,9 +678,7 @@ namespace xt::novus
                     ImVec2(min.x + t.space.sm + (room - used) * 0.5f, TextTopForCentre(t.type.micro, midY)), t.color.inkFaint,
                     note.c_str(), room);
             }
-            run = run || hit.twice || hit.keyed;
-            // The ring picks what it lands on, like the pad does.
-            return hit.clicked || hit.twice || hit.keyed || (hit.focused && browser.Selected() != index);
+            return Take(browser, index, hit, run);
         }
 
         // One list row: art, name, detail, category chip, then a column per number on the right.
@@ -648,11 +689,13 @@ namespace xt::novus
             const browse::Entry& entry = browser.Entries()[static_cast<size_t>(index)];
             const panels::IdScope scope(IdOf(entry));
             const Pressed hit = Hit(EntryId, min, size, home);
-            SayEntry(browser, hit);
+            const bool marked = browser.Marked(index);
+            SayEntry(browser, hit, marked);
             const ImVec2 max(min.x + size.x, min.y + size.y);
             const float midY = (min.y + max.y) * 0.5f;
             dl->ChannelsSetCurrent(0);
-            const float lift = DrawState(dl, hit.id, min, max, hit.hovered, browser.Selected() == index, t.radius.md);
+            const float lift = DrawState(dl, hit.id, min, max, hit.hovered, browser.Selecting() ? marked : browser.Selected() == index,
+                t.radius.md);
             const float art = Px(RowArt);
             const float artW = wide ? std::round(art * RowArtWide) : art;
             const ImVec2 artMin(min.x + t.space.sm, std::round(midY - art * 0.5f));
@@ -663,6 +706,12 @@ namespace xt::novus
                 DrawGameArt(browser, entry, artMin, artMax, dl, lift, locked ? LockedAlpha : 1.0f, true);
             else
                 DrawArt(browser, entry, artMin, artMax, dl, lift, locked ? LockedAlpha : 1.0f);
+            if (browser.Selecting())
+            {
+                dl->ChannelsSetCurrent(2);
+                const float mark = Px(16.0f);
+                DrawMark(dl, ImVec2(artMax.x - mark * 0.3f, artMax.y - mark * 0.3f), mark, marked);
+            }
             dl->ChannelsSetCurrent(0);
 
             const float nameX = min.x + NameLeft(wide);
@@ -725,12 +774,11 @@ namespace xt::novus
                     DrawIconCentred(dl, Icon::Lock, ImVec2(nameX + std::min(nameFull, nameW) + t.space.sm + t.type.body * 0.5f, midY),
                         t.type.body, t.color.warn, 1.2f);
             }
-            run = run || hit.twice || hit.keyed;
-            return hit.clicked || hit.twice || hit.keyed || (hit.focused && browser.Selected() != index);
+            return Take(browser, index, hit, run);
         }
 
         // Only the cells on screen are drawn. Art goes on its own channel so the font and art textures don't
-        // alternate. True when an entry was asked to run, by a double click or Enter.
+        // alternate, and the marks go over it. True when an entry was asked to run, by a double click or Enter.
         bool DrawEntries(Browser& browser, ImVec2 size, bool wide, const std::vector<int>& numbers)
         {
             const Theme& t = T();
@@ -832,7 +880,7 @@ namespace xt::novus
             // A grid whose cells hit their widest sits in the middle of the room it has.
             const float inset = grid ? std::max(0.0f, std::floor((width - static_cast<float>(columns) * (cellW + gap) + gap) * 0.5f)) : 0.0f;
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            dl->ChannelsSplit(2);
+            dl->ChannelsSplit(3);
             const auto boxOf = [&](const Line& line, size_t i) {
                 const float left = origin.x + inset + static_cast<float>(line.column + i) * (cellW + gap);
                 return ImRect(left, origin.y + line.y + (line.heading ? headingH : 0.0f), left + cellW, origin.y + line.y + line.height);
@@ -1523,6 +1571,64 @@ namespace xt::novus
             return shares;
         }
 
+        // What's marked in Select mode, as many names as fit, over the two buttons that change it.
+        Pointed DrawMarked(Browser& browser, ImVec2 size, ButtonDrawer button)
+        {
+            const Theme& t = T();
+            const float pad = t.space.lg;
+            const float inner = size.x - pad * 2.0f;
+            const float line = ControlHeight();
+            const ImVec2 min = ImGui::GetCursorScreenPos();
+            const float buttonsY = min.y + size.y - t.space.md - line;
+            ImGui::BeginChild("##detail", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const std::vector<int> marked = browser.MarkedEntries();
+            if (marked.empty())
+            {
+                ImGui::SetCursorScreenPos(ImVec2(min.x + pad, min.y + pad));
+                ImGui::BeginChild("##nomarks", ImVec2(inner, std::max(1.0f, buttonsY - t.space.sm - min.y - pad)), ImGuiChildFlags_None,
+                    ImGuiWindowFlags_NoScrollbar);
+                EmptyState(IconRef(Icon::CheckCircle), "Nothing selected", "Click the ones you want. Shift takes everything in between.");
+                ImGui::EndChild();
+            }
+            else
+            {
+                const float titleH = t.type.cardTitle * NameLeading;
+                {
+                    const DisplayFace face;
+                    DrawString(dl, t.type.cardTitle,
+                        ImVec2(min.x + pad, TextTopForCentre(t.type.cardTitle, min.y + pad + titleH * 0.5f, TextWeight::Semibold)),
+                        t.color.ink, std::format("{} selected", marked.size()).c_str(), nullptr, TextWeight::Semibold);
+                }
+                const float top = min.y + pad + titleH + t.space.sm;
+                const float lineH = t.type.small * AboutLeading;
+                const auto fit = static_cast<size_t>(std::max(0.0f, std::floor((buttonsY - t.space.sm - top) / lineH)));
+                // The last line says how many more there are.
+                const size_t names = marked.size() <= fit ? marked.size() : fit > 0 ? fit - 1 : 0;
+                for (size_t i = 0; i < std::min(fit, names + 1) && i < marked.size(); ++i)
+                {
+                    const float y = TextTopForCentre(t.type.small, top + lineH * (static_cast<float>(i) + 0.5f));
+                    const std::string text =
+                        i < names ? browser.Entries()[static_cast<size_t>(marked[i])].name : std::format("and {} more", marked.size() - names);
+                    DrawStringClipped(dl, t.type.small, ImVec2(min.x + pad, y), i < names ? t.color.inkMute : t.color.inkFaint, text.c_str(),
+                        inner);
+                }
+            }
+            Pointed pointed;
+            const float half = std::floor((inner - t.space.sm) * 0.5f);
+            float x = min.x + pad;
+            for (xt::Button* each : {browser.selectAll, browser.selectNone})
+            {
+                ImGui::SetCursorScreenPos(ImVec2(x, buttonsY));
+                button(each, half, false);
+                if (const ImVec2 from(x, buttonsY), to(x + half, buttonsY + line); RowPointed(from, to))
+                    pointed = {each, from, to};
+                x += half + t.space.sm;
+            }
+            ImGui::EndChild();
+            return pointed;
+        }
+
         // The selected entry: its picture, name, kind, numbers and words, then its own rows and what can be done with it.
         void DrawDetail(Browser& browser, ImVec2 size, bool wide, ButtonDrawer button, const CellDrawer& cells)
         {
@@ -1530,7 +1636,8 @@ namespace xt::novus
             const ImVec2 min = ImGui::GetCursorScreenPos();
             const ImVec2 max(min.x + size.x, min.y + size.y);
             GlassRect(ImGui::GetWindowDrawList(), min, max, t.radius.lg);
-            const browse::Entry* entry = browser.SelectedEntry();
+            const bool selecting = browser.Selecting();
+            const browse::Entry* entry = selecting ? nullptr : browser.SelectedEntry();
             const std::string blocked = browser.Blocked();
             if (!entry && !blocked.empty())
             {
@@ -1553,7 +1660,9 @@ namespace xt::novus
             const float lockH = locked.empty() ? buttonsH : LockHeight(locked, inner, buttonsH);
             const float actionsH = ActionsHeight(browser, own, shares.pinned ? cellsH : 0.0f, lockH, shares.hint);
 
-            if (entry)
+            if (selecting)
+                pointed = DrawMarked(browser, ImVec2(size.x, size.y - actionsH), button);
+            else if (entry)
                 pointed = DrawEntry(browser, *entry, ImVec2(size.x, size.y - actionsH), shares, wide,
                     locked.empty() ? 1.0f : LockedAlpha, shares.pinned ? std::vector<Feature*>() : own.cells, cells);
             else
@@ -1670,16 +1779,31 @@ namespace xt::novus
         {
             bool menu = false;
             float extras = 0.0f;
+            // Select mode's switch, with its name when there's room, or 0 for none.
+            float select = 0.0f;
             float width = 0.0f;
         };
+
+        constexpr const char* SelectName = "Select";
+        constexpr float SelectGlyph = 16.0f;
 
         HeadPlan PlanHead(const Browser& browser, float room)
         {
             const float gap = T().space.md;
             const float whole = browser.extras.empty() ? 0.0f : ExtrasWidth(browser) + gap;
-            if (whole == 0.0f || whole + Px(ViewSwitch) <= room)
-                return {false, std::max(0.0f, whole - gap), whole + Px(ViewSwitch)};
-            return {true, ExtrasMenuWidth(), ExtrasMenuWidth() + gap + Px(ViewSwitch)};
+            const float menu = whole > 0.0f ? ExtrasMenuWidth() + gap : 0.0f;
+            const bool selects = browser.CanSelect() && !browser.Entries().empty();
+            const float glyph = selects ? ControlHeight() : 0.0f;
+            const float named = selects ? Px(SelectGlyph) + T().space.md * 2.0f + T().space.xs +
+                                              MeasureText(T().type.small, SelectName, nullptr, TextWeight::Semibold).x
+                                        : 0.0f;
+            const float view = Px(ViewSwitch) + (selects ? T().space.sm : 0.0f);
+            // The buttons keep their names for as long as they can, so the switch gives its own up first.
+            for (const float extras : {whole, menu})
+                for (const float select : {named, glyph})
+                    if (extras + select + view <= room || (extras == menu && select == glyph))
+                        return {extras != whole, std::max(0.0f, extras - gap), select, extras + select + view};
+            return {};
         }
 
         // The grid and the list as one switch, built like a row of segments.
@@ -1715,6 +1839,41 @@ namespace xt::novus
             };
             side(0, "##grid", Icon::Grid, "Grid");
             side(1, "##list", Icon::List, "List");
+        }
+
+        // Turns Select mode on and off, and stays lit while it's on.
+        void DrawSelectSwitch(Browser& browser, float width)
+        {
+            const Theme& t = T();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            const ImVec2 min = ImGui::GetCursorScreenPos();
+            const ImVec2 max(min.x + width, min.y + ControlHeight());
+            const ImGuiID key = ImGui::GetID("##select");
+            focus::Item(key, min, max, focus::Kind::Body);
+            if (ImGui::InvisibleButton("##select", ImVec2(max.x - min.x, max.y - min.y)) || focus::Pressed(key))
+                browser.selectSeveral->Press();
+            const bool on = browser.Selecting();
+            const float hoverT = Anim::To(SubId(key, 0), ImGui::IsItemHovered() ? 1.0f : 0.0f, t.motion.fast);
+            dl->AddRectFilled(min, max, t.color.well, t.radius.md);
+            if (on)
+                DrawPicked(dl, min, max, t.radius.md);
+            else
+            {
+                dl->AddRectFilled(min, max, Col::White(0.05f * hoverT), t.radius.md);
+                dl->AddRect(min, max, t.color.strokeSoft, t.radius.md, 0, 1.0f);
+            }
+            const ImU32 ink = on ? t.color.accent : Col::Mix(t.color.inkMute, t.color.ink, hoverT);
+            const float glyph = Px(SelectGlyph);
+            const float midY = (min.y + max.y) * 0.5f;
+            const bool named = width > max.y - min.y;
+            const float glyphX = named ? min.x + t.space.md + glyph * 0.5f : (min.x + max.x) * 0.5f;
+            DrawIconRef(dl, IconRef(Icon::CheckCircle), ImVec2(glyphX, midY), glyph, ink, 1.1f);
+            if (named)
+                DrawString(dl, t.type.small,
+                    ImVec2(glyphX + glyph * 0.5f + t.space.xs, TextTopForCentre(t.type.small, midY, TextWeight::Semibold)), ink, SelectName,
+                    nullptr, TextWeight::Semibold);
+            if (ImGui::IsItemHovered())
+                Tooltip(on ? browser.selectSeveral->Label().c_str() : "Pick several, then act on all of them");
         }
 
         // The whole-list buttons, side by side or behind one Actions button.
@@ -1788,6 +1947,16 @@ namespace xt::novus
         }
     }
 
+    void DrawMark(ImDrawList* dl, ImVec2 centre, float size, bool on)
+    {
+        const Theme& t = T();
+        dl->AddCircleFilled(centre, size * 0.5f, on ? t.color.accent : Col::Alpha(t.color.surface, 0.9f));
+        if (on)
+            DrawIconCentred(dl, Icon::Check, centre, size * 0.66f, t.color.onAccent, 1.8f);
+        else
+            dl->AddCircle(centre, size * 0.5f, t.color.inkFaint, 0, size * 0.07f);
+    }
+
     float BrowserHeadWidth(const Browser& browser, float room)
     {
         return PlanHead(browser, room).width;
@@ -1807,6 +1976,12 @@ namespace xt::novus
             x += plan.extras + t.space.md;
         }
 
+        if (plan.select > 0.0f)
+        {
+            ImGui::SetCursorScreenPos(ImVec2(x, origin.y));
+            DrawSelectSwitch(browser, plan.select);
+            x += plan.select + t.space.sm;
+        }
         ImGui::SetCursorScreenPos(ImVec2(x, origin.y));
         DrawViewSwitch(browser);
         ImGui::SetCursorScreenPos(origin);

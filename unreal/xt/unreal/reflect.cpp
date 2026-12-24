@@ -151,30 +151,38 @@ namespace xt::unreal::reflect
     std::optional<int32_t> Offset(std::string_view className, std::string_view propertyName)
     {
         std::string key = std::string(className) + "." + std::string(propertyName);
-        std::scoped_lock guard(lock);
-        if (const auto it = cache.find(key); it != cache.end())
-            return it->second;
+        {
+            std::scoped_lock guard(lock);
+            if (const auto it = cache.find(key); it != cache.end())
+                return it->second;
+        }
 
         // A Blueprint class may only load later, so a missing class isn't cached.
         const auto found = FindClass(className);
         if (!found)
         {
+            std::scoped_lock guard(lock);
             if (missingClasses.emplace(className).second)
                 log::Warn("class {} not loaded", className);
             return std::nullopt;
         }
 
         std::optional<int32_t> result;
-        for (auto type = found; type && !result; type = ue::SuperOf(type))
-            for (auto field = ue::ChildPropertiesOf(type); field; field = ue::NextOf(field))
-                if (engine::NameEquals(ue::NameOf(field), propertyName))
-                {
-                    result = ue::OffsetOf(reinterpret_cast<const ue::FProperty*>(field));
-                    break;
-                }
+        const auto scan = [&] {
+            for (auto type = found; type && !result; type = ue::SuperOf(type))
+                for (auto field = ue::ChildPropertiesOf(type); field; field = ue::NextOf(field))
+                    if (engine::NameEquals(ue::NameOf(field), propertyName))
+                    {
+                        result = ue::OffsetOf(reinterpret_cast<const ue::FProperty*>(field));
+                        break;
+                    }
+        };
+        if (!engine::Quietly(scan))
+            return std::nullopt;
 
         if (!result)
             log::Warn("property {} not found", key);
+        std::scoped_lock guard(lock);
         cache.emplace(std::move(key), result);
         return result;
     }

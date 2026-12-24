@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include "xt/unreal/ue.h"
 
@@ -51,6 +53,18 @@ namespace xt::unreal::engine
         ue::UObject* Get() const;
     };
     Weak MakeWeak(ue::UObject* object);
+
+    // Runs a walk over game memory another thread may still be writing, like a class that's loading. False when it hit
+    // memory that isn't there. Nothing on the walk's stack is cleaned up then, so it must never hold a lock.
+    bool Quietly(void (*walk)(void*), void* context);
+
+    template <class Walk>
+    bool Quietly(Walk&& walk)
+    {
+        using Callable = std::remove_reference_t<Walk>;
+        return Quietly([](void* context) { (*static_cast<Callable*>(context))(); },
+            const_cast<void*>(static_cast<const void*>(std::addressof(walk))));
+    }
 
     // A class, native or Blueprint, by its short name like "BP_Door_C". Cached once found.
     ue::UObject* FindClass(std::string_view name);

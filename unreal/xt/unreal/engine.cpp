@@ -231,62 +231,99 @@ namespace xt::unreal::engine
         return object ? Weak{object, ue::Read<int32_t>(object, off::ObjectIndex)} : Weak{};
     }
 
+    namespace
+    {
+        // Walks the object array for a class by name.
+        ue::UObject* ScanForClass(std::string_view name)
+        {
+            // Every class is an object whose own class derives from UClass. Following ClassOf up from
+            // anything ends at UClass itself, the one class that is its own class.
+            const ue::UObject* classClass = nullptr;
+            for (int32_t i = 0; i < ObjectCount() && !classClass; ++i)
+                if (auto at = ObjectAt(i))
+                {
+                    for (int depth = 0; at && depth < 8; ++depth)
+                    {
+                        const auto next = reinterpret_cast<ue::UObject*>(ue::ClassOf(at));
+                        if (next == at)
+                        {
+                            classClass = at;
+                            break;
+                        }
+                        at = next;
+                    }
+                }
+            if (!classClass)
+                return nullptr;
+
+            std::unordered_map<const void*, bool> isMeta;
+            const auto meta = [&](const ue::UObject* type) {
+                const auto [it, added] = isMeta.try_emplace(type, false);
+                if (added)
+                    for (auto walk = reinterpret_cast<const ue::UStruct*>(type); walk; walk = ue::SuperOf(walk))
+                        if (reinterpret_cast<const ue::UObject*>(walk) == classClass)
+                        {
+                            it->second = true;
+                            break;
+                        }
+                return it->second;
+            };
+
+            for (int32_t i = 0; i < ObjectCount(); ++i)
+            {
+                const auto object = ObjectAt(i);
+                if (!object || !NameEquals(ue::NameOf(object), name))
+                    continue;
+                if (!meta(reinterpret_cast<const ue::UObject*>(ue::ClassOf(object))))
+                    continue;
+                return object;
+            }
+            return nullptr;
+        }
+
+        ue::UFunction* ScanForFunction(const ue::UStruct* type, std::string_view name)
+        {
+            for (auto walk = type; walk; walk = ue::SuperOf(walk))
+                for (auto field = ue::Read<ue::UField*>(walk, off::StructChildren); field;
+                     field = ue::Read<ue::UField*>(field, off::FieldNext))
+                    if (NameMatches(ue::NameOf(reinterpret_cast<const ue::UObject*>(field)), name))
+                        return reinterpret_cast<ue::UFunction*>(field);
+            return nullptr;
+        }
+    }
+
+    bool Quietly(void (*walk)(void*), void* context)
+    {
+        __try
+        {
+            walk(context);
+            return true;
+        }
+        __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
+        {
+            return false;
+        }
+    }
+
     ue::UObject* FindClass(std::string_view name)
     {
-        std::scoped_lock guard(lookupLock);
-        if (const auto it = classes.find(name); it != classes.end())
-            if (const auto found = it->second.Get())
-                return found;
         // Each miss walks every object, so a class that isn't loaded yet is looked for again a second later at most.
         const ULONGLONG now = GetTickCount64();
-        if (const auto it = misses.find(name); it != misses.end() && now - it->second < 1000)
-            return nullptr;
-        misses.insert_or_assign(std::string(name), now);
-
-        // Every class is an object whose own class derives from UClass. Following ClassOf up from
-        // anything ends at UClass itself, the one class that is its own class.
-        const ue::UObject* classClass = nullptr;
-        for (int32_t i = 0; i < ObjectCount() && !classClass; ++i)
-            if (auto at = ObjectAt(i))
-            {
-                for (int depth = 0; at && depth < 8; ++depth)
-                {
-                    const auto next = reinterpret_cast<ue::UObject*>(ue::ClassOf(at));
-                    if (next == at)
-                    {
-                        classClass = at;
-                        break;
-                    }
-                    at = next;
-                }
-            }
-        if (!classClass)
-            return nullptr;
-
-        std::unordered_map<const void*, bool> isMeta;
-        const auto meta = [&](const ue::UObject* type) {
-            const auto [it, added] = isMeta.try_emplace(type, false);
-            if (added)
-                for (auto walk = reinterpret_cast<const ue::UStruct*>(type); walk; walk = ue::SuperOf(walk))
-                    if (reinterpret_cast<const ue::UObject*>(walk) == classClass)
-                    {
-                        it->second = true;
-                        break;
-                    }
-            return it->second;
-        };
-
-        for (int32_t i = 0; i < ObjectCount(); ++i)
         {
-            const auto object = ObjectAt(i);
-            if (!object || !NameEquals(ue::NameOf(object), name))
-                continue;
-            if (!meta(reinterpret_cast<const ue::UObject*>(ue::ClassOf(object))))
-                continue;
-            classes[std::string(name)] = MakeWeak(object);
-            return object;
+            std::scoped_lock guard(lookupLock);
+            if (const auto it = classes.find(name); it != classes.end())
+                if (const auto found = it->second.Get())
+                    return found;
+            if (const auto it = misses.find(name); it != misses.end() && now - it->second < 1000)
+                return nullptr;
+            misses.insert_or_assign(std::string(name), now);
         }
-        return nullptr;
+        ue::UObject* found = nullptr;
+        if (!Quietly([&] { found = ScanForClass(name); }) || !found)
+            return nullptr;
+        std::scoped_lock guard(lookupLock);
+        classes[std::string(name)] = MakeWeak(found);
+        return found;
     }
 
     void SwapNative(ue::UFunction* function, NativeFn replacement, NativeFn& original)
@@ -344,20 +381,23 @@ namespace xt::unreal::engine
         if (!object)
             return nullptr;
         const auto type = ue::ClassOf(object);
-        std::scoped_lock guard(lookupLock);
         const auto key = std::make_pair(static_cast<const void*>(type), std::string(name));
-        if (const auto it = functions.find(key); it != functions.end())
-            return it->second;
-
+        {
+            std::scoped_lock guard(lookupLock);
+            if (const auto it = functions.find(key); it != functions.end())
+                return it->second;
+        }
+        // A class that's still loading may not have its functions yet, so what it lacks isn't kept.
         ue::UFunction* found = nullptr;
-        for (auto walk = reinterpret_cast<const ue::UStruct*>(type); walk && !found; walk = ue::SuperOf(walk))
-            for (auto field = ue::Read<ue::UField*>(walk, off::StructChildren); field;
-                 field = ue::Read<ue::UField*>(field, off::FieldNext))
-                if (NameMatches(ue::NameOf(reinterpret_cast<const ue::UObject*>(field)), name))
-                {
-                    found = reinterpret_cast<ue::UFunction*>(field);
-                    break;
-                }
+        bool loaded = false;
+        const auto scan = [&] {
+            loaded = MakeWeak(reinterpret_cast<ue::UObject*>(type)).Get() != nullptr;
+            if (loaded)
+                found = ScanForFunction(reinterpret_cast<const ue::UStruct*>(type), name);
+        };
+        if (!Quietly(scan) || !loaded)
+            return nullptr;
+        std::scoped_lock guard(lookupLock);
         functions[key] = found;
         return found;
     }

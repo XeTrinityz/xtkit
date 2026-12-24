@@ -5,6 +5,7 @@
 #include <chrono>
 #include <format>
 #include <memory>
+#include <utility>
 
 #include "xt/features/catalog.h"
 #include "xt/features/game.h"
@@ -99,6 +100,15 @@ namespace xt
         // An empty list can still get its groups, and the player's sort has to last until then.
         if (sort && !entries.empty())
             sort->SetOptions(SortOptions(grouped));
+        if (!marks.empty())
+        {
+            std::unordered_set<uint64_t> kept;
+            for (const auto& entry : entries)
+                if (marks.contains(entry.key))
+                    kept.insert(entry.key);
+            marks = std::move(kept);
+        }
+        MarksChanged();
         dirty = true;
     }
 
@@ -169,7 +179,9 @@ namespace xt
         run->primary = true;
         if (!primary.confirm.empty())
             run->confirm = primary.confirm;
-        run->value = [this] { return SelectedEntry() ? SelectedEntry()->name : std::string(); };
+        run->value = [this] {
+            return selecting ? std::format("{} selected", marks.size()) : SelectedEntry() ? SelectedEntry()->name : std::string();
+        };
         options = {run};
         if (amount)
             options.push_back(amount);
@@ -180,6 +192,18 @@ namespace xt
             runSecond->block = needs;
             runSecond->confirm = secondary.confirm;
             options.push_back(runSecond);
+        }
+        if (CanSelect())
+        {
+            selectSeveral = Make<Button>(Id() + ".several", "Select Several", "To do one thing to all of them",
+                [this] { SetSelecting(!selecting); });
+            selectSeveral->hidden = [this] { return entries.empty(); };
+            selectAll = Make<Button>(Id() + ".mark", "Select All", "Everything the list shows now", [this] { MarkShown(); });
+            selectAll->block = [this]() -> std::string { return Shown().empty() ? "Nothing is shown" : std::string(); };
+            selectNone = Make<Button>(Id() + ".unmark", "Clear", "Nothing stays selected", [this] { ClearMarks(); });
+            selectNone->block = [this]() -> std::string { return marks.empty() ? "Nothing is selected" : std::string(); };
+            selectAll->hidden = selectNone->hidden = [this] { return !selecting; };
+            options.insert(options.end(), {selectSeveral, selectAll, selectNone});
         }
         for (size_t i = 0; i < bulk.size(); ++i)
         {
@@ -413,7 +437,7 @@ namespace xt
     std::vector<Feature*> Browser::More() const
     {
         const auto* entry = SelectedEntry();
-        return entry && more ? more(*entry) : std::vector<Feature*>();
+        return entry && more && !selecting ? more(*entry) : std::vector<Feature*>();
     }
 
     int Browser::Count() const
@@ -426,6 +450,11 @@ namespace xt
 
     void Browser::Run(bool second)
     {
+        if (selecting)
+        {
+            RunMarked(second);
+            return;
+        }
         const auto* entry = SelectedEntry();
         const browse::Action& action = second ? secondary : primary;
         Feature* row = second ? static_cast<Feature*>(runSecond) : static_cast<Feature*>(run);
@@ -439,6 +468,237 @@ namespace xt
             if (row && !outcome.pending)
                 row->Flash(outcome.text, outcome.failed);
         });
+    }
+
+    bool Browser::CanSelect() const
+    {
+        return (primary.run && primary.many) || (secondary.run && secondary.many);
+    }
+
+    bool Browser::Selecting() const
+    {
+        return selecting;
+    }
+
+    void Browser::SetSelecting(bool on)
+    {
+        if (on == selecting || !CanSelect() || !run)
+            return;
+        selecting = on;
+        selectSeveral->SetLabel(on ? "Stop Selecting" : "Select Several");
+        marks.clear();
+        lastMarked = 0;
+        for (const bool second : {false, true})
+        {
+            Button* button = second ? runSecond : run;
+            if (!button)
+                continue;
+            Aside& aside = asides[second];
+            if (on)
+            {
+                aside.block = std::exchange(button->block, [this, second] { return WhyNoneMarked(second); });
+                aside.ask = std::exchange(button->ask, nullptr);
+                aside.confirm = button->confirm;
+            }
+            else
+            {
+                button->block = std::move(aside.block);
+                button->ask = std::move(aside.ask);
+                button->confirm = std::move(aside.confirm);
+            }
+        }
+        MarksChanged();
+    }
+
+    bool Browser::Marked(int entry) const
+    {
+        return !marks.empty() && entry >= 0 && entry < static_cast<int>(entries.size()) &&
+               marks.contains(entries[static_cast<size_t>(entry)].key);
+    }
+
+    void Browser::Mark(int entry, bool on)
+    {
+        if (!selecting || entry < 0 || entry >= static_cast<int>(entries.size()))
+            return;
+        lastMarked = entries[static_cast<size_t>(entry)].key;
+        if (on)
+            marks.insert(lastMarked);
+        else
+            marks.erase(lastMarked);
+        MarksChanged();
+    }
+
+    void Browser::MarkTo(int entry)
+    {
+        const auto& list = Shown();
+        const auto to = std::ranges::find(list, entry);
+        if (!selecting || to == list.end())
+            return;
+        auto from = std::ranges::find_if(list, [this](int at) {
+            return lastMarked ? entries[static_cast<size_t>(at)].key == lastMarked : at == selected;
+        });
+        if (from == list.end())
+            from = to;
+        for (auto at = std::min(from, to); at <= std::max(from, to); ++at)
+            marks.insert(entries[static_cast<size_t>(*at)].key);
+        // Another one picks from the same end, like in a file list.
+        lastMarked = entries[static_cast<size_t>(*from)].key;
+        MarksChanged();
+    }
+
+    void Browser::MarkShown()
+    {
+        if (!selecting)
+            return;
+        for (const int entry : Shown())
+            marks.insert(entries[static_cast<size_t>(entry)].key);
+        MarksChanged();
+    }
+
+    void Browser::ClearMarks()
+    {
+        marks.clear();
+        lastMarked = 0;
+        MarksChanged();
+    }
+
+    int Browser::MarkCount() const
+    {
+        return static_cast<int>(marks.size());
+    }
+
+    std::vector<int> Browser::MarkedEntries() const
+    {
+        std::vector<int> marked;
+        for (int i = 0; i < static_cast<int>(entries.size()); ++i)
+            if (Marked(i))
+                marked.push_back(i);
+        return marked;
+    }
+
+    void Browser::MarksChanged()
+    {
+        for (Aside& aside : asides)
+            aside.askedAt = 0;
+        if (!selecting)
+            return;
+        run->confirm = AskForMarked(false);
+        if (runSecond)
+            runSecond->confirm = AskForMarked(true);
+    }
+
+    std::string Browser::WhyNot(int entry, const Aside& aside)
+    {
+        // A mod's lock on the button asks about the selected entry.
+        const int before = std::exchange(selected, entry);
+        std::string why = aside.block ? aside.block() : std::string();
+        selected = before;
+        return why;
+    }
+
+    std::string Browser::WhyNoneMarked(bool second)
+    {
+        constexpr int64_t KeptFor = 250;
+        if (std::string why = Blocked(); !why.empty())
+            return why;
+        if (!(second ? secondary : primary).many)
+            return "Only works on one at a time";
+        if (marks.empty())
+            return "Select something first";
+        Aside& aside = asides[second];
+        if (aside.askedAt && Now() - aside.askedAt < KeptFor)
+            return aside.why;
+        aside.askedAt = Now();
+        aside.why.clear();
+        for (const int entry : MarkedEntries())
+        {
+            std::string why = WhyNot(entry, aside);
+            if (why.empty())
+            {
+                aside.why.clear();
+                break;
+            }
+            if (aside.why.empty())
+                aside.why = std::move(why);
+        }
+        return aside.why;
+    }
+
+    std::string Browser::AskForMarked(bool second) const
+    {
+        // A slip with this many is worth a question, even for an action that has none.
+        constexpr size_t Lots = 20;
+        const std::string& confirm = (second ? secondary : primary).confirm;
+        if (marks.size() < 2 || (confirm.empty() && marks.size() <= Lots))
+            return confirm;
+        const std::string all = std::format("This is for the {} you selected.", marks.size());
+        return confirm.empty() ? all : all + " " + confirm;
+    }
+
+    void Browser::RunMarked(bool second)
+    {
+        // How long one tick may work, so a long list doesn't freeze the game.
+        constexpr int64_t TickMs = 8;
+        struct Work
+        {
+            Button* row;
+            std::function<browse::Outcome(const browse::Entry&, int)> job;
+            int count;
+            std::vector<browse::Entry> list;
+            size_t next = 0;
+            int done = 0;
+            int failed = 0;
+            std::string why;
+            std::string said;
+        };
+        const browse::Action& action = second ? secondary : primary;
+        Button* row = second ? runSecond : run;
+        if (!row || !action.run || row->Working() || !WhyNoneMarked(second).empty())
+            return;
+        const auto work = std::make_shared<Work>(Work{row, action.run, Count(), {}});
+        for (const int entry : MarkedEntries())
+        {
+            if (std::string why = WhyNot(entry, asides[second]); why.empty())
+                work->list.push_back(entries[static_cast<size_t>(entry)]);
+            else if (work->failed++ == 0)
+                work->why = std::move(why);
+        }
+        if (work->list.empty())
+            return;
+        MarkPressed();
+        row->Work();
+        struct Step
+        {
+            static void Take(const std::shared_ptr<Work>& work)
+            {
+                const int64_t until = Now() + TickMs;
+                do
+                {
+                    const browse::Outcome outcome = work->job(work->list[work->next++], work->count);
+                    if (outcome.failed && work->failed++ == 0)
+                        work->why = outcome.text;
+                    if (!outcome.failed)
+                    {
+                        ++work->done;
+                        work->said = outcome.text;
+                    }
+                } while (work->next < work->list.size() && Now() < until);
+                if (work->next < work->list.size())
+                {
+                    work->row->Work();
+                    game::Post([work] { Take(work); });
+                    return;
+                }
+                std::string text = work->done == 1 && !work->failed ? work->said
+                                   : work->failed == 0               ? std::format("{} done", work->done)
+                                   : work->done == 0                 ? work->why
+                                                                     : std::format("{} done, {} not", work->done, work->failed);
+                if (work->done && work->failed && !work->why.empty())
+                    text += ". " + work->why;
+                work->row->Flash(std::move(text), work->done == 0);
+            }
+        };
+        game::Post([work] { Step::Take(work); });
     }
 
     void Browser::ClearFilters()

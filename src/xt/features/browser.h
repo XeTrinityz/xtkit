@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "xt/features/feature.h"
@@ -103,6 +104,10 @@ namespace xt::browse
         std::string help;
         // Adds Max past `most`, for as many as fit. The action then gets browse::Max as its count.
         bool max = false;
+        // Also works on several entries at once, which gives the browser its Select mode. `run` is then called for each,
+        // and one the action's button is locked for is left out. Not for an action that only makes sense once, like a
+        // teleport.
+        bool many = false;
     };
 
     // An action on every entry the filters show, like Give All.
@@ -207,8 +212,26 @@ namespace xt
         std::vector<Feature*> More() const;
         int Count() const;
 
-        // Runs an action on the selected entry on the game thread. Its result flashes on the browser.
+        // Runs an action on the selected entry on the game thread, or on every marked one while selecting. Its result
+        // flashes on the browser.
         void Run(bool second);
+
+        // Select mode, for one action on several entries. While it's on the actions go by the marks and not by the
+        // selected entry. Only for a browser with an action that takes many.
+        bool CanSelect() const;
+        bool Selecting() const;
+        void SetSelecting(bool on);
+        bool Marked(int entry) const;
+        void Mark(int entry, bool on);
+        // Marks everything shown from the last one marked, or the selected one, to this one.
+        void MarkTo(int entry);
+        // Adds everything the filters show.
+        void MarkShown();
+        void ClearMarks();
+        int MarkCount() const;
+        // Indexes into Entries, in the list's order. A filter doesn't leave any out.
+        std::vector<int> MarkedEntries() const;
+
         // Back to every category, every state and no search.
         void ClearFilters();
 
@@ -221,8 +244,29 @@ namespace xt
         Slider* amount = nullptr;
         Button* run = nullptr;
         Button* runSecond = nullptr;
+        // Select mode's own, or null when no action takes many.
+        Button* selectSeveral = nullptr;
+        Button* selectAll = nullptr;
+        Button* selectNone = nullptr;
 
     private:
+        // What a mod gave an action's button, put aside while the marks decide.
+        struct Aside
+        {
+            std::function<std::string()> block;
+            std::function<std::string()> ask;
+            std::string confirm;
+            // Why no marked entry can take the action, kept for a moment since the menu asks every frame.
+            std::string why;
+            int64_t askedAt = 0;
+        };
+
+        void RunMarked(bool second);
+        // Why the action can't run on one entry, or empty.
+        std::string WhyNot(int entry, const Aside& aside);
+        std::string WhyNoneMarked(bool second);
+        std::string AskForMarked(bool second) const;
+        void MarksChanged();
         void Refilter();
         std::vector<std::string> SortOptions(bool sections) const;
 
@@ -240,6 +284,11 @@ namespace xt
         std::string query;
         int category = -1;
         int selected = -1;
+        bool selecting = false;
+        std::unordered_set<uint64_t> marks;
+        uint64_t lastMarked = 0;
+        // The main action's, then the second's.
+        std::array<Aside, 2> asides;
         bool dirty = true;
         // What the filter was made from, so it only runs again when one of them moves.
         int lastSort = -1;

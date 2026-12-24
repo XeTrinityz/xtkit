@@ -90,6 +90,9 @@ spawn->Set(game::ReadItems());
 An entry's `about` is a few lines of text. One like `Perks: Bold Level 2` shows as a name and its value. `spawn->more`
 gives an entry rows of its own, like a typed durability or a Repair button. They sit with its actions.
 
+Set `spawn->primary.many = true` when the action also makes sense for several entries at once. The browser then gets a
+Select switch, and the action runs for each one that's selected.
+
 Glyph names are listed in the sandbox's Glyphs page and on the contact sheet `dev/shots.ps1` makes. A name the kit
 doesn't know is logged at start.
 

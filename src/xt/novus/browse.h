@@ -35,4 +35,7 @@ namespace xt::novus
     [[nodiscard]] float BrowserHeadWidth(const Browser& browser, float room);
     // Render thread, from the cursor. Give it the room the width was asked with.
     void DrawBrowserHead(Browser& browser, float room, ButtonDrawer button);
+
+    // Whether an entry is marked in Select mode, on the corner of its picture. Both layouts draw it.
+    void DrawMark(ImDrawList* dl, ImVec2 centre, float size, bool on);
 }

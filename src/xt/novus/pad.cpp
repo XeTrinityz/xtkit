@@ -24,6 +24,7 @@
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
 #include "xt/novus/anim.h"
+#include "xt/novus/browse.h"
 #include "xt/novus/brand.h"
 #include "xt/novus/chrome.h"
 #include "xt/novus/color.h"
@@ -222,7 +223,9 @@ namespace xt::novus::pad
         // One of a browser's buttons for the whole list, not for the entry.
         bool Extra(const xt::Browser* browser, const xt::Feature* row)
         {
-            return browser && std::ranges::find(browser->extras, row) != browser->extras.end();
+            return browser && row &&
+                   (std::ranges::find(browser->extras, row) != browser->extras.end() || row == browser->selectSeveral ||
+                       row == browser->selectAll || row == browser->selectNone);
         }
 
         // One of a browser's choices for the whole list, like where an added item goes.
@@ -249,11 +252,13 @@ namespace xt::novus::pad
             static const xt::Browser* of = nullptr;
             static int selected = -1;
             static int frame = -1;
-            if (frame != ImGui::GetFrameCount() || of != browser || selected != browser->Selected())
+            static bool selecting = false;
+            if (frame != ImGui::GetFrameCount() || of != browser || selected != browser->Selected() || selecting != browser->Selecting())
             {
                 frame = ImGui::GetFrameCount();
                 of = browser;
                 selected = browser->Selected();
+                selecting = browser->Selecting();
                 rows = browser->More();
                 std::erase(rows, nullptr);
             }
@@ -265,7 +270,7 @@ namespace xt::novus::pad
         bool HasMore(const xt::Browser* browser)
         {
             const browse::Entry* entry = browser->SelectedEntry();
-            if (entry && !entry->about.empty())
+            if (entry && !entry->about.empty() && !browser->Selecting())
                 return true;
             if (std::ranges::any_of(MoreOf(browser), [](xt::Feature* row) { return !Hidden(row); }))
                 return true;
@@ -458,7 +463,7 @@ namespace xt::novus::pad
                     const bool extra = Extra(browser, option);
                     // With nothing picked the entry's own actions have nothing to act on. A choice for the whole list
                     // still does.
-                    if (browser && !extra && !WholeListPick(browser, option) && !browser->SelectedEntry())
+                    if (browser && !extra && !WholeListPick(browser, option) && !browser->SelectedEntry() && !browser->Selecting())
                         continue;
                     // The buttons for the whole list get a card and a heading of their own, apart from the entry's.
                     if (extra && !whole)
@@ -1308,6 +1313,11 @@ namespace xt::novus::pad
                 }
                 else if (const auto choice = dynamic_cast<xt::Choice*>(cell))
                     stack.push_back({Kind::Pick, top.page, top.tab, choice, choice->Index()});
+                else if (top.bar < 0 && count > 0 && browser->Selecting())
+                {
+                    const int entry = browser->Shown()[static_cast<size_t>(top.focus)];
+                    browser->Mark(entry, !browser->Marked(entry));
+                }
                 else if (top.bar < 0 && count > 0 && browser->run->Blocked().empty())
                     Activate(browser->run, false);
                 break;
@@ -1332,6 +1342,8 @@ namespace xt::novus::pad
                     break;
                 if (top.bar >= 0)
                     top.bar = -1;
+                else if (browser->Selecting())
+                    browser->SetSelecting(false);
                 else if (stack.size() > 1)
                     stack.pop_back();
                 else
@@ -2332,7 +2344,9 @@ namespace xt::novus::pad
                 else if (level.kind == Kind::Find)
                     parts.insert(parts.end(), {"Search", findQuery});
                 else if (const auto browser = dynamic_cast<const xt::Browser*>(level.of))
-                    parts.push_back(browser->SelectedEntry() ? browser->SelectedEntry()->name : "More");
+                    parts.push_back(browser->Selecting()        ? std::format("{} Selected", browser->MarkCount())
+                                    : browser->SelectedEntry() ? browser->SelectedEntry()->name
+                                                               : "More");
                 else if (level.of)
                     parts.push_back(level.of->Label());
             }
@@ -2589,18 +2603,20 @@ namespace xt::novus::pad
                 }
                 else
                 {
-                    if (browser->SelectedEntry() && browser->run->Blocked().empty() && !Busy(browser->run))
+                    if (browser->Selecting() && browser->SelectedEntry())
+                        list.push_back({Hint::Select, browser->Marked(browser->Selected()) ? "Deselect" : "Select"});
+                    else if (browser->SelectedEntry() && browser->run->Blocked().empty() && !Busy(browser->run))
                         list.push_back({Hint::Select, browser->run->Label()});
                     if (!browser->Grid() && CountsHere(*browser))
                         list.push_back({Hint::Change, browser->amount->Label()});
                 }
                 if (HasMore(browser))
-                    list.push_back({Hint::Options, "More"});
+                    list.push_back({Hint::Options, browser->Selecting() ? "Actions" : "More"});
                 // An empty list has room for the same words its line and the other layout's button use.
                 list.push_back({Hint::Reset, !Filtered(*browser)       ? "Search"
                                              : browser->Shown().empty() ? "Show Everything"
                                                                         : "Clear"});
-                list.push_back({Hint::Back, stack.size() > 1 ? "Back" : "Close"});
+                list.push_back({Hint::Back, browser->Selecting() && top.bar < 0 ? "Stop" : stack.size() > 1 ? "Back" : "Close"});
                 return list;
             }
 
@@ -3252,7 +3268,10 @@ namespace xt::novus::pad
                     const float x = artX + art + S(low ? 12.0f : 16.0f);
                     float right = b.x - S(16);
                     // The mod's lock on the whole browser, or the entry's own.
-                    const std::string locked = browser->run->Blocked();
+                    // While selecting the button's reason is about the marks.
+                    const std::string locked = !browser->Selecting()        ? browser->run->Blocked()
+                                               : browser->Blocked().empty() ? browser->Locked()
+                                                                            : browser->Blocked();
                     // In the low strip the numbers go across from the name, as many as leave it room. Not beside a lock,
                     // which has to be read whole.
                     if (low && stats && locked.empty())
@@ -3283,7 +3302,8 @@ namespace xt::novus::pad
                     }
                     const catalog::Section look = Categorised(browser) ? LookOf(*browser, entry->category) : catalog::Section{};
                     const int doing = browser->Count();
-                    const std::string times = doing == browse::Max ? "Max" : doing > 1 ? std::format("x{}", doing) : std::string();
+                    const std::string times = browser->Selecting()  ? std::format("{} selected", browser->MarkCount())
+                                              : doing == browse::Max ? "Max" : doing > 1 ? std::format("x{}", doing) : std::string();
                     // The action's job spins at the end of the name's line until it reports back.
                     const float busy = Busy(browser->run) ? S(28) : 0.0f;
                     const float timesW = busy + (times.empty() ? 0.0f
@@ -3508,11 +3528,12 @@ namespace xt::novus::pad
                     const ImVec2 a(left + static_cast<float>(index - rows.first[row]) * (cellW + gap), rowY);
                     const ImVec2 b(a.x + cellW, a.y + rowHeights[row]);
                     const bool focused = top.bar < 0 && index == top.focus;
-                    dl->AddRectFilled(a, b, Col::White(0.04f), S(12));
-                    dl->AddRect(a, b, t.color.strokeSoft, S(12), 0, 1.0f);
+                    const bool marked = browser->Marked(shown[static_cast<size_t>(index)]);
+                    dl->AddRectFilled(a, b, marked ? t.color.accentWash : Col::White(0.04f), S(12));
+                    dl->AddRect(a, b, marked ? t.color.accent : t.color.strokeSoft, S(12), 0, 1.0f);
                     if (focused)
                     {
-                        Plate(dl, a, b, S(12), !browser->run->Blocked().empty());
+                        Plate(dl, a, b, S(12), !browser->Selecting() && !browser->run->Blocked().empty());
                         PressPulse(dl, browser->run, a, b);
                     }
                     const bool locked = browser->lock && !browser->lock(entry).empty();
@@ -3521,6 +3542,8 @@ namespace xt::novus::pad
                     {
                         const float artX = std::round((a.x + b.x - art) * 0.5f);
                         EntryArt(dl, *browser, entry, ImVec2(artX, a.y + S(14)), ImVec2(artX + art, a.y + S(14) + art));
+                        if (browser->Selecting())
+                            DrawMark(dl, ImVec2(a.x + S(22), a.y + S(22)), S(26), marked);
                         if (locked)
                         {
                             // A badge on the cell's corner, the same as the other layout's.
@@ -3544,6 +3567,8 @@ namespace xt::novus::pad
                         const std::string note = browser->NoteOf(entry);
                         const float under = note.empty() ? 0.0f : detailH;
                         EntryArt(dl, *browser, entry, ImVec2(a.x + S(12), cy - art * 0.5f), ImVec2(a.x + S(12) + art, cy + art * 0.5f));
+                        if (browser->Selecting())
+                            DrawMark(dl, ImVec2(a.x + S(12) + art - S(5), cy + art * 0.5f - S(5)), S(22), marked);
                         if (column >= 0)
                             TextRight(dl, browser->Format(column, entry.values[static_cast<size_t>(column)]), b.x - S(16), cy,
                                 S(HelpSize), focused ? Col::White() : t.color.inkMute, Weight::Medium, Face::Body, valueW);
@@ -3721,7 +3746,7 @@ namespace xt::novus::pad
                 const auto bar = BarOf(*browser);
                 if (top.bar >= 0)
                     about = bar[static_cast<size_t>(std::min(top.bar, static_cast<int>(bar.size()) - 1))]->Help();
-                else if (browser->SelectedEntry())
+                else if (browser->SelectedEntry() && !browser->Selecting())
                     about = browser->run->Help();
             }
             else if (const xt::Feature* row = top.kind == Kind::Pick ? top.of : focused && focused == cut ? focused : nullptr)
@@ -3770,7 +3795,7 @@ namespace xt::novus::pad
                 const float cardWidth = sheet.max.x - sheet.min.x - gutter * 2;
                 // A browser entry's actions get what the entry is about over them, the same way.
                 const auto browsed = top.kind == Kind::Sub ? dynamic_cast<const xt::Browser*>(top.of) : nullptr;
-                const std::string story = browsed && browsed->SelectedEntry() ? browsed->SelectedEntry()->about : std::string();
+                const std::string story = browsed && browsed->SelectedEntry() && !browsed->Selecting() ? browsed->SelectedEntry()->about : std::string();
                 const float leadHeight = welcome          ? WelcomeCard(dl, {}, cardWidth, false) + S(CardGap)
                                          : !story.empty() ? AboutCard(dl, story, {}, cardWidth, false) + S(CardGap)
                                                           : 0.0f;
