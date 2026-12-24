@@ -2095,8 +2095,10 @@ void DrawSegment(ImDrawList* dl, const ImRect& cell, const char* name, bool acti
         const ImVec2 inset(Px(3.f), Px(3.f));
         dl->AddRectFilled(cell.Min + inset, cell.Max - inset, Col::White(0.05f * hoverT), t.radius.md - Px(2.f));
     }
-    const ImVec2 size = MeasureText(t.type.small, name, nullptr, weight);
-    DrawString(dl, t.type.small, cell.GetCenter() - size * 0.5f,
+    const ImVec2 centre = cell.GetCenter();
+    const float width = MeasureText(t.type.small, name, nullptr, weight).x;
+    DrawString(dl, t.type.small,
+               ImVec2(centre.x - width * 0.5f, TextTopForCentre(t.type.small, centre.y, weight)),
                !active ? Col::Mix(t.color.inkFaint, t.color.inkMute, hoverT)
                : off   ? t.color.accent
                        : t.color.ink,
