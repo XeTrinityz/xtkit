@@ -10,6 +10,7 @@
 #include "stage.h"
 #include "xt/features/browser.h"
 #include "xt/features/catalog.h"
+#include "xt/novus/look.h"
 #include "xt/novus/pad.h"
 #include "xt/novus/prompts.h"
 #include "xt/novus/theme.h"
@@ -100,6 +101,11 @@ namespace offline
             Press(Action::Back);
             Check(OnHome(), "B on a tab is the page list");
             CheckBar("Open, Close", "the page list");
+            std::vector<novus::Tile> tones;
+            for (const auto& page : pages)
+                tones.push_back(novus::look::ToneOf(page));
+            std::ranges::sort(tones);
+            Check(std::ranges::adjacent_find(tones) == tones.end(), "no two pages have the same hue");
             Shot("home");
             // The plate on its way there and back.
             const auto glides = [](Action action, const std::string& name) {
@@ -503,6 +509,8 @@ namespace offline
             Press(Action::Back);
             Press(Action::Back);
             Shot("home-on");
+            Presses({Action::Up, Action::Up});
+            Shot("home-on-focus");
         }
 
         // ---- the welcome

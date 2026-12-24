@@ -55,7 +55,7 @@ bool ParseHexColor(const std::string& s, ImU32& out) {
     return true;
 }
 
-// The eight tile hues in Tile enum order. One table so the JSON reader and the built-in palette
+// The tile hues in Tile enum order. One table so the JSON reader and the built-in palette
 // walk the same list.
 struct TileSpec {
     const char* key;
@@ -77,6 +77,8 @@ constexpr TileSpec kTiles[static_cast<size_t>(Tile::_Count)]{
     {"purple",  "#B79CFF", "#7A5CFF", "#8A6CFF80", "#8A6CFF1F", "#C7B6FF"},
     {"teal",    "#5CE0C8", "#22B5A0", "#34C9B080", "#34C9B01F", "#8FE8D8"},
     {"nitro",   "#FF6FDB", "#E02BB4", "#FF4CD280", "#FF4CD21F", "#FF8EE0"},
+    {"slate",   "#8A9BB8", "#56678A", "#7F93B380", "#7F93B31F", "#C2D2EA"},
+    {"orange",  "#FF9A62", "#E5602A", "#F47B4080", "#F47B401F", "#FFBE9C"},
 };
 
 // The built-in palette.

@@ -62,7 +62,6 @@ namespace xt::novus::pad
         constexpr float CardGap = 16;
         constexpr float SectionHead = 56;
         constexpr float RowHeight = 64;
-        constexpr float ListRowHeight = 72;
         constexpr float PromptHeight = 28;
         constexpr float ValueSize = 17;
         constexpr float TitleSize = 24;
@@ -2271,42 +2270,44 @@ namespace xt::novus::pad
             }
         }
 
-        // A page's tile takes the hue of its first card.
         void PageTile(ImDrawList* dl, const catalog::Page& page, ImVec2 min, float size, float radius)
         {
-            const catalog::Section* first = nullptr;
-            for (const auto& tab : page.tabs)
-                if (!first && !tab.sections.empty())
-                    first = &tab.sections.front();
-            DrawIconTile(dl, min, min + ImVec2(size, size), first ? look::ToneOf(*first) : Tile::Blue, look::IconOf(page), radius);
+            DrawIconTile(dl, min, min + ImVec2(size, size), look::ToneOf(page), look::IconOf(page), radius);
         }
 
-        // A page in the list: its tile, its name over its tabs, how much is on, and a chevron.
+        // A page in the list: its tile and its name. The focused one also has its tabs, how much is on and a chevron.
         void DrawPageItem(ImDrawList* dl, const catalog::Page& page, ImVec2 min, ImVec2 max, bool focused)
         {
             const Theme& t = T();
             const float cy = (min.y + max.y) * 0.5f;
-            const float tile = S(44);
+            const float tile = S(40);
+            const float shown = Anim::ToSnapFirst(IdOf(&page), focused ? 1.0f : 0.0f, Motion(t.motion.fast));
             float x = min.x + S(14);
             PageTile(dl, page, ImVec2(x, cy - tile * 0.5f), tile, S(12));
             x += tile + S(14);
             float right = max.x - S(16);
-            DrawIconCentred(dl, Icon::ChevronRight, ImVec2(right - S(9), cy), S(18), focused ? Lit() : t.color.inkFaint, 1.3f);
-            right -= S(18) + S(14);
-            if (const int on = OnIn(page); on > 0)
-            {
-                right -= OnPill(dl, on, 0, cy, S(24), focused, false);
-                OnPill(dl, on, right, cy, S(24), focused, true);
-                right -= S(14);
-            }
             std::string tabs;
             if (page.tabs.size() > 1)
                 for (const auto& tab : page.tabs)
                     tabs += (tabs.empty() ? "" : "  \xC2\xB7  ") + tab.name;
-            const ImU32 ink = focused ? Col::White() : t.color.ink;
-            Text(dl, page.name, x, tabs.empty() ? cy : cy - S(10), S(CardTitleSize), ink, Weight::Medium, Face::Display, right - x);
-            if (!tabs.empty())
-                Text(dl, tabs, x, cy + S(13), S(HelpSize), focused ? PlateMute() : t.color.inkFaint, Weight::Medium, Face::Body, right - x);
+            if (shown > 0.01f)
+            {
+                const int first = dl->VtxBuffer.Size;
+                DrawIconCentred(dl, Icon::ChevronRight, ImVec2(right - S(9), cy), S(18), Lit(), 1.3f);
+                right -= S(18) + S(14);
+                if (const int on = OnIn(page); on > 0)
+                {
+                    right -= OnPill(dl, on, 0, cy, S(24), true, false);
+                    OnPill(dl, on, right, cy, S(24), true, true);
+                    right -= S(14);
+                }
+                if (!tabs.empty())
+                    Text(dl, tabs, x, cy + S(12), S(HelpSize), PlateMute(), Weight::Medium, Face::Body, right - x);
+                Dim(dl, first, shown);
+            }
+            const float lift = tabs.empty() ? 0.0f : S(11) * shown;
+            Text(dl, page.name, x, cy - lift, S(CardTitleSize), Col::Mix(t.color.ink, Col::White(), shown), Weight::Medium, Face::Display,
+                right - x);
         }
 
         // ---------------------------------------------------------------- the sheet
@@ -3789,7 +3790,7 @@ namespace xt::novus::pad
                 std::vector<std::pair<float, float>> cards;
                 const bool lists = top.kind == Kind::Home;
                 const bool picking = top.kind == Kind::Pick;
-                const float itemHeight = S(lists ? ListRowHeight : RowHeight);
+                const float itemHeight = S(RowHeight);
                 // The welcome's card sits at the top of the list and scrolls with it, so the choices under it always fit.
                 const bool welcome = top.kind == Kind::Sub && top.of == WelcomeRow();
                 const float cardWidth = sheet.max.x - sheet.min.x - gutter * 2;
@@ -3942,8 +3943,9 @@ namespace xt::novus::pad
                     const ImVec2 a(left + S(CardPad), rowTop);
                     const ImVec2 b(rightEdge - S(CardPad), rowTop + placed[i].height);
                     const bool onIt = static_cast<int>(i) == at;
-                    // A hairline between rows in the same card, and under a card's heading. None along the plate's edges.
-                    if (i > 0 && !entry.cardStart && !onIt && (at < 0 || static_cast<int>(i) != at + 1))
+                    // A hairline between rows in the same card, and under a card's heading. None along the plate's edges,
+                    // and none between pages.
+                    if (!lists && i > 0 && !entry.cardStart && !onIt && (at < 0 || static_cast<int>(i) != at + 1))
                         dl->AddLine(ImVec2(a.x + S(12), a.y), ImVec2(b.x - S(12), a.y), t.color.strokeSoft, S(1));
                     if (lists)
                         DrawPageItem(dl, catalog::Pages()[entry.page], a, b, onIt);

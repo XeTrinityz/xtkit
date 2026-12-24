@@ -73,7 +73,7 @@ struct ThemeTile {
     ImU32 text = 0;
 };
 
-// Eight tile hues. Nitro is a loud pink, so keep it for things that should stand out.
+// The tile hues. Nitro is a loud pink, so keep it for things that should stand out. Slate is a grey for Settings.
 enum class Tile {
     Blue = 0,
     Emerald,
@@ -83,6 +83,8 @@ enum class Tile {
     Purple,
     Teal,
     Nitro,
+    Slate,
+    Orange,
     _Count
 };
 

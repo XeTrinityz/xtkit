@@ -1,8 +1,11 @@
 #include "xt/novus/look.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 #include "xt/core/log.h"
 #include "xt/features/browser.h"
@@ -14,6 +17,7 @@ namespace xt::novus::look
         constexpr std::pair<std::string_view, Tile> Tones[] = {
             {"blue", Tile::Blue}, {"emerald", Tile::Emerald}, {"amber", Tile::Amber}, {"rose", Tile::Rose},
             {"cyan", Tile::Cyan}, {"purple", Tile::Purple}, {"teal", Tile::Teal}, {"nitro", Tile::Nitro},
+            {"slate", Tile::Slate}, {"orange", Tile::Orange},
         };
 
         bool KnownTone(std::string_view name, Tile& tone)
@@ -25,6 +29,44 @@ namespace xt::novus::look
                     return true;
                 }
             return false;
+        }
+
+        // No teal, which looks too much like emerald and cyan side by side.
+        constexpr Tile PageTones[] = {Tile::Blue, Tile::Amber, Tile::Cyan, Tile::Emerald, Tile::Rose, Tile::Purple, Tile::Orange,
+            Tile::Nitro};
+
+        const catalog::Section* FirstCard(const catalog::Page& page)
+        {
+            for (const auto& tab : page.tabs)
+                if (!tab.sections.empty())
+                    return &tab.sections.front();
+            return nullptr;
+        }
+
+        std::vector<Tile> TonesOfPages()
+        {
+            const auto& pages = catalog::Pages();
+            std::vector<Tile> tones(pages.size(), Tile::_Count);
+            std::array<int, static_cast<size_t>(Tile::_Count)> used{};
+            const auto give = [&](size_t page, Tile tone) {
+                tones[page] = tone;
+                ++used[static_cast<size_t>(tone)];
+            };
+            for (size_t i = 0; i < pages.size(); ++i)
+            {
+                if (pages[i].name == "Settings")
+                    give(i, Tile::Slate);
+                else if (const auto card = FirstCard(pages[i]))
+                {
+                    const Tile tone = ToneOf(*card);
+                    if (std::ranges::find(PageTones, tone) != std::end(PageTones) && !used[static_cast<size_t>(tone)])
+                        give(i, tone);
+                }
+            }
+            for (size_t i = 0; i < pages.size(); ++i)
+                if (tones[i] == Tile::_Count)
+                    give(i, *std::ranges::min_element(PageTones, {}, [&](Tile tone) { return used[static_cast<size_t>(tone)]; }));
+            return tones;
         }
     }
 
@@ -67,7 +109,19 @@ namespace xt::novus::look
         uint32_t hash = 2166136261u;
         for (const char c : name)
             hash = (hash ^ static_cast<uint8_t>(c)) * 16777619u;
-        return static_cast<Tile>(hash % (static_cast<uint32_t>(Tile::_Count) - 1));
+        return static_cast<Tile>(hash % static_cast<uint32_t>(Tile::Nitro));
+    }
+
+    Tile ToneOf(const catalog::Page& page)
+    {
+        const auto& pages = catalog::Pages();
+        static std::vector<Tile> tones;
+        if (tones.size() != pages.size())
+            tones = TonesOfPages();
+        for (size_t i = 0; i < pages.size(); ++i)
+            if (&pages[i] == &page)
+                return tones[i];
+        return Tile::Blue;
     }
 
     void CheckNames()

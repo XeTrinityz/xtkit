@@ -18,6 +18,9 @@ namespace xt::novus::look
     Tile ToneOf(const catalog::Section& section);
     // The hue `tone` names, or one picked from `name` that stays put.
     Tile ToneNamed(std::string_view tone, std::string_view name);
+    // The hue of a page's tile. It's the first card's unless another page has that one, so no two look the same until
+    // the hues run out.
+    Tile ToneOf(const catalog::Page& page);
     // Once at start. Logs every icon or hue name in the catalog that the kit doesn't know.
     void CheckNames();
 
