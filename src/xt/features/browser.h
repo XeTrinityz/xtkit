@@ -7,6 +7,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -172,7 +173,9 @@ namespace xt
         void Finish();
 
         const std::vector<browse::Entry>& Entries() const;
-        // Indexes into Entries that pass the search and category, in sort order.
+        // Indexes into Entries that pass the search and category, in sort order. While the list is on screen an entry keeps
+        // its place when its values change, so nothing moves under the player. It sorts again when the player changes the
+        // sort or a filter, or comes back to the list.
         const std::vector<int>& Shown();
         // A column's value as the menu shows it, through the column's text when it has one. Render thread.
         std::string Format(int column, float value) const;
@@ -290,6 +293,10 @@ namespace xt
         // The main action's, then the second's.
         std::array<Aside, 2> asides;
         bool dirty = true;
+        // The values each entry was sorted by, by key.
+        std::unordered_map<uint64_t, std::array<float, 4>> sortedBy;
+        // When a new list from the mod stops sorting again, in steady clock milliseconds.
+        int64_t sortUntil = 0;
         // What the filter was made from, so it only runs again when one of them moves.
         int lastSort = -1;
         std::string lastQuery;

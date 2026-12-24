@@ -25,6 +25,9 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - Select mode in the item browser. The Select switch, or Ctrl or Shift and a click, picks several entries and the action
   runs for all of them. Select All takes what the filters show. On a controller it's Select Several under More. An action
   opts in with `Action::many`, so nothing changes for a mod until it does.
+- An entry in the item browser keeps its place while the list is open, even when what it's sorted by changes. A teleport
+  list sorted by distance used to move the place you went to away from under you. It sorts again when the player changes
+  the sort or a filter, or comes back to the list.
 - `dev/update.py` moves every mod to the kit in one go and shows which pages look different.
 - `dev/pack.py` also ships the licences in a mod's `assets/licenses`. `folder` can be left out of `dev/mod.toml` when the
   zip unpacks next to the game's exe.

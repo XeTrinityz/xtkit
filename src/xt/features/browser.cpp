@@ -29,6 +29,17 @@ namespace xt
                 return {};
             return text.substr(first, text.find_last_not_of(' ') - first + 1);
         }
+
+        int64_t Now()
+        {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+
+        // Off the screen for this long, the list sorts again when it's back. A game that stops to load draws nothing for
+        // a moment, and that mustn't count.
+        constexpr int64_t AwayMs = 3000;
+        // What the mod sets this soon after that is what the list should have been sorted by.
+        constexpr int64_t FreshMs = 2000;
     }
 
     std::vector<browse::AboutLine> browse::LinesOf(const std::string& about)
@@ -76,6 +87,11 @@ namespace xt
             return;
         const uint64_t key = SelectedEntry() ? SelectedEntry()->key : 0;
         entries = std::move(*taken);
+        if (!entries.empty() && Now() < sortUntil)
+        {
+            sortedBy.clear();
+            sortUntil = 0;
+        }
         folded.clear();
         folded.reserve(entries.size());
         counts.assign(categories.size(), 0);
@@ -251,6 +267,8 @@ namespace xt
         const int state = State();
         if (!dirty && sortIndex == lastSort && wanted == lastQuery && category == lastCategory && state == lastState)
             return;
+        if (sortIndex != lastSort || wanted != lastQuery || category != lastCategory || state != lastState)
+            sortedBy.clear();
         dirty = false;
         lastSort = sortIndex;
         lastQuery = wanted;
@@ -269,6 +287,8 @@ namespace xt
                 continue;
             shown.push_back(i);
         }
+        for (const int i : shown)
+            sortedBy.try_emplace(entries[static_cast<size_t>(i)].key, entries[static_cast<size_t>(i)].values);
         const int by = SortBy();
         const bool down = Descending();
         const bool sections = Grouped();
@@ -280,8 +300,8 @@ namespace xt
             const auto& right = entries[static_cast<size_t>(b)];
             if (by > 0 && by <= static_cast<int>(left.values.size()))
             {
-                const float x = left.values[static_cast<size_t>(by - 1)];
-                const float y = right.values[static_cast<size_t>(by - 1)];
+                const float x = sortedBy.at(left.key)[static_cast<size_t>(by - 1)];
+                const float y = sortedBy.at(right.key)[static_cast<size_t>(by - 1)];
                 if (x != y)
                     return down ? x > y : x < y;
             }
@@ -290,17 +310,16 @@ namespace xt
         });
     }
 
-    namespace
-    {
-        int64_t Now()
-        {
-            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        }
-    }
-
     const std::vector<int>& Browser::Shown()
     {
-        listedAt = Now();
+        const int64_t now = Now();
+        if (now - listedAt > AwayMs)
+        {
+            sortedBy.clear();
+            sortUntil = now + FreshMs;
+            dirty = true;
+        }
+        listedAt = now;
         Refilter();
         const auto* entry = SelectedEntry();
         selectedKey = entry ? entry->key : 0;
