@@ -20,6 +20,7 @@ Needs pefile (pip install pefile) for the runtime check.
 import argparse
 import hashlib
 import io
+import json
 import re
 import shutil
 import sys
@@ -30,10 +31,12 @@ from pathlib import Path
 from mod import Mod
 
 # The loader build the mods were tested with. Its dinput8.dll is what ships.
-LOADER_ZIP = "https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/download/v10.1.3/Ultimate-ASI-Loader-NoPDB_x64.zip"
-LOADER_ZIP_SHA = "97b80af427e39ddcebeafdbc476493ffd64b07217be74d165eb85cb524ba11f1"
-LOADER_DLL_SHA = "500ef6a6faac49b79ffd116045720452adc8a40e4ee641a25e7cd1b4d1f07269"
-LOADER_LICENSE = "https://raw.githubusercontent.com/ThirteenAG/Ultimate-ASI-Loader/v10.1.3/license"
+LOADER_VERSION = "v10.1.4"
+LOADER_ZIP = f"https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases/download/{LOADER_VERSION}/Ultimate-ASI-Loader-NoPDB_x64.zip"
+LOADER_ZIP_SHA = "d16e0fccf13b92c07baf41ef5b3394a085a03027f07186a1fc44085c574ca461"
+LOADER_DLL_SHA = "badc560e509eb3dc416b9c0aa9d17541ab297fb38d2fdfae52d9699d8c8aed1b"
+LOADER_LICENSE = f"https://raw.githubusercontent.com/ThirteenAG/Ultimate-ASI-Loader/{LOADER_VERSION}/license"
+LOADER_LATEST = "https://api.github.com/repos/ThirteenAG/Ultimate-ASI-Loader/releases/latest"
 LOADER_LICENSE_SHA = "ceca73c504e39084b0b80d2a437aea9988313d1915418d3c629c3e4a8313f5a1"
 
 # What only a dev build has in it: the line the pipe logs, and its name.
@@ -112,6 +115,18 @@ def loader(cache):
     return dll
 
 
+def newer_loader():
+    """Says when a newer loader is out. It's never packed on its own, since players would get a DLL no mod was run with."""
+    try:
+        with urllib.request.urlopen(LOADER_LATEST, timeout=10) as response:
+            latest = json.load(response)["tag_name"]
+    except (OSError, ValueError, KeyError):
+        print("Couldn't check for a newer ASI loader.")
+        return
+    if latest != LOADER_VERSION:
+        print(f"ASI loader {latest} is out. This packed {LOADER_VERSION}. Try it in a game, then change it in dev/pack.py.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", nargs="?", default=".", help="the mod's folder")
@@ -148,7 +163,8 @@ def main():
         sys.exit("The release build has no licences from vcpkg. Run dev/build.ps1 -Preset release first.")
 
     # Fetched before the zip is opened, so a failed download leaves no half-made zip behind.
-    cache = mod.root / "build" / "ual"
+    # The loader's files have the same names in every version, so each version has its own folder.
+    cache = mod.root / "build" / "ual" / LOADER_VERSION
     loader_dll = loader(cache)
     loader_licence = fetch(cache, LOADER_LICENSE, LOADER_LICENSE_SHA)
     out = args.out / mod.zip.name if args.out else mod.zip
@@ -173,6 +189,7 @@ def main():
     with zipfile.ZipFile(out) as archive:
         for name in archive.namelist():
             print(f"  {name}")
+    newer_loader()
 
 
 if __name__ == "__main__":
