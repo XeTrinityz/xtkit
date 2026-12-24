@@ -18,6 +18,7 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - `dev/pack.py` also ships the licences in a mod's `assets/licenses`. `folder` can be left out of `dev/mod.toml` when the
   zip unpacks next to the game's exe.
 - `dev/shoot.py` takes `"every": true` for all pages in both layouts.
+- The pictures `dev/shoot.py` makes show Middle Mouse for looking around, like the menu does after the welcome.
 - A sort runs through the whole item browser. It only sorted inside each section before. A list with sections has a By
   section order, which it starts in, and a third press on a column's name goes back to it.
 - The names over an item browser are its only sort with keyboard and mouse. The grid has them too, and so does a list with
@@ -28,6 +29,7 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
   it. Pressing fast never leaves the page. It ran straight on into the next page before.
 - Letters no longer go missing after the menu's size or layout changes. A page's name could show with gaps in it.
 - All the icons are redrawn with more detail, and both layouts have a cleaner look.
+- New icons called ring, amulet, helmet, mask, monolith, chest, door, prism, shard, relic, dna, scroll, ghost and wings.
 - A row says which section it's from while the list is sorted another way.
 - The menu takes about a third of the time it did to draw with keyboard and mouse, and about two thirds with a
   controller. An icon, the menu's background and a marker that stands still are worked out once and kept for as long as

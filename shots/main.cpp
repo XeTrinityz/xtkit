@@ -23,6 +23,7 @@
 #include "xt/features/browser.h"
 #include "xt/features/catalog.h"
 #include "xt/features/settings.h"
+#include "xt/input/wndproc.h"
 #include "xt/mod.h"
 #include "xt/novus/look.h"
 #include "xt/novus/pad.h"
@@ -318,6 +319,8 @@ namespace
         const std::string own = plan.value("settings", "");
         Settings(own.empty() ? fs::path() : beside / Path(own));
         xt::catalog::Find("settings.menu.welcomed")->Load(xt::Stored{true});
+        // What the welcome picks for a player who leaves it alone.
+        xt::input::SetCursorKey("MOUSE3");
         xt::novus::look::CheckNames();
         if (const std::string data = plan.value("data", ""); !data.empty())
             Fill(Load(beside / Path(data)));
