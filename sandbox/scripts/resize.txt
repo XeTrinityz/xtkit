@@ -1,0 +1,23 @@
+# The menu keeps drawing through window size changes, open and closed.
+--welcomed --layout auto --pad none
+
+wait 300
+key F1
+wait 400
+resize 1920 1080
+wait 400
+shot big
+resize 960 540
+wait 400
+shot small
+expect menu open
+key F1
+wait 300
+resize 1280 720
+wait 300
+key F1
+wait 400
+expect menu open
+shot normal
+expect nolog lost its device
+expect nolog gave up

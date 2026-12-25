@@ -1,0 +1,38 @@
+# The first open on a pad: the welcome with its choices, Done marks it seen, and it doesn't come back.
+--layout auto --pad fake --prompts auto
+
+wait 300
+pad LS RS
+wait 600
+expect menu open
+expect layout controller
+expect value settings.menu.welcomed Off
+shot welcome
+pad DOWN
+pad RIGHT
+wait 200
+expect value settings.menu.prompts Xbox
+pad RIGHT
+wait 200
+expect value settings.menu.prompts PlayStation
+shot playstation
+pad LEFT
+pad LEFT
+pad DOWN
+pad RIGHT
+wait 200
+expect value settings.menu.side Right
+shot right
+pad LEFT
+pad DOWN
+pad A
+wait 400
+expect value settings.menu.welcomed On
+shot home
+pad LS RS
+wait 400
+expect menu closed
+pad LS RS
+wait 500
+expect menu open
+shot again

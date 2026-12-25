@@ -1,0 +1,55 @@
+# Keyboard and mouse layout: clicks reach the menu and not the game, the cursor key flips to looking around.
+--welcomed --layout auto --pad none
+
+wait 300
+key F1
+wait 400
+expect menu open
+expect pointer on
+expect cursor shown
+forget
+at 0.469 0.52
+click
+wait 300
+shot clicked
+expect game noclick
+expect game nomouse
+
+at 0.4 0.6
+wheel -3
+wait 300
+shot scrolled
+
+key F2
+wait 300
+expect pointer off
+forget
+move 200 0
+wait 200
+expect game mouse
+shot looking
+key F2
+wait 300
+expect pointer on
+expect cursor shown
+
+forget
+at 0.82 0.205
+click
+wait 200
+type god
+wait 300
+shot typed
+expect game nokey G
+expect game notext
+key ESC
+wait 200
+key F1
+wait 400
+expect menu closed
+forget
+move 100 0
+click
+wait 200
+expect game mouse
+expect game click

@@ -1,0 +1,26 @@
+# The item browser with PlayStation prompts.
+--welcomed --layout controller --pad fake-nested --prompts playstation
+
+wait 300
+pad LS RS
+wait 400
+pad DOWN
+pad DOWN
+pad A
+wait 200
+pad RB
+pad RB
+wait 500
+shot grid
+pad RIGHT
+pad DOWN
+wait 300
+shot moved
+pad X
+wait 300
+shot more
+pad B
+pad B
+pad B
+wait 400
+expect menu closed

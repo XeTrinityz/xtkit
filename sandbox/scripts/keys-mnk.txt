@@ -1,0 +1,109 @@
+# Arrow keys move the focus ring in the keyboard and mouse layout, and only those keys are kept from the game.
+--welcomed --layout keyboard --pad none
+
+wait 300
+forget
+key UP
+key DOWN
+key LEFT
+key RIGHT
+key ENTER
+key BACKSPACE
+key PGUP
+key PGDN
+wait 200
+expect game key UP
+expect game key DOWN
+expect game key LEFT
+expect game key RIGHT
+expect game key ENTER
+expect game key BACKSPACE
+expect game key PGUP
+expect game key PGDN
+
+key F1
+wait 500
+expect menu open
+expect layout keyboard
+forget
+key DOWN
+wait 200
+shot ring
+key ENTER
+wait 200
+expect value player.basics.god On
+key LEFT
+wait 200
+expect value player.basics.god Off
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+wait 200
+key RIGHT
+wait 200
+expect value player.basics.speed 110%
+shot slider
+
+key W
+key A
+key S
+key D
+key SPACE
+key ESC
+wait 200
+expect game key W
+expect game key A
+expect game key S
+expect game key D
+expect game nokey SPACE
+expect game key ESC
+expect game nokey DOWN
+expect game nokey LEFT
+expect game nokey RIGHT
+expect game nokey ENTER
+expect menu open
+
+key PGDN
+wait 300
+key RIGHT
+wait 200
+expect value player.more.difficulty Hard
+key DOWN
+wait 200
+key ENTER
+wait 300
+shot dropdown
+key DOWN
+key DOWN
+key DOWN
+wait 200
+key ENTER
+wait 300
+expect value player.more.many Option 4
+key BACKSPACE
+wait 200
+expect menu open
+
+key F2
+wait 300
+expect pointer off
+forget
+key DOWN
+wait 200
+expect game key DOWN
+expect value player.more.many Option 4
+expect value player.more.difficulty Hard
+key F2
+wait 300
+expect pointer on
+
+key F1
+wait 400
+expect menu closed
+forget
+key UP
+key ENTER
+wait 200
+expect game key UP
+expect game key ENTER

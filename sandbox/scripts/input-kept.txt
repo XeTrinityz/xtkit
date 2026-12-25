@@ -1,0 +1,61 @@
+# Nothing the menu has reaches the game, and nothing sticks when the menu opens or closes under a held key or button.
+# The offline input scene checks the same with made-up input. This one has Windows send it.
+--welcomed --layout keyboard --pad none
+
+wait 300
+key F1
+wait 400
+expect menu open
+expect pointer on
+at 0.5 0.98
+wait 100
+forget
+click
+click right
+click middle
+key MOUSE4
+key MOUSE5
+wheel -2
+key UP
+key DOWN
+wait 200
+expect game nothing
+
+# Let go after the menu closed.
+down MOUSE1
+key F1
+wait 400
+expect menu closed
+up MOUSE1
+wait 200
+expect game noclick
+expect game free
+
+# Held by the game as the menu opens.
+forget
+down MOUSE2
+down W
+wait 100
+expect game holds MOUSE2
+expect game holds W
+key F1
+wait 400
+expect menu open
+up MOUSE2
+up W
+wait 200
+expect game free
+key F1
+wait 400
+expect menu closed
+expect game free
+
+# Held all the way through.
+down MOUSE1
+key F1
+wait 400
+key F1
+wait 400
+up MOUSE1
+wait 200
+expect game free

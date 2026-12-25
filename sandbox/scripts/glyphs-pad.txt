@@ -1,0 +1,31 @@
+# The glyph gallery on a pad: the grid, a group on the bumpers, a search, and copying a name.
+--welcomed --layout controller --pad fake --prompts xbox
+
+wait 300
+pad LS RS
+wait 400
+pad DOWN
+pad DOWN
+pad DOWN
+pad A
+wait 500
+shot all
+pad RB
+pad RB
+pad RB
+pad RB
+pad RB
+wait 300
+shot game
+pad UP
+pad A
+wait 300
+type map
+key ENTER
+wait 300
+pad DOWN
+wait 200
+shot search
+pad A
+wait 300
+expect log sandbox: glyph map

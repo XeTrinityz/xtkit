@@ -1,0 +1,49 @@
+# The item browser with keyboard and mouse: the grid and the list, the search, picking an entry, Enter to spawn, and
+# sorting by a column's name.
+--welcomed --layout keyboard --pad none
+
+wait 300
+key F1
+wait 500
+at 0.075 0.556
+click
+wait 300
+at 0.39 0.228
+click
+wait 1500
+# The list is the view a browser starts in, so the grid is picked first.
+at 0.616 0.228
+click
+wait 300
+expect value items.spawn.view Grid
+shot grid
+
+at 0.816 0.228
+click
+wait 200
+type rusty pistol
+wait 500
+expect value items.spawn.search rusty pistol
+shot searched
+at 0.25 0.51
+click
+wait 400
+shot detail
+key ENTER
+wait 400
+expect log sandbox: spawn Rusty Pistol x1
+
+at 0.657 0.228
+click
+wait 300
+expect value items.spawn.view List
+shot list
+
+at 0.56 0.412
+click
+wait 200
+expect value items.spawn.sort Weight low to high
+click
+wait 200
+expect value items.spawn.sort Weight high to low
+shot sorted

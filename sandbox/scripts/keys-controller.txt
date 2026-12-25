@@ -1,0 +1,15 @@
+# Arrow keys in the controller layout, picked by hand.
+--welcomed --layout controller --pad none
+
+wait 300
+key F1
+wait 400
+expect menu open
+expect layout controller
+shot start
+key DOWN
+wait 300
+shot one
+key DOWN
+wait 300
+shot two
