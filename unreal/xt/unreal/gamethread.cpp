@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 
+#include "xt/unreal/camera.h"
 #include "xt/unreal/engine.h"
 #include "xt/core/hooks.h"
 #include "xt/core/log.h"
@@ -89,6 +90,7 @@ namespace xt::unreal::gamethread
             if (depth == 0)
             {
                 depth = 1;
+                camera::Catch();
                 xt::ticker::Tick();
                 depth = 0;
             }

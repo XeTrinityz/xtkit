@@ -140,6 +140,27 @@ namespace xt::unreal::engine
             const auto cut = fullName.find_last_of(". :");
             return cut == std::string_view::npos ? fullName : fullName.substr(cut + 1);
         }
+
+        // Some games reserve their first objects' slots up front, so the count is there before the objects are.
+        bool Filled()
+        {
+            const auto item = ItemAt(999);
+            return item && item->Object && NamesReady();
+        }
+
+        // The slot of the first object that has one. An object still being made has a shorter method table.
+        bool FindProcessEvent()
+        {
+            for (int32_t i = 0; i < objects->NumElements && !processEvent; ++i)
+                if (const auto object = Live(ItemAt(i)) ? ItemAt(i)->Object : nullptr)
+                {
+                    const auto address = reinterpret_cast<uintptr_t>(ue::VTableOf(object)[off::ProcessEventIndex]);
+                    if (!scan::InText(address))
+                        break;
+                    processEvent = reinterpret_cast<ProcessEventFn>(address);
+                }
+            return processEvent;
+        }
     }
 
     bool Init(std::stop_token stop)
@@ -159,27 +180,20 @@ namespace xt::unreal::engine
 
         using namespace std::chrono;
         const auto deadline = steady_clock::now() + 60s;
-        while (objects->NumElements < 1000 || !NamesReady())
+        while (!Filled() || !FindProcessEvent())
         {
             if (stop.stop_requested())
                 return false;
             if (steady_clock::now() > deadline)
             {
+                if (Filled())
+                    break;
                 log::Error("engine never filled its object array, {} objects", objects->NumElements);
                 return false;
             }
             std::this_thread::sleep_for(100ms);
         }
 
-        for (int32_t i = 0; i < ObjectCount() && !processEvent; ++i)
-            if (const auto object = ObjectAt(i))
-            {
-                const auto address = reinterpret_cast<uintptr_t>(ue::VTableOf(object)[off::ProcessEventIndex]);
-                if (scan::InText(address))
-                    processEvent = reinterpret_cast<ProcessEventFn>(address);
-                else
-                    break;
-            }
         if (processEvent)
             log::Info("ProcessEvent at +{:#x}", reinterpret_cast<uintptr_t>(processEvent) - scan::ImageBase());
         else

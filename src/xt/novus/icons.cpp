@@ -1336,11 +1336,16 @@ void Body(Icon icon, const Pen& p) {
         }
 
         case Icon::Pistol:
-            p.Shape({{2.5f, 5.f, 1.f}, {21.5f, 5.f, 0.8f}, {21.5f, 10.f, 0.8f}, {11.75f, 10.f, 0.8f}, {9.75f, 19.75f, 1.25f}, {3.75f, 19.75f, 1.25f},
-                     {5.75f, 11.f, 1.f}, {2.5f, 9.5f, 0.6f}});
-            p.Path({{10.83f, 14.5f}, {15.75f, 14.5f, 1.75f}, {15.75f, 10.f}}, End(join, {-2.f, 9.75f}), join);
-            if (p.Fine())
-                for (const float x : {5.75f, 8.f}) p.Thin().Line(x, 7.f, x, 8.f);
+            // Filled, so it sits with the long guns.
+            if (p.Fine(20.f)) {
+                p.Block(2.f, 4.5f, 20.f, 4.f, 0.6f);
+                p.Solid({{3.f, 9.5f}, {20.f, 9.5f}, {20.f, 11.75f, 0.5f}, {11.5f, 11.75f}, {9.75f, 20.5f, 1.f}, {3.5f, 20.5f, 1.f},
+                     {5.25f, 12.25f}, {3.f, 10.75f}});
+            } else {
+                p.Solid({{2.f, 4.5f, 0.6f}, {22.f, 4.5f, 0.6f}, {22.f, 11.f, 0.6f}, {11.65f, 11.f}, {9.75f, 20.5f, 1.f}, {3.5f, 20.5f, 1.f},
+                     {5.25f, 12.25f}, {2.f, 10.5f, 0.6f}});
+            }
+            p.Path({{9.85f, 16.f}, {16.f, 16.f, 1.75f}, {16.f, 11.75f}}, End(join, {-1.75f, 8.75f}), cut);
             break;
 
         case Icon::Silencer:
@@ -1358,37 +1363,30 @@ void Body(Icon icon, const Pen& p) {
 
         case Icon::Rifle:
             // Filled like the crossed swords, since an outline this thin closes up at rail size.
-            p.Solid({{1.f, 9.f, 0.6f}, {6.75f, 7.75f}, {17.f, 7.75f, 0.4f}, {17.f, 12.25f, 0.4f}, {14.25f, 12.25f}, {16.f, 18.5f, 0.6f},
-                     {12.75f, 19.5f, 0.6f}, {11.f, 12.25f}, {9.5f, 12.25f}, {8.f, 17.75f, 0.6f}, {5.f, 17.75f, 0.6f}, {6.5f, 12.25f},
-                     {1.f, 15.f, 0.6f}});
-            p.Line(17.f, 9.75f, 22.25f, 9.75f, cut, round);
-            p.Line(20.25f, 7.25f, 20.25f, 9.75f, round, join);
-            p.Line(8.75f, 4.75f, 14.f, 4.75f);
-            p.Line(11.5f, 4.75f, 11.5f, 7.75f, join, cut);
+            p.Solid({{0.75f, 9.f, 0.6f}, {6.5f, 8.25f}, {8.25f, 8.25f}, {8.25f, 5.f, 0.6f}, {13.f, 5.f, 0.6f}, {13.f, 8.25f},
+                     {18.f, 8.25f, 0.4f}, {18.f, 12.5f, 0.4f}, {14.5f, 12.5f},
+                     {16.5f, 19.f, 0.6f}, {13.f, 20.f, 0.6f}, {11.f, 12.5f}, {9.75f, 12.5f}, {8.25f, 18.f, 0.6f}, {5.f, 18.f, 0.6f},
+                     {6.5f, 12.5f}, {0.75f, 15.25f, 0.6f}});
+            p.Line(18.f, 10.25f, 23.f, 10.25f, cut, round);
+            p.Line(20.75f, 7.5f, 20.75f, 10.25f, round, join);
             break;
 
         case Icon::Magazine: {
-            // A round on top of a curved box with ribs across it.
-            p.Move(6.f, 1.25f);
+            // A round on top of a curved box.
+            p.Move(5.5f, 1.25f);
             p.To(12.f, 1.25f);
-            p.Curve(14.25f, 1.25f, 16.f, 2.f, 17.f, 3.f);
-            p.Curve(16.f, 4.f, 14.25f, 4.75f, 12.f, 4.75f);
-            p.To(6.f, 4.75f);
+            p.Curve(14.25f, 1.25f, 16.5f, 2.f, 17.5f, 3.25f);
+            p.Curve(16.5f, 4.5f, 14.25f, 5.25f, 12.f, 5.25f);
+            p.To(5.5f, 5.25f);
             p.Fill();
             const auto piece = [&](float from, float to, float wider) {
                 p.dl->PathClear();
-                p.ArcTo(37.f, 6.25f, 31.f + wider, 0.5f - from, 0.5f - to);
-                p.ArcTo(37.f, 6.25f, 22.f - wider, 0.5f - to, 0.5f - from);
+                p.ArcTo(37.f, 6.5f, 32.f + wider, 0.5f - from, 0.5f - to);
+                p.ArcTo(37.f, 6.5f, 22.f - wider, 0.5f - to, 0.5f - from);
                 p.Fill();
             };
-            if (p.Fine(17.f)) {
-                piece(0.f, 0.019f, 0.f);
-                piece(0.0255f, 0.0445f, 0.f);
-                piece(0.051f, 0.07f, 0.f);
-            } else {
-                piece(0.f, 0.069f, 0.f);
-            }
-            piece(0.0765f, 0.09f, 0.75f);
+            piece(0.f, 0.069f, 0.f);
+            piece(0.0755f, 0.09f, 0.6f);
             break;
         }
 
@@ -1881,6 +1879,248 @@ void Body(Icon icon, const Pen& p) {
             p.Dot(9.5f, 14.5f, 1.75f);
             break;
 
+        case Icon::Smg:
+            p.Solid({{6.f, 6.5f, 0.6f}, {18.5f, 6.5f, 0.6f}, {18.5f, 11.5f, 0.6f}, {16.5f, 11.5f}, {17.5f, 21.75f, 0.6f},
+                     {13.75f, 21.75f, 0.6f}, {12.75f, 11.5f},
+                     {10.75f, 11.5f}, {9.5f, 17.75f, 0.8f}, {5.75f, 17.75f, 0.8f}, {7.25f, 11.5f}, {6.f, 11.5f, 0.6f}});
+            p.Line(18.5f, 9.f, 21.75f, 9.f, cut, round);
+            p.Line(17.f, 4.f, 17.f, 6.5f, round, cut);
+            p.Path({{6.f, 7.75f}, {2.f, 7.75f, 0.8f}, {2.f, 14.f}}, cut, round);
+            break;
+
+        case Icon::Shotgun:
+            p.Solid({{0.75f, 11.25f, 0.6f}, {5.75f, 7.5f}, {11.f, 7.5f, 0.4f}, {11.f, 13.f, 0.4f}, {7.f, 13.f}, {5.25f, 14.25f},
+                     {0.75f, 17.5f, 0.6f}});
+            p.Line(11.f, 8.5f, 23.25f, 8.5f, cut, cut);
+            p.Block(12.25f, 10.75f, 6.5f, 4.25f, 0.8f);
+            p.Line(18.75f, 11.75f, 21.75f, 11.75f, cut, cut);
+            break;
+
+        case Icon::Sniper:
+            p.Solid({{0.5f, 12.f, 0.6f}, {5.f, 10.25f}, {14.f, 10.25f, 0.4f}, {14.f, 13.5f, 0.4f}, {9.f, 13.5f}, {6.5f, 15.f}, {0.75f, 18.f, 0.6f}});
+            p.Line(14.f, 11.5f, 21.f, 11.5f, cut, cut);
+            p.Block(21.f, 9.75f, 2.5f, 3.5f, 0.5f);
+            p.Solid({{3.5f, 4.5f, 0.5f}, {5.75f, 5.f}, {11.f, 5.f}, {13.f, 4.f, 0.5f}, {15.f, 4.f, 0.5f}, {15.f, 8.5f, 0.5f},
+                     {13.f, 8.5f, 0.5f}, {11.f, 7.5f}, {10.f, 7.5f}, {10.f, 10.25f},
+                     {7.5f, 10.25f}, {7.5f, 7.5f}, {5.75f, 7.5f}, {3.5f, 8.f, 0.5f}});
+            p.Solid({{16.25f, 12.5f}, {18.75f, 12.5f}, {21.5f, 19.75f, 0.6f}, {19.25f, 19.75f, 0.6f}, {17.5f, 15.f}, {15.75f, 19.75f, 0.6f},
+                     {13.5f, 19.75f, 0.6f}});
+            break;
+
+        case Icon::Launcher:
+            // The drum stands out above and below the barrel.
+            p.Solid({{0.5f, 9.f, 0.6f}, {4.f, 7.f}, {7.f, 7.f}, {7.f, 8.f}, {15.75f, 8.f}, {15.75f, 7.f}, {20.75f, 7.f}, {20.75f, 5.75f, 0.5f},
+                     {23.5f, 5.75f, 0.5f}, {23.5f, 13.25f, 0.5f}, {20.75f, 13.25f, 0.5f}, {20.75f, 12.f}, {15.75f, 12.f},
+                     {15.75f, 11.f}, {7.f, 11.f}, {7.f, 15.f}, {7.75f, 17.25f},
+                     {6.75f, 22.f, 0.8f}, {3.f, 22.f, 0.8f}, {4.25f, 13.f}, {0.5f, 15.25f, 0.6f}});
+            p.Block(8.f, 2.5f, 6.75f, 4.5f, 1.f);
+            p.Block(8.f, 12.f, 6.75f, 4.5f, 1.f);
+            p.Line(18.25f, 12.f, 18.25f, 18.25f, cut, round);
+            break;
+
+        case Icon::Revolver: {
+            const bool fine = p.Fine();
+            p.Move(2.25f, 3.f);
+            p.To(4.25f, 2.75f);
+            p.To(5.75f, 4.5f);
+            p.To(22.75f, 4.5f);
+            p.To(22.75f, 7.75f);
+            p.To(19.5f, 7.75f);
+            p.To(19.5f, 10.f);
+            p.To(15.75f, 10.f);
+            if (fine) {
+                p.To(15.75f, 6.25f);
+                p.To(8.f, 6.25f);
+            } else {
+                p.To(15.f, 10.f);
+                p.To(15.f, 12.75f);
+            }
+            p.To(8.f, 12.75f);
+            p.Curve(7.f, 15.5f, 7.5f, 18.f, 8.75f, 21.f);
+            p.To(3.f, 21.f);
+            p.Curve(1.5f, 17.f, 2.f, 13.f, 4.f, 10.f);
+            p.To(4.f, 6.f);
+            p.Fill();
+            if (fine) p.Block(9.f, 7.25f, 5.75f, 5.5f, 0.8f);
+            p.Path({{7.6f, 17.f}, {12.5f, 17.f, 1.75f}, {12.5f, 12.75f}}, cut, cut);
+            break;
+        }
+
+        case Icon::Taser:
+            if (p.Fine()) {
+                p.Solid({{1.f, 4.f, 1.f}, {10.75f, 4.f}, {10.75f, 11.5f}, {9.25f, 11.5f}, {8.25f, 20.5f, 1.f}, {2.25f, 20.5f, 1.f},
+                     {3.25f, 11.5f}, {1.f, 10.5f, 0.8f}});
+                p.Block(11.75f, 4.f, 3.f, 7.5f, 0.6f);
+            } else {
+                p.Solid({{1.f, 4.f, 1.f}, {14.75f, 4.f, 0.6f}, {14.75f, 11.5f, 0.6f}, {9.25f, 11.5f}, {8.25f, 20.5f, 1.f}, {2.25f, 20.5f, 1.f},
+                     {3.25f, 11.5f}, {1.f, 10.5f, 0.8f}});
+            }
+            p.Path({{7.8f, 15.75f}, {13.f, 15.75f, 1.5f}, {13.f, 11.5f}}, End(join, {-1.f, 9.f}), cut);
+            Zap(p, 19.75f, 7.75f, 0.55f);
+            break;
+
+        case Icon::Grenade: {
+            // Lumps with grooves between them, cut from an oval.
+            const auto lump = [&](const Pen& half, float from, float to) {
+                half.Move(12.65f, 15.f + from);
+                half.ArcTo(12.f, 15.f, 6.75f, 7.f, std::asin(from / 7.f) / kTurn, std::asin(to / 7.f) / kTurn);
+                half.To(12.65f, 15.f + to);
+                half.To(12.65f, 15.f + from);
+                half.Fill();
+            };
+            for (const Pen& half : {p, p.Flipped()}) {
+                if (p.Fine(20.f)) {
+                    lump(half, -6.965f, -2.9f);
+                    lump(half, -1.75f, 1.75f);
+                    lump(half, 2.9f, 6.965f);
+                } else {
+                    lump(half, -6.965f, -0.65f);
+                    lump(half, 0.65f, 6.965f);
+                }
+            }
+            p.Block(9.25f, 2.f, 5.5f, 4.75f, 0.6f);
+            p.Path({{14.75f, 3.f}, {17.5f, 3.f, 1.5f}, {21.25f, 8.f}, {21.25f, 14.f}}, cut, round);
+            p.Circle(5.f, 4.25f, 2.f);
+            break;
+        }
+
+        case Icon::Flashbang:
+            p.Rect(6.5f, 8.f, 7.5f, 13.5f, 1.25f);
+            p.Block(7.5f, 2.25f, 5.5f, 3.75f, 0.6f);
+            for (const float y : {11.5f, 14.75f, 18.f}) p.Dot(10.25f, y, 1.2f);
+            p.Path({{13.f, 3.25f}, {15.5f, 3.25f, 1.25f}, {18.f, 7.f}, {18.f, 15.f}}, cut, round);
+            p.Circle(4.f, 4.f, 1.75f);
+            break;
+
+        case Icon::Ninebang:
+            p.Rect(3.f, 7.5f, 13.f, 14.f, 1.5f);
+            p.Block(6.25f, 1.75f, 6.5f, 3.75f, 0.6f);
+            if (p.Fine(22.f)) {
+                for (const float y : {11.f, 14.5f, 18.f})
+                    for (const float x : {6.25f, 9.5f, 12.75f}) p.Dot(x, y, 1.15f);
+            } else {
+                for (const float y : {12.17f, 16.83f}) p.Line(3.f, y, 16.f, y, join, join);
+            }
+            p.Path({{12.75f, 2.75f}, {16.5f, 2.75f, 1.25f}, {20.f, 7.f}, {20.f, 15.5f}}, cut, round);
+            break;
+
+        case Icon::Gas:
+            p.Rect(2.f, 11.75f, 8.5f, 9.75f, 1.5f);
+            p.Line(2.f, 16.25f, 10.5f, 16.25f, join, join);
+            p.Block(3.75f, 7.f, 5.f, 3.25f, 0.6f);
+            p.dl->PathClear();
+            p.ArcTo(13.25f, 7.25f, 2.5f, 0.25f, 0.72f);
+            p.ArcTo(16.25f, 4.5f, 3.75f, 0.48f, 0.98f);
+            p.ArcTo(20.25f, 6.75f, 3.f, 0.76f, 1.25f);
+            p.Fill();
+            break;
+
+        case Icon::PepperSpray:
+            p.Rect(3.f, 10.f, 7.5f, 11.75f, 1.5f);
+            p.Line(3.f, 14.5f, 10.5f, 14.5f, join, join);
+            p.Solid({{3.f, 2.f, 0.8f}, {6.f, 2.f, 0.8f}, {7.5f, 4.f}, {11.5f, 4.f, 0.5f}, {11.5f, 7.5f, 0.5f}, {3.f, 7.5f, 0.5f}});
+            p.Line(14.75f, 5.75f, 21.75f, 5.75f);
+            p.Line(14.75f, 2.75f, 20.75f, 1.75f);
+            p.Line(14.75f, 8.75f, 20.75f, 9.75f);
+            break;
+
+        case Icon::BatteringRam:
+            p.Solid({{0.75f, 11.f, 0.8f}, {14.75f, 11.f}, {14.75f, 7.5f, 0.6f}, {18.75f, 7.5f, 0.6f}, {18.75f, 20.f, 0.6f},
+                     {14.75f, 20.f, 0.6f}, {14.75f, 16.5f}, {0.75f, 16.5f, 0.8f}});
+            p.Path({{3.25f, 11.f}, {3.25f, 6.25f, 1.5f}, {10.5f, 6.25f, 1.5f}, {10.5f, 11.f}}, cut, cut);
+            // The hit.
+            p.Line(21.25f, 13.75f, 22.75f, 13.75f);
+            p.Line(20.75f, 7.f, 22.25f, 4.75f);
+            p.Line(20.75f, 20.5f, 22.25f, 22.75f);
+            break;
+
+        case Icon::BallisticShield:
+            // Filled round its window, so it isn't the outlined shield.
+            p.Solid({{4.5f, 5.5f, 0.8f}, {7.75f, 1.f, 0.8f}, {16.25f, 1.f, 0.8f}, {19.5f, 5.5f, 0.8f}, {19.5f, 6.f}, {7.5f, 6.f}, {7.5f, 10.f},
+                     {19.5f, 10.f}, {19.5f, 23.f, 1.f}, {4.5f, 23.f, 1.f}});
+            p.Block(16.5f, 5.85f, 3.f, 4.3f, 0.f);
+            break;
+
+        case Icon::BreachingCharge:
+            p.Block(1.75f, 12.f, 5.f, 9.5f, 0.8f);
+            p.Block(8.f, 12.f, 8.f, 9.5f, 0.f);
+            p.Block(17.25f, 12.f, 5.f, 9.5f, 0.8f);
+            p.Move(12.f, 12.f);
+            p.Curve(12.f, 6.5f, 12.5f, 5.f, 14.25f, 5.f);
+            p.Stroke(cut, round);
+            Sparkle(p, 19.5f, 5.f, 4.f);
+            break;
+
+        case Icon::DoorWedge:
+            p.Path({{9.f, 21.f}, {3.f, 21.f, 1.f}, {3.f, 2.5f, 1.25f}, {15.5f, 2.5f, 1.25f}, {15.5f, 15.75f}}, cut, cut);
+            p.Dot(11.5f, 11.5f, 1.4f);
+            p.Solid({{23.25f, 14.f, 0.5f}, {23.25f, 22.f, 0.5f}, {10.25f, 22.f, 0.2f}});
+            break;
+
+        case Icon::Lockpick: {
+            const Pen t = p.Tilted(-0.125f);
+            t.Block(0.f, 13.f, 8.5f, 4.5f, 1.25f);
+            t.Path({{8.5f, 15.25f}, {23.f, 15.25f, 1.75f}, {24.25f, 11.f}}, cut, round);
+            t.Path({{1.f, 9.f}, {18.5f, 9.f, 0.5f}, {18.5f, 4.75f}});
+            break;
+        }
+
+        case Icon::BodyArmor:
+            p.Move(5.f, 2.5f);
+            p.To(8.75f, 2.5f);
+            p.Curve(8.75f, 7.f, 15.25f, 7.f, 15.25f, 2.5f);
+            p.To(19.f, 2.5f);
+            p.To(19.f, 7.5f);
+            p.To(21.f, 10.5f);
+            p.To(21.f, 21.5f);
+            p.To(3.f, 21.5f);
+            p.To(3.f, 10.5f);
+            p.To(5.f, 7.5f);
+            p.Close();
+            p.Line(3.f, 14.f, 21.f, 14.f, join, join);
+            for (const float x : {9.f, 15.f}) p.Line(x, 14.f, x, 21.5f, join, join);
+            break;
+
+        case Icon::TacticalHelmet:
+            // Cut high over the ear, with a headset under it and a mount for night vision in front.
+            p.Move(1.5f, 15.5f);
+            p.To(1.5f, 11.f);
+            p.ArcTo(10.75f, 11.f, 9.25f, 0.5f, 1.f);
+            p.To(20.f, 13.f);
+            p.To(14.75f, 13.f);
+            p.To(13.25f, 10.5f);
+            p.To(7.5f, 10.5f);
+            p.To(6.f, 15.5f);
+            p.Fill();
+            p.Circle(10.25f, 14.75f, 2.25f);
+            p.Path({{11.25f, 17.f}, {13.5f, 21.5f, 1.f}, {17.75f, 21.5f, 1.f}, {17.75f, 13.f}}, End(join, {1.f, 0.f}), cut);
+            p.Solid({{19.5f, 3.5f, 0.4f}, {23.25f, 5.5f, 0.4f}, {23.25f, 9.5f, 0.4f}, {21.25f, 9.5f, 0.4f}});
+            break;
+
+        case Icon::Knife: {
+            const Pen t = p.Tilted(-0.125f);
+            t.Move(9.f, 9.5f);
+            t.To(20.f, 9.5f);
+            t.To(26.5f, 12.5f);
+            t.Curve(24.5f, 14.f, 22.5f, 14.75f, 20.f, 14.75f);
+            t.To(9.f, 14.75f);
+            t.Fill();
+            t.Line(7.f, 8.f, 7.f, 16.f);
+            t.Block(-3.f, 10.f, 8.f, 4.f, 1.25f);
+            break;
+        }
+
+        case Icon::Ammo:
+            for (const float x : {4.5f, 12.f, 19.5f}) {
+                p.Move(x - 2.5f, 8.5f);
+                p.Curve(x - 2.5f, 5.5f, x - 1.5f, 3.f, x, 2.f);
+                p.Curve(x + 1.5f, 3.f, x + 2.5f, 5.5f, x + 2.5f, 8.5f);
+                p.Fill();
+                p.Block(x - 2.5f, 9.75f, 5.f, 8.75f, 0.f);
+                p.Block(x - 2.5f, 19.75f, 5.f, 2.f, 0.4f);
+            }
+            break;
+
         case Icon::Keyboard:
             p.Rect(2.f, 5.5f, 20.f, 13.f, 2.5f);
             for (const float x : {6.f, 10.f, 14.f, 18.f}) p.Dot(x, 9.75f, 1.1f);
@@ -2096,6 +2336,26 @@ constexpr IconName kNames[] = {
     {"abduct", Icon::Abduct, "Game"},
     {"hologram", Icon::Hologram, "Game"},
     {"turret", Icon::Turret, "Game"},
+    {"smg", Icon::Smg, "Game"},
+    {"shotgun", Icon::Shotgun, "Game"},
+    {"sniper", Icon::Sniper, "Game"},
+    {"launcher", Icon::Launcher, "Game"},
+    {"revolver", Icon::Revolver, "Game"},
+    {"taser", Icon::Taser, "Game"},
+    {"grenade", Icon::Grenade, "Game"},
+    {"flashbang", Icon::Flashbang, "Game"},
+    {"ninebang", Icon::Ninebang, "Game"},
+    {"gas", Icon::Gas, "Game"},
+    {"pepperspray", Icon::PepperSpray, "Game"},
+    {"battering-ram", Icon::BatteringRam, "Game"},
+    {"ballistic-shield", Icon::BallisticShield, "Game"},
+    {"breaching-charge", Icon::BreachingCharge, "Game"},
+    {"door-wedge", Icon::DoorWedge, "Game"},
+    {"lockpick", Icon::Lockpick, "Game"},
+    {"body-armor", Icon::BodyArmor, "Game"},
+    {"tactical-helmet", Icon::TacticalHelmet, "Game"},
+    {"knife", Icon::Knife, "Game"},
+    {"ammo", Icon::Ammo, "Game"},
     {"keyboard", Icon::Keyboard, "Devices"},
     {"monitor", Icon::Monitor, "Devices"},
     {"gamepad", Icon::Gamepad, "Devices"},
@@ -2111,7 +2371,7 @@ constexpr std::pair<std::string_view, Icon> kAliases[] = {
     {"money", Icon::Coin},      {"time", Icon::Clock},       {"weather", Icon::Cloud},   {"sign-out", Icon::SignOut},
     {"alert", Icon::Warning},   {"triangle-alert", Icon::Warning}, {"rotate-ccw", Icon::Refresh},
     {"controller", Icon::Gamepad}, {"motorcycle", Icon::Bike}, {"hut", Icon::Cabin},
-    {"nest", Icon::Hive},       {"ammo", Icon::Bullet},      {"brush", Icon::Paint},     {"message", Icon::Chat},
+    {"nest", Icon::Hive},       {"brush", Icon::Paint},      {"message", Icon::Chat},    {"pepper-spray", Icon::PepperSpray},
     {"suppressor", Icon::Silencer}, {"clip", Icon::Magazine}, {"tire", Icon::Tyre},      {"wheel", Icon::Tyre},
     {"nitro", Icon::Nitrous},   {"shock", Icon::Suspension}, {"sticker", Icon::Decal},   {"mail", Icon::Envelope},
     {"trust", Icon::Handshake}, {"walkie-talkie", Icon::Radio}, {"chopper", Icon::Helicopter}, {"injector", Icon::Syringe},

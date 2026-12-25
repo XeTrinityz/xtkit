@@ -17,12 +17,19 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 
 ### Changes
 
+- The Unreal layer has the marker camera now, so a mod doesn't keep its own copy. `camera::Follow` takes the camera
+  manager and `camera::Project` goes to `markers::SetProjector`. Each frame gets the camera it was made with, so markers
+  no longer run ahead of the picture and shake while the view turns. A mod gets it once it uses them.
+- `bounds::Of` in the Unreal layer gives the box around a mesh in the world. Physics moves the mesh of a body or a
+  dropped gun and leaves the actor behind, so markers go by the mesh.
 - Help and notes in the kit's own menu text have no full stop at the end, like the mods' rows.
 - A mod can tell the player when a newer version is out. It asks GitHub once when the game starts, shows a note and puts a
   button on the About tab that opens the mod's page. It never downloads anything. Check for Updates turns it off.
 - A class the game was still loading could crash a lookup in the Unreal layer. The crash was caught but the lock stayed
   held, so every feature that looked something up after it was off until restart. Lookups hold no lock while they read
   the game now, and try again later.
+- The Unreal layer could look for the game's functions before the game had made its first objects, and then no hook went
+  in until a restart. It waits for them now.
 - Select mode in the item browser. The Select switch, or Ctrl or Shift and a click, picks several entries and the action
   runs for all of them. Select All takes what the filters show. On a controller it's Select Several under More. An action
   opts in with `Action::many`, so nothing changes for a mod until it does.
@@ -52,6 +59,10 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - All the icons are redrawn with more detail, and both layouts have a cleaner look.
 - New icons called ring, amulet, helmet, mask, monolith, chest, door, prism, shard, relic, dna, scroll, ghost and wings.
 - New icons called saucer, alien, raygun, cow, brain, jetpack, probe, psychic, abduct, hologram and turret.
+- New icons called smg, shotgun, sniper, launcher, revolver, taser, grenade, flashbang, ninebang, gas, pepperspray,
+  battering-ram, ballistic-shield, breaching-charge, door-wedge, lockpick, body-armor, tactical-helmet, knife and ammo.
+  The pistol, rifle and magazine are redrawn to match. `ammo` was another name for the bullet icon and is three loose
+  rounds now. `helmet` is still the knight's one.
 - The Unreal layer also reads games on 4.22, from before names moved to a pool and properties stopped being objects.
 - A list with one thing in it says "1 item". It said "1 items".
 - A fact's name in an item's panel no longer drops its last letter to a new line.

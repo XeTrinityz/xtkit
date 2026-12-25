@@ -134,6 +134,8 @@ function(xtkit_unreal target)
     target_sources(${target} PRIVATE
         "${unreal}/xt/unreal/cvar.cpp"
         "${unreal}/xt/unreal/engine.cpp"
+        "${unreal}/xt/unreal/bounds.cpp"
+        "${unreal}/xt/unreal/camera.cpp"
         "${unreal}/xt/unreal/gamethread.cpp"
         "${unreal}/xt/unreal/reflect.cpp"
     )
