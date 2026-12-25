@@ -138,6 +138,8 @@ namespace xt
         // Buttons for the whole list and not one entry, like Max All. The menu shows them with the browser's controls.
         // Finish adds a button here for each bulk action.
         std::vector<Button*> extras;
+        // What an empty list says, for one that fills some other way.
+        std::string empty = "The list hasn't come in from the game yet";
         // Choices for the whole list and not one entry, like where a given item goes. The menu shows them with the
         // browser's controls.
         std::vector<Choice*> picks;

@@ -3600,7 +3600,7 @@ namespace xt::novus::pad
                 const Icon icon = !blocked.empty() ? Icon::Lock : none ? Icon::Info : Icon::Search;
                 const std::string title = !blocked.empty() ? "Locked" : none ? "Nothing here yet" : "Nothing matches";
                 const std::string why = !blocked.empty() ? blocked
-                                        : none           ? std::string("The list hasn't come in from the game yet")
+                                        : none           ? browser->empty
                                                          : std::string("Try a shorter word, or pick All");
                 const auto& lines = Wrap(Weight::Regular, S(HelpSize), why, width - S(32), 2);
                 const float glyph = S(52), titleH = S(34), lineH = S(22);

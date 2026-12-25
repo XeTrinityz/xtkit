@@ -2001,7 +2001,7 @@ namespace xt::novus
             const std::string why = browser.Blocked();
             ImGui::BeginChild("##none", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
             if (why.empty())
-                EmptyState(icons::Info, "Nothing here yet", "The list hasn't come in from the game yet");
+                EmptyState(icons::Info, "Nothing here yet", browser.empty.c_str());
             else
                 EmptyState(icons::Lock, "Locked", why.c_str());
             ImGui::EndChild();
