@@ -191,3 +191,8 @@ brings the window to the front for a few seconds, and won't start while a fullsc
 
 `dev/shots.ps1` takes the screenshots the design is checked against: each layout at 1080p and 4K on D3D11 and D3D12,
 and the glyph contact sheet. The window can be bigger than the screen for the 4K ones.
+
+## License
+
+All rights reserved. Free to download and use for yourself. Re-uploading, selling, modifying or reusing any of it needs
+my permission. See `LICENSE`.
