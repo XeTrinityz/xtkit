@@ -2,7 +2,7 @@
 
 Each release lists what a mod has to change to move to it under "Mod changes". Everything else is under "Changes".
 
-## Unreleased
+## 0.4.0
 
 ### Mod changes
 
@@ -13,6 +13,8 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 - Set `.download` in `XT_MOD`, after `.version`, to the mod's Nexus page to turn on the update check. It isn't required.
   The mod's GitHub repo needs releases with tags like `v1.3.0`. Put the file on Nexus before the GitHub release goes up,
   since that's when players are told.
+- An Unreal mod that draws markers can drop its own camera code for `xt/unreal/camera.h`. It isn't required, but its
+  markers shake while the view turns until it does.
 - A mod that picks a sort for a list with sections now gets one list with no headings. Leave the sort alone to keep them.
 
 ### Changes
