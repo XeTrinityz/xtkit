@@ -2,6 +2,19 @@
 
 Each release lists what a mod has to change to move to it under "Mod changes". Everything else is under "Changes".
 
+## Unreleased
+
+### Mod changes
+
+- An Unreal mod with markers on things that move can give each one a `Marker::mover`, hand the actors to `camera::Track` and
+  pass `camera::Place` to `markers::SetPlacer`. It isn't required, but those markers jump a little until it does.
+
+### Changes
+
+- Markers on things that move stay on them. The Unreal layer keeps where each one was together with that frame's camera, so
+  both come from the frame on screen.
+- `markers::SetPlacer` lets a mod say where a moving marker is as each frame is drawn.
+
 ## 0.4.0
 
 ### Mod changes

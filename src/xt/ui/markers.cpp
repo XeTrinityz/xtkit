@@ -22,6 +22,7 @@ namespace xt::markers
         std::mutex lock;
         std::map<std::string, std::vector<Marker>> kinds;
         Projector projector;
+        Placer placer;
         Style given;
 
         struct Rows
@@ -313,6 +314,12 @@ namespace xt::markers
         projector = std::move(project);
     }
 
+    void SetPlacer(Placer place)
+    {
+        std::scoped_lock guard(lock);
+        placer = std::move(place);
+    }
+
     void Set(const std::string& kind, std::vector<Marker> markers)
     {
         std::scoped_lock guard(lock);
@@ -380,8 +387,13 @@ namespace xt::markers
         placed.reserve(most);
         for (const auto& [kind, markers] : kinds)
             for (const auto& marker : markers)
-                if (float x = 0, y = 0; projector(marker.position, x, y))
+            {
+                float position[3] = {marker.position[0], marker.position[1], marker.position[2]};
+                if (marker.mover && placer)
+                    placer(marker.mover, position);
+                if (float x = 0, y = 0; projector(position, x, y))
                     placed.push_back({&marker, ImVec2(x * display.x, y * display.y)});
+            }
         if (placed.empty())
             return;
         // The far ones first, so the near ones sit on top.

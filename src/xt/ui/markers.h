@@ -61,6 +61,8 @@ namespace xt::markers
         // distance under the label. A far one is only a dot until it's near or in the middle of the screen, and a label
         // that would cover a more important one isn't drawn.
         std::string glyph;
+        // Whatever the marker is on, when that moves, by any number the mod's Placer knows it by. 0 stays at `position`.
+        uint64_t mover = 0;
         // Drawn grey, like for something that's already been taken. Only with a glyph.
         bool spent = false;
         // Used in place of the style's, like for one kind that's only icons.
@@ -73,6 +75,13 @@ namespace xt::markers
 
     // Before the first frame.
     void SetProjector(Projector project);
+
+    // Puts `position` where a mover was in the frame being drawn, or leaves it alone. Called on the render thread, before
+    // the Projector.
+    using Placer = std::function<void(uint64_t mover, float* position)>;
+
+    // Before the first frame.
+    void SetPlacer(Placer place);
 
     // Any thread. Replaces every marker of one kind, like "enemies". An empty list clears that kind.
     void Set(const std::string& kind, std::vector<Marker> markers);

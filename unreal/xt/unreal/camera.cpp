@@ -7,11 +7,15 @@
 #include <numbers>
 #include <optional>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include <windows.h>
 
 #include <imgui.h>
 
+#include "xt/core/guard.h"
 #include "xt/unreal/engine.h"
+#include "xt/unreal/gamethread.h"
 #include "xt/unreal/reflect.h"
 
 namespace xt::unreal::camera
@@ -27,8 +31,21 @@ namespace xt::unreal::camera
             float time = 0;
         };
 
+        struct Spot
+        {
+            uint64_t mover;
+            float position[3];
+        };
+
+        struct Frame
+        {
+            View view;
+            std::vector<Spot> spots;
+        };
+
         // Game thread.
         engine::Weak camera;
+        std::vector<Mover> tracked;
         View last;
         int32_t timeAt = -1;
         int32_t locationAt = -1;
@@ -37,8 +54,11 @@ namespace xt::unreal::camera
 
         std::mutex lock;
         bool following = false;
-        // The camera of each frame the game made and hasn't shown yet, oldest first.
-        std::deque<View> made;
+        // The camera and the movers of each frame the game made and hasn't shown yet, oldest first.
+        std::deque<Frame> made;
+
+        // Render thread. The frame being drawn.
+        std::optional<Frame> drawing;
 
         bool Offsets()
         {
@@ -68,6 +88,58 @@ namespace xt::unreal::camera
             return a.time == b.time && a.fov == b.fov && std::memcmp(&a.location, &b.location, sizeof(a.location)) == 0 &&
                    std::memcmp(&a.rotation, &b.rotation, sizeof(a.rotation)) == 0;
         }
+
+        // The game sets the camera once everyone has moved, so this is where they are in that frame's picture.
+        std::vector<Spot> Spots()
+        {
+            std::vector<Spot> spots;
+            spots.reserve(tracked.size());
+            const bool ran = guard::Run("marker movers", [&spots] {
+                static ue::UFunction* where = nullptr;
+                for (const auto& mover : tracked)
+                {
+                    const auto actor = mover.actor.Get();
+                    if (!actor)
+                        continue;
+                    if (!where)
+                        where = engine::FindFunction(actor, "K2_GetActorLocation");
+                    if (!where)
+                        return;
+                    ue::FVector at;
+                    gamethread::ProcessEvent(actor, where, &at);
+                    spots.push_back({Id(actor), {static_cast<float>(at.X), static_cast<float>(at.Y), static_cast<float>(at.Z) + mover.over}});
+                }
+            });
+            if (!ran)
+                tracked.clear();
+            return spots;
+        }
+
+        // The game is already on a later frame when one is shown. With the camera as it is right then, markers run ahead of
+        // the picture and shake while the view moves, so each frame gets the camera it was made with.
+        void Advance()
+        {
+            constexpr ULONGLONG Gap = 100;
+            static int readAt = -1;
+            static ULONGLONG usedAt = 0;
+            const int frame = ImGui::GetFrameCount();
+            if (frame == readAt)
+                return;
+            readAt = frame;
+            const ULONGLONG now = GetTickCount64();
+            std::scoped_lock guard(lock);
+            // Nothing asked for a while, so the ones waiting are from frames long gone.
+            while (now - usedAt > Gap && made.size() > 1)
+                made.pop_front();
+            usedAt = now;
+            if (!following)
+                drawing.reset();
+            else if (!made.empty())
+            {
+                drawing = std::move(made.front());
+                made.pop_front();
+            }
+        }
     }
 
     bool Follow(ue::UObject* manager)
@@ -75,11 +147,36 @@ namespace xt::unreal::camera
         const bool found = manager && Offsets();
         if (manager != camera.object)
             camera = found ? engine::MakeWeak(manager) : engine::Weak{};
+        if (!found)
+            tracked.clear();
         std::scoped_lock guard(lock);
         following = found;
         if (!found)
             made.clear();
         return found || !manager;
+    }
+
+    uint64_t Id(const ue::UObject* actor)
+    {
+        return reinterpret_cast<uint64_t>(actor);
+    }
+
+    void Track(std::vector<Mover> movers)
+    {
+        tracked = std::move(movers);
+    }
+
+    void Place(uint64_t mover, float* position)
+    {
+        Advance();
+        if (!drawing)
+            return;
+        for (const auto& spot : drawing->spots)
+            if (spot.mover == mover)
+            {
+                std::memcpy(position, spot.position, sizeof(spot.position));
+                return;
+            }
     }
 
     void Catch()
@@ -93,42 +190,22 @@ namespace xt::unreal::camera
             return;
         // The engine never has more frames than this on the way.
         constexpr size_t Most = 3;
+        Frame frame{now, Spots()};
         std::scoped_lock guard(lock);
         if (now.time == last.time && !made.empty())
-            made.back() = now;
+            made.back() = std::move(frame);
         else
-            made.push_back(now);
+            made.push_back(std::move(frame));
         if (made.size() > Most)
             made.pop_front();
         last = now;
     }
 
-    // The game is already on a later frame when one is shown. With the camera as it is right then, markers run ahead of
-    // the picture and shake while the view moves, so each frame gets the camera it was made with.
     bool Project(const float* position, float& x, float& y)
     {
-        constexpr ULONGLONG Gap = 100;
-        static int readAt = -1;
-        static ULONGLONG usedAt = 0;
-        static std::optional<View> view;
-        if (const int frame = ImGui::GetFrameCount(); frame != readAt)
-        {
-            readAt = frame;
-            const ULONGLONG now = GetTickCount64();
-            std::scoped_lock guard(lock);
-            // Nothing asked for a while, so the ones waiting are from frames long gone.
-            while (now - usedAt > Gap && made.size() > 1)
-                made.pop_front();
-            usedAt = now;
-            if (!following)
-                view.reset();
-            else if (!made.empty())
-            {
-                view = made.front();
-                made.pop_front();
-            }
-        }
+        Advance();
         const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        const View* view = drawing ? &drawing->view : nullptr;
         if (!view || screen.x < 1 || screen.y < 1)
             return false;
 
