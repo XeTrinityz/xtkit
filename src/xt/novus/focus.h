@@ -33,6 +33,8 @@ namespace xt::novus::focus
     // The reset key or the options key came this frame with the ring on a stop.
     [[nodiscard]] bool ResetPressed();
     [[nodiscard]] bool OptionsPressed();
+    // The hotkey key came this frame, with the ring up or not.
+    [[nodiscard]] bool HotkeyPressed();
     // The ring is up, so keys are driving the menu.
     [[nodiscard]] bool Shown();
     // Backspace, for the popup or dialog on top. Taken once.

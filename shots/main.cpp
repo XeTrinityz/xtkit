@@ -321,6 +321,7 @@ namespace
         const std::string own = plan.value("settings", "");
         Settings(own.empty() ? fs::path() : beside / Path(own));
         xt::catalog::Find("settings.menu.welcomed")->Load(xt::Stored{true});
+        xt::catalog::Find("settings.menu.hotkeytold")->Load(xt::Stored{true});
         // What the welcome picks for a player who leaves it alone.
         xt::input::SetCursorKey("MOUSE3");
         xt::novus::look::CheckNames();

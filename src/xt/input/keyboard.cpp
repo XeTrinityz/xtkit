@@ -4,9 +4,11 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <utility>
 
 #include <imgui.h>
 
+#include "xt/features/hotkeys.h"
 #include "xt/input/actions.h"
 #include "xt/input/held.h"
 #include "xt/input/wndproc.h"
@@ -35,11 +37,36 @@ namespace xt::input::keyboard
         int sinceWindow = 0;
         std::atomic<bool> wantsText = false;
         std::atomic<bool> capturing = false;
-        std::atomic<UINT> captured = 0;
+        std::atomic<bool> altTried = false;
+        // Under `lock`.
+        Combo captured;
 
         bool Held(UINT key)
         {
             return heldBy[key] != 0;
+        }
+
+        // With the lock held. The sides are told apart by some sources and not by others.
+        Combo WithHeld(UINT key)
+        {
+            return {key, Held(VK_CONTROL) || Held(VK_LCONTROL) || Held(VK_RCONTROL),
+                Held(VK_SHIFT) || Held(VK_LSHIFT) || Held(VK_RSHIFT)};
+        }
+
+        bool IsModifier(UINT key)
+        {
+            return key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || (key >= VK_LSHIFT && key <= VK_RMENU);
+        }
+
+        // With the lock held. True when the press is a hotkey's.
+        bool TakeHotkey(UINT key)
+        {
+            if (MenuOpen() && (capturing || Typing() || wantsText))
+                return false;
+            // AltGr comes with a Ctrl of its own, and not every source reports the Alt.
+            if (GetAsyncKeyState(VK_MENU) & 0x8000)
+                return false;
+            return hotkeys::Press(WithHeld(key), UsesKey(key));
         }
 
         // The menu's keys. Esc is only Back in the controller layout, since the keyboard and mouse menu leaves it to the
@@ -81,6 +108,9 @@ namespace xt::input::keyboard
             case VK_SPACE:
                 action = Action::Options;
                 return true;
+            case 'B':
+                action = Action::Hotkey;
+                return KeyboardLayout();
             default:
                 return false;
             }
@@ -93,14 +123,22 @@ namespace xt::input::keyboard
 
         void Pressed(UINT key)
         {
-            if (key == ToggleKey())
+            // With the menu closed the open key always opens it, whatever still waits for a key.
+            if (key == ToggleKey() && !(capturing && MenuOpen()))
             {
                 RequestToggle();
                 return;
             }
             if (capturing)
             {
-                captured = key;
+                if (IsModifier(key))
+                    return;
+                if (GetAsyncKeyState(VK_MENU) & 0x8000)
+                {
+                    NoteAltTried(key);
+                    return;
+                }
+                captured = WithHeld(key);
                 capturing = false;
                 return;
             }
@@ -239,9 +277,10 @@ namespace xt::input::keyboard
         const bool focused = Focused();
         if (focused)
             SetLastDevice(Device::Keyboard);
-        taken[key] = focused && UsesKey(key);
+        const bool hotkey = focused && TakeHotkey(key);
+        taken[key] = hotkey || (focused && UsesKey(key));
         lastTaken[key] = taken[key];
-        if (taken[key])
+        if (taken[key] && !hotkey)
             Pressed(key);
         if (direct && menuKeys)
             FeedImGui(key, true);
@@ -262,8 +301,10 @@ namespace xt::input::keyboard
 
     void Capture(bool on)
     {
-        captured = 0;
+        std::scoped_lock guard(lock);
+        captured = {};
         capturing = on;
+        altTried = false;
     }
 
     bool Capturing()
@@ -271,9 +312,22 @@ namespace xt::input::keyboard
         return capturing;
     }
 
-    UINT TakeCaptured()
+    Combo TakeCaptured()
     {
-        return captured.exchange(0);
+        std::scoped_lock guard(lock);
+        return std::exchange(captured, {});
+    }
+
+    bool TakeAltTried()
+    {
+        return altTried.exchange(false);
+    }
+
+    void NoteAltTried(UINT key)
+    {
+        // Alt + Tab is only the player leaving.
+        if (capturing && !IsModifier(key) && key != VK_TAB)
+            altTried = true;
     }
 
     void SetWantsText(bool text)

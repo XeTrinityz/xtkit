@@ -100,17 +100,6 @@ const IconRef& IconForKind(ToastKind k) {
     }
 }
 
-// Time to notice it and read it, and more when something went wrong.
-float Stay(const Posted& post) {
-    const auto letters = static_cast<float>(post.title.size() + post.text.size());
-    const float read = std::clamp(2.5f + letters * 0.06f, 3.f, 8.f);
-    switch (post.kind) {
-        case ToastKind::Error: return read * 2.f;
-        case ToastKind::Warning: return read * 1.5f;
-        default: return read;
-    }
-}
-
 // The sizes of the layout in use, in screen pixels. A toast is built like that layout's rows, with
 // the count of its card headings. The tile is a card heading's, or the page list's on a pad.
 struct Sizes {
@@ -384,7 +373,7 @@ void Take(Posted post, double now) {
         const bool same = toast->post.kind == post.kind && toast->post.text == post.text;
         toast->times = same ? toast->times + 1 : 1;
         toast->post = std::move(post);
-        toast->left = Stay(toast->post);
+        toast->left = Notify::Stay(toast->post.kind, toast->post.title, toast->post.text);
         toast->again = now;
         return;
     }
@@ -392,7 +381,7 @@ void Take(Posted post, double now) {
     Toast toast;
     toast.post = std::move(post);
     toast.id = SubId(ImHashStr("##toast"), ++made);
-    toast.left = Stay(toast.post);
+    toast.left = Notify::Stay(toast.post.kind, toast.post.title, toast.post.text);
     g_toasts.insert(g_toasts.begin(), std::move(toast));
 }
 
@@ -425,6 +414,17 @@ Toast* Pointed() {
 }
 
 }  // namespace
+
+// Time to notice it and read it, and more when something went wrong.
+float Notify::Stay(ToastKind kind, const std::string& title, const std::string& text) {
+    const auto letters = static_cast<float>(title.size() + text.size());
+    const float read = std::clamp(2.5f + letters * 0.06f, 3.f, 8.f);
+    switch (kind) {
+        case ToastKind::Error: return read * 2.f;
+        case ToastKind::Warning: return read * 1.5f;
+        default: return read;
+    }
+}
 
 void Notify::Post(ToastKind kind, std::string title, std::string text) {
     // Every toast also goes to the log so a screenshot and the log agree. It keeps the English so

@@ -18,6 +18,9 @@ public:
     // the same result again counts up on the card that's already there.
     static void Post(ToastKind kind, std::string title, std::string text);
 
+    // Seconds a toast with these words stays, for what waits on an answer to it.
+    [[nodiscard]] static float Stay(ToastKind kind, const std::string& title, const std::string& text);
+
     // Render thread, once per frame, after everything else. `desk` is the keyboard and mouse
     // layout. Toasts take the sizes of the layout in use, and only that one has a pointer to hold
     // them with.

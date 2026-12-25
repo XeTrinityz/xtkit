@@ -17,6 +17,14 @@ Each release lists what a mod has to change to move to it under "Mod changes". E
 
 ### Changes
 
+- Every mod has hotkeys now, with nothing to wire up. With keyboard and mouse, point at a switch, slider, choice or
+  button, press B and then the key, like F2, Shift + F2 or Ctrl + Shift + F2. A click on the faint keycap that shows
+  after the row's name does the same. Backspace takes the hotkey off again, and Esc or eight seconds with no key cancels.
+  The keys stay after the name, and searching for `hotkey` or `shift + f2` finds the row. The welcome tells new players
+  and a note tells everyone else once.
+- A hotkey works with the menu open or closed and a toast says what it did. A slider goes between its default and the
+  value the player gave it, a choice goes to the next option, and a button that asks first wants a second press. The game
+  doesn't get the key, apart from mouse buttons. Alt can't be part of one.
 - The Unreal layer has the marker camera now, so a mod doesn't keep its own copy. `camera::Follow` takes the camera
   manager and `camera::Project` goes to `markers::SetProjector`. Each frame gets the camera it was made with, so markers
   no longer run ahead of the picture and shake while the view turns. A mod gets it once it uses them.

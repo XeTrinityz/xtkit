@@ -21,6 +21,7 @@ namespace xt::novus::legend
         constexpr double Hold = 0.15;
 
         std::vector<Prompt> said;
+        bool saidFirst = false;
         // What was said last, for as long as it holds.
         std::vector<Prompt> held;
         std::vector<Prompt> shown;
@@ -40,18 +41,20 @@ namespace xt::novus::legend
         }
     }
 
-    void Say(std::vector<Prompt> hints)
+    void Say(std::vector<Prompt> hints, bool first)
     {
         said = std::move(hints);
+        saidFirst = first;
     }
 
     void Draw(ImDrawList* dl, float right, float cy, float room)
     {
         static const std::vector<Prompt> keys = {{Hint::Move, "Move"}, {Hint::Select, "Select"}, {Hint::Tabs, "Tabs"},
-            {Hint::Reset, "Reset"}, {Hint::Options, "Options"}};
+            {Hint::Reset, "Reset"}, {Hint::Options, "Options"}, {Hint::Hotkey, "Hotkey"}};
         const double now = ImGui::GetTime();
         std::vector<Prompt> next = std::exchange(said, {});
-        if (focus::Shown())
+        const bool first = std::exchange(saidFirst, false);
+        if (focus::Shown() && !first)
             next = keys;
         else if (!next.empty())
         {
@@ -63,14 +66,17 @@ namespace xt::novus::legend
             next = held;
         if (next.empty())
             next = Rest();
+        const float height = Px(18.0f);
+        const float labelSize = T().type.micro;
+        // A long title or a small window leaves less room, and this is the one to do without.
+        if (prompts::RowWidth(next, height, labelSize) > room)
+            std::erase_if(next, [](const Prompt& prompt) { return prompt.hint == Hint::Hotkey; });
 
         const bool same = SameKind(shown, next);
         const float shownT = Anim::Ramp(ImGui::GetID("##legend"), same ? 1.0f : 0.0f, T().motion.fast);
         if (same || shownT <= 0.0f)
             shown = std::move(next);
 
-        const float height = Px(18.0f);
-        const float labelSize = T().type.micro;
         visible = prompts::RowWidth(shown, height, labelSize) <= room;
         if (visible)
             prompts::DrawRow(dl, shown, ImVec2(right, cy), height, labelSize, true, 0.6f * shownT);

@@ -17,6 +17,7 @@ namespace offline
 
     std::span<const Scene> BrowserScenes();
     std::span<const Scene> HdrScenes();
+    std::span<const Scene> HotkeyScenes();
     std::span<const Scene> IconScenes();
     std::span<const Scene> InputScenes();
     std::span<const Scene> MarkerScenes();

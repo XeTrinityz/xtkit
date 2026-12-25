@@ -224,9 +224,9 @@ float DrawStringClipped(ImDrawList* dl, float size, ImVec2 pos, ImU32 col, const
     return used + ellipsisW;
 }
 
-// Copies one UTF-8 codepoint into `out`, uppercased only when it is ASCII.
+// Copies one UTF-8 codepoint into `out`. `upper` only changes ASCII.
 // It has to be a whole codepoint. A split multibyte sequence draws as '?'.
-static const char* NextTrackedGlyph(const char* p, char (&out)[5]) {
+static const char* NextTrackedGlyph(const char* p, char (&out)[5], bool upper) {
     const unsigned char c = static_cast<unsigned char>(*p);
     // A bad lead byte counts as 1, so a malformed string still terminates.
     const size_t n = c < 0x80        ? 1
@@ -237,21 +237,21 @@ static const char* NextTrackedGlyph(const char* p, char (&out)[5]) {
     size_t i = 0;
     for (; i < n && p[i]; ++i) out[i] = p[i];
     out[i] = '\0';
-    if (i == 1 && c < 0x80) out[0] = static_cast<char>(std::toupper(c));
+    if (upper && i == 1 && c < 0x80) out[0] = static_cast<char>(std::toupper(c));
     return p + i;
 }
 
-// Uppercase and letterspaced, drawn a character at a time. Fine for the short
+// Letterspaced, drawn a character at a time. Fine for the short
 // labels Overline and Tag give it.
 float DrawTracked(ImDrawList* dl, float size, ImVec2 pos, ImU32 col, const char* text,
-                  float tracking) {
+                  float tracking, bool upper) {
     if (!dl || !text || !*text || size <= 0.f) return 0.f;
 
     const float track = size * tracking;
     float x = pos.x;
     for (const char* p = text; *p;) {
         char up[5];
-        p = NextTrackedGlyph(p, up);
+        p = NextTrackedGlyph(p, up, upper);
         DrawString(dl, size, ImVec2(x, pos.y), col, up, nullptr, TextWeight::Semibold);
         x += MeasureText(size, up, nullptr, TextWeight::Semibold).x + track;
     }
@@ -335,14 +335,14 @@ void WrappedTextCentred(ImDrawList* dl, const char* text, float size, ImVec2 pos
     }
 }
 
-float MeasureTracked(float size, const char* text, float tracking) {
+float MeasureTracked(float size, const char* text, float tracking, bool upper) {
     if (!text || !*text || size <= 0.f) return 0.f;
 
     const float track = size * tracking;
     float w = 0.f;
     for (const char* p = text; *p;) {
         char up[5];
-        p = NextTrackedGlyph(p, up);
+        p = NextTrackedGlyph(p, up, upper);
         w += MeasureText(size, up, nullptr, TextWeight::Semibold).x + track;
     }
     return w - track;

@@ -70,6 +70,11 @@ downloaded, and Check for Updates on the About tab turns it off. Put the file on
 The kit calls the mod "That <Game> Mod" and draws that title, its mark and the About page itself. Pages and cards use
 the kit's own glyphs by name, so a mod with no game art still looks finished.
 
+Players put their own hotkeys on rows in the keyboard and mouse menu, by pointing at one and pressing B, or by clicking
+the keycap that shows after its name. Every switch, slider, choice and button can have one and a mod does nothing for it.
+They're saved by the row's id under `[hotkeys]` in settings.toml, so a row that gets a new id loses its hotkey. The key's
+press runs the row the same way the menu does, so `block` and `wait` hold for it too.
+
 A page looks like this.
 
 ```cpp

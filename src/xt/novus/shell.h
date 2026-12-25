@@ -10,4 +10,6 @@ namespace xt::novus
     void Show(int page, int tab);
     // Where the menu is, for the other layout to pick up. A tab of -1 keeps the page's own.
     bool Where(int& page, int& tab);
+    // Any thread. Whether the pointer or the ring is on a row that can take a hotkey, so B is the menu's.
+    bool HotkeyOffered();
 }

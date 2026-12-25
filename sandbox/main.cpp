@@ -153,8 +153,9 @@ namespace
     void ApplyStartOptions()
     {
         if (options.welcomed)
-            if (auto* welcomed = xt::catalog::Find("settings.menu.welcomed"))
-                welcomed->Load(xt::Stored{true});
+            for (const char* seen : {"settings.menu.welcomed", "settings.menu.hotkeytold"})
+                if (auto* row = xt::catalog::Find(seen))
+                    row->Load(xt::Stored{true});
         if (!options.layout.empty())
             if (auto* layout = xt::catalog::Find("settings.menu.layout"))
             {

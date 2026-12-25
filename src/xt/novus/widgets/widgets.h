@@ -165,6 +165,7 @@ enum class RowPart {
     Value,    // a slider's box, to type in
     Action,   // the button from RowActionBegin
     Reset,    // the arrow after the name
+    Keys,     // its hotkey's keycaps, or the faint one that sets it
 };
 [[nodiscard]] RowPart RowPartPointed();
 // Whether that one is what the user is on: it has the ring, or with no ring up the pointer is on
@@ -194,6 +195,15 @@ void RowPaired(float least);
 // whether that was pressed.
 void RowResetBegin(bool off);
 bool RowResetEnd();
+
+// The hotkey of the row, switch cell or button drawn between the two calls, as keycaps after its
+// name. One with no keys that's `offered` a hotkey shows a faint keycap once the pointer rests on
+// it. `waiting` isn't empty while the row waits for its key, and shows in the accent in their
+// place. RowKeysEnd says whether the keycaps were pressed, which doesn't press the row.
+void RowKeysBegin(std::vector<std::string> keys, bool offered, std::vector<std::string> waiting);
+bool RowKeysEnd();
+// What those keycaps take, gap included. 0 with no keys.
+[[nodiscard]] float RowKeysRoom(const std::vector<std::string>& keys);
 
 // Leads the settings rows drawn between the two calls with a picture, like an item's own art,
 // in the ink of the row's label. With `keepRoom` a row with no picture leaves the same room, so
@@ -803,11 +813,12 @@ void DrawString(ImDrawList* dl, float size, ImVec2 pos, ImU32 col, const char* t
 float DrawStringClipped(ImDrawList* dl, float size, ImVec2 pos, ImU32 col, const char* text,
                         float maxWidth, TextWeight weight = TextWeight::Regular);
 
-// Draws uppercase letterspaced text at `pos` and returns the width used. Overline and Tag use it.
+// Draws letterspaced text at `pos` and returns the width used. Overline and Tag use it. Without
+// `upper` it keeps its own case.
 float DrawTracked(ImDrawList* dl, float size, ImVec2 pos, ImU32 col, const char* text,
-                  float tracking = 0.10f);
+                  float tracking = 0.10f, bool upper = true);
 
-[[nodiscard]] float MeasureTracked(float size, const char* text, float tracking = 0.10f);
+[[nodiscard]] float MeasureTracked(float size, const char* text, float tracking = 0.10f, bool upper = true);
 
 // The height a wrapped run will take, without drawing it. `lineFactor` must match whatever draws
 // it. 0 is the font's own advance as WrappedText uses by default.

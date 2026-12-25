@@ -3,6 +3,7 @@ add_executable(xtoffline
     bench.cpp
     browsers.cpp
     hdr.cpp
+    hotkeys.cpp
     icons.cpp
     input.cpp
     main.cpp

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <format>
@@ -9,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <windows.h>
 
@@ -18,7 +20,10 @@
 #include "xt/features/browser.h"
 #include "xt/features/catalog.h"
 #include "xt/features/feature.h"
+#include "xt/features/hotkeys.h"
 #include "xt/input/actions.h"
+#include "xt/input/held.h"
+#include "xt/input/keyboard.h"
 #include "xt/input/pad.h"
 #include "xt/input/wndproc.h"
 #include "xt/mod.h"
@@ -37,6 +42,7 @@
 #include "xt/novus/support.h"
 #include "xt/novus/theme.h"
 #include "xt/novus/widgets/widgets.h"
+#include "xt/toast.h"
 
 namespace xt::novus
 {
@@ -63,6 +69,116 @@ namespace xt::novus
         // How tall each of those rows is by itself, as last drawn, for the one beside it to match.
         std::unordered_map<const Feature*, float> rowHeights;
 
+        std::atomic<bool> hotkeyOffered = false;
+        // The same for the frame that's being drawn.
+        bool hotkeyOffering = false;
+        // The row that waits for its hotkey.
+        const Feature* hotkeyRow = nullptr;
+        // When it gives up, so a player who walked off doesn't lose the next key they press.
+        ULONGLONG hotkeyUntil = 0;
+        constexpr ULONGLONG HotkeyWaitMs = 8000;
+        // The row a click just stopped waiting, so the same click on its keycap doesn't start it again.
+        const Feature* hotkeyStopped = nullptr;
+
+        void WaitForHotkey(const Feature* row)
+        {
+            hotkeyRow = row;
+            hotkeyUntil = GetTickCount64() + HotkeyWaitMs;
+            input::CaptureNextKey(row != nullptr);
+        }
+
+        // What stands in the place of the waiting row's keycaps: the prompt, or what's held so far.
+        std::vector<std::string> HotkeyPrompt()
+        {
+            using input::held::Key;
+            std::vector<std::string> keys;
+            if (Key(VK_CONTROL) || Key(VK_LCONTROL) || Key(VK_RCONTROL))
+                keys.push_back("Ctrl");
+            if (Key(VK_SHIFT) || Key(VK_LSHIFT) || Key(VK_RSHIFT))
+                keys.push_back("Shift");
+            keys.push_back(keys.empty() ? "Press a key" : "\xE2\x80\xA6");
+            return keys;
+        }
+
+        void OfferHotkey(const Feature* row, bool pointed)
+        {
+            if (!pointed || !hotkeys::Allowed(*row))
+                return;
+            hotkeyOffering = true;
+            if (focus::HotkeyPressed() && !hotkeyRow)
+                WaitForHotkey(row);
+        }
+
+        void SayHotkey(const Feature* row, std::vector<prompts::Prompt>& hints)
+        {
+            if (hotkeys::Allowed(*row))
+                hints.push_back({prompts::Hint::Hotkey, "Hotkey"});
+        }
+
+        // What was pressed for the row that waits. A click anywhere stops the waiting.
+        void TakeHotkey()
+        {
+            const bool clicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+            if (clicked)
+                hotkeyStopped = hotkeyRow;
+            if (!hotkeyRow)
+                return;
+            if (clicked)
+            {
+                WaitForHotkey(nullptr);
+                return;
+            }
+            const auto again = [](const char* why) {
+                toast::Warn(hotkeyRow->Label(), why);
+                WaitForHotkey(hotkeyRow);
+            };
+            if (input::keyboard::TakeAltTried())
+            {
+                again("Alt can't be part of a hotkey, use Ctrl or Shift");
+                return;
+            }
+            const input::Combo combo = input::TakeCapturedCombo();
+            if (!combo.key)
+            {
+                if (HotkeyPrompt().size() > 1)
+                    hotkeyUntil = GetTickCount64() + HotkeyWaitMs;
+                else if (GetTickCount64() >= hotkeyUntil)
+                    WaitForHotkey(nullptr);
+                return;
+            }
+            const bool alone = !combo.ctrl && !combo.shift;
+            if (alone && (combo.key == VK_BACK || combo.key == VK_DELETE))
+                hotkeys::Clear(*hotkeyRow);
+            else if (combo.key != VK_ESCAPE && !hotkeys::Bind(*hotkeyRow, combo))
+            {
+                if (alone && combo.key == input::ToggleKey())
+                    again((input::NameOfKey(combo.key) + " opens the menu. Add Ctrl or Shift, or try another").c_str());
+                else
+                    again("That key can't be a hotkey, try another");
+                return;
+            }
+            WaitForHotkey(nullptr);
+        }
+
+        // The row's keycaps follow its name for as long as this lives. A click on them asks for a new key.
+        struct KeysScope
+        {
+            explicit KeysScope(const Feature* of) : row(of)
+            {
+                RowKeysBegin(hotkeys::KeysOf(*row), hotkeys::Allowed(*row),
+                    row == hotkeyRow ? HotkeyPrompt() : std::vector<std::string>());
+            }
+            ~KeysScope()
+            {
+                if (RowKeysEnd() && row != hotkeyStopped)
+                    WaitForHotkey(row);
+            }
+            KeysScope(const KeysScope&) = delete;
+            KeysScope& operator=(const KeysScope&) = delete;
+
+            const Feature* row;
+        };
+
         ImGuiStorage& OpenStore()
         {
             static ImGuiStorage store;
@@ -81,7 +197,7 @@ namespace xt::novus
 
         bool Matches(const Feature* row, std::string_view query)
         {
-            return panels::Matches(row->Label(), query) || panels::Matches(row->Help(), query);
+            return panels::Matches(row->Label(), query) || panels::Matches(row->Help(), query) || hotkeys::Matches(*row, query);
         }
 
         // Whether the search finds one of the row's own options, like a build inside Fit a Build. The row then shows
@@ -179,11 +295,22 @@ namespace xt::novus
                    dynamic_cast<const xt::TextField*>(row);
         }
 
+        // For the pointer on a row's keycaps, which do the same on every row, locked or not.
+        bool SayKeys()
+        {
+            if (RowPartPointed() != RowPart::Keys)
+                return false;
+            legend::Say({{prompts::Hint::LeftClick, "Set hotkey"}});
+            return true;
+        }
+
         // What the mouse does on the row drawn last, for the title bar. `open` is for a row with something under it.
         void SayRow(const Feature* row, bool open)
         {
             using prompts::Hint;
             const RowPart part = RowPartPointed();
+            if (SayKeys())
+                return;
             const char* click = "Pick";
             if (part == RowPart::Reset)
                 click = "Reset";
@@ -204,6 +331,7 @@ namespace xt::novus
             std::vector<prompts::Prompt> hints = {{Hint::LeftClick, click}};
             if (part != RowPart::Reset && RightClickResets(row) && OffDefault(row))
                 hints.push_back({Hint::RightClick, "Reset"});
+            SayHotkey(row, hints);
             legend::Say(std::move(hints));
         }
 
@@ -217,13 +345,16 @@ namespace xt::novus
             const std::string reason = row->Blocked();
             ImGui::BeginGroup();
             bool helpShown = false;
-            if (reason.empty())
-                helpShown = draw(true);
-            else
             {
-                RowLockBegin(reason.c_str());
-                draw(false);
-                RowLockEnd();
+                const KeysScope keys(row);
+                if (reason.empty())
+                    helpShown = draw(true);
+                else
+                {
+                    RowLockBegin(reason.c_str());
+                    draw(false);
+                    RowLockEnd();
+                }
             }
             const bool focused = RowFocused();
             ImGui::EndGroup();
@@ -231,8 +362,12 @@ namespace xt::novus
                 ResetRow(row);
             if ((reason.empty() || Opens(row)) && RowHovered(false))
                 SayRow(row, open && *open);
+            else if (RowHovered(false) && hotkeys::Allowed(*row) && !SayKeys())
+                legend::Say({{prompts::Hint::Hotkey, "Hotkey"}});
+            OfferHotkey(row, focus::Shown() ? focused : RowHovered(false));
             const std::string tip = !reason.empty() ? reason : helpShown ? std::string() : row->Help();
-            if (!tip.empty() && RowHovered(true))
+            // The keycaps do something else than the row, and the title bar says what.
+            if (!tip.empty() && RowHovered(true) && RowPartPointed() != RowPart::Keys)
                 Tooltip(tip.c_str());
             // The ring has no pointer to rest, so it reads out what the row had no room for.
             else if (!tip.empty() && focused && (reason.empty() || RowLockCut()))
@@ -349,7 +484,8 @@ namespace xt::novus
         float ButtonRoom(const xt::Button* button)
         {
             const float pencil = look::HasOptions(button) ? ControlHeight() + T().space.xs : 0.0f;
-            return ButtonWidth(button->Label().c_str(), ButtonStyle::Subtle, !look::IconOf(*button).Empty()) + pencil;
+            return ButtonWidth(button->Label().c_str(), ButtonStyle::Subtle, !look::IconOf(*button).Empty()) + pencil +
+                   RowKeysRoom(hotkeys::KeysOf(*button));
         }
 
         // Buttons two to a line when both names fit their half, like in a card, and one to a line when not, like in a
@@ -486,7 +622,7 @@ namespace xt::novus
             if (look::HasOptions(row))
                 return 0.0f;
             if (dynamic_cast<const xt::Toggle*>(row))
-                return SwitchCellWidth(row->Label().c_str());
+                return SwitchCellWidth(row->Label().c_str()) + RowKeysRoom(hotkeys::KeysOf(*row));
             if (dynamic_cast<const xt::TextField*>(row))
                 return TextCellWidth(row->Label().c_str(), row->ValueText().c_str());
             return 0.0f;
@@ -555,6 +691,7 @@ namespace xt::novus
             if (const auto toggle = dynamic_cast<xt::Toggle*>(row))
             {
                 bool on = toggle->On();
+                const KeysScope keys(row);
                 if (SwitchCell(row->Label().c_str(), &on, width) && live)
                     toggle->Step(on ? 1 : -1);
             }
@@ -569,6 +706,7 @@ namespace xt::novus
                 ResetRow(row);
             if (live && pointed)
                 SayRow(row, false);
+            OfferHotkey(row, pointed);
             if (row->onFocus && pointed)
                 row->onFocus();
             return pointed;
@@ -846,10 +984,13 @@ namespace xt::novus
             if (button->Working() && button->SincePressed() > 0.15f)
                 ButtonBusy();
             const bool linked = !button->link.empty();
-            const bool pressed =
-                linked ? LinkButton(button->Label().c_str(), button->Help().c_str(), IconRef(look::Glyph(button->link)))
-                       : Button(button->Label().c_str(), style, ImVec2(width - pencil - gap, 0.0f), look::IconOf(*button),
-                             value.c_str());
+            const auto draw = [&] {
+                const KeysScope keys(button);
+                return linked ? LinkButton(button->Label().c_str(), button->Help().c_str(), IconRef(look::Glyph(button->link)))
+                              : Button(button->Label().c_str(), style, ImVec2(width - pencil - gap, 0.0f),
+                                    look::IconOf(*button), value.c_str());
+            };
+            const bool pressed = draw();
             // A press shows on the button at once, and again when its result lands.
             if (const float since = button->SincePressed(); since < 1.0f)
                 PressPulse(since, button->FlashFailed());
@@ -858,15 +999,17 @@ namespace xt::novus
             const bool ringed = RowFocused();
             const bool hovered = ImGui::IsItemHovered();
             bool about = hovered || ringed;
-            if (hovered)
+            if (hovered && !SayKeys())
             {
                 std::vector<prompts::Prompt> hints;
                 if (reason.empty())
                     hints.push_back({prompts::Hint::LeftClick, linked ? "Open" : "Run"});
                 if (hasOptions)
                     hints.push_back({prompts::Hint::RightClick, "Options"});
+                SayHotkey(button, hints);
                 legend::Say(std::move(hints));
             }
+            OfferHotkey(button, focus::Shown() ? ringed : hovered);
             if (!reason.empty())
                 DimEnd(first, 0.45f);
             else if (ringed && focus::ResetPressed())
@@ -875,7 +1018,8 @@ namespace xt::novus
             // A link has its help on it.
             if (tip && !(linked && reason.empty()))
             {
-                HelpTip(help);
+                if (RowPartPointed() != RowPart::Keys)
+                    HelpTip(help);
                 if (ringed && !help.empty())
                     TooltipAt(help.c_str(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
             }
@@ -1254,8 +1398,18 @@ namespace xt::novus
             static Welcome state;
             static const auto welcomed = dynamic_cast<xt::Toggle*>(catalog::Find("settings.menu.welcomed"));
             static const auto layout = dynamic_cast<xt::Choice*>(catalog::Find("settings.menu.layout"));
+            static const auto told = dynamic_cast<xt::Toggle*>(catalog::Find("settings.menu.hotkeytold"));
             if (!welcomed || welcomed->On())
+            {
+                // The welcome says it too, so this is for a player who had the mod before there were hotkeys or was
+                // welcomed on a controller.
+                if (told && !told->On())
+                {
+                    told->Step(1);
+                    toast::Info("Hotkeys", "Point at a row and press B to give it a key");
+                }
                 return;
+            }
             constexpr const char* Id = "##welcome";
             if (!state.shown)
             {
@@ -1279,6 +1433,8 @@ namespace xt::novus
                 return;
             const Theme& t = T();
             PromptLine(input::Device::Keyboard, prompts::Hint::Open, "opens and closes the menu.");
+            Spacer(t.space.xs);
+            PromptLine(input::Device::Keyboard, prompts::Hint::Hotkey, "gives the row you point at a hotkey.");
             if (input::pad::OpensMenu())
             {
                 Spacer(t.space.xs);
@@ -1327,6 +1483,8 @@ namespace xt::novus
                 input::CaptureNextKey(false);
             state.capturing = false;
             welcomed->Step(1);
+            if (told && !told->On())
+                told->Step(1);
         }
 
         // PgUp and PgDn walk the tabs, and past either end the pages.
@@ -1381,13 +1539,23 @@ namespace xt::novus
         return true;
     }
 
+    bool HotkeyOffered()
+    {
+        return hotkeyOffered;
+    }
+
     bool Frame(bool open)
     {
         ResetFrameStacks();
         ImGui::GetStyle().ItemSpacing = ImVec2(T().space.sm, T().space.xs);
         const float openT = Ease::OutCubic(Anim::To(ImGui::GetID("##shellopen"), open ? 1.0f : 0.0f, T().motion.base));
+        hotkeyOffered = open && std::exchange(hotkeyOffering, false);
         if (!open)
+        {
+            if (hotkeyRow)
+                WaitForHotkey(nullptr);
             return false;
+        }
 
         const auto& pages = catalog::Pages();
         pageStates.resize(pages.size());
@@ -1400,6 +1568,7 @@ namespace xt::novus
         else if (!input::CursorMode())
             std::erase_if(actions, [](const input::Press& press) { return !press.pad; });
         focus::Begin(actions);
+        TakeHotkey();
         for (const auto& press : actions)
             if (press.action == input::Action::PrevTab || press.action == input::Action::NextTab)
                 StepTab(press.action == input::Action::NextTab ? 1 : -1);
@@ -1466,6 +1635,13 @@ namespace xt::novus
         {
             if (Titlebar().hovered)
                 legend::Say({{prompts::Hint::LeftClick, "Move the window"}, {prompts::Hint::Open, "Menu"}});
+            if (hotkeyRow)
+            {
+                std::vector<prompts::Prompt> hints = {{prompts::Hint::Escape, "Cancel"}};
+                if (!hotkeys::KeysOf(*hotkeyRow).empty())
+                    hints.insert(hints.begin(), {prompts::Hint::Back, "Clear"});
+                legend::Say(std::move(hints), true);
+            }
             // Clear of the close button on the right and of the title on the left.
             const float right = panel->Pos.x + panel->Size.x - T().space.md - Px(32.0f) - T().space.lg;
             ImDrawList* dl = panel->DrawList;

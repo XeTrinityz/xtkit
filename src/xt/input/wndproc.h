@@ -4,6 +4,8 @@
 #include <string_view>
 #include <windows.h>
 
+#include "xt/input/keyboard.h"
+
 namespace xt::input
 {
     // Subclasses the game window and starts every other reader: raw input, DirectInput, the cursor and the pads. The
@@ -38,10 +40,14 @@ namespace xt::input
     bool SetCursorKey(std::string_view name);
     // A key's name as [keys] spells it, like "F2" or "MOUSE3". Empty for one it doesn't name.
     std::string NameOfKey(UINT code);
+    // The other way round. 0 for a name it doesn't know and for a key the menu can't do without.
+    UINT KeyNamed(std::string_view name);
     // Render thread. For a "press a key" prompt: the next key or extra mouse button that goes down is kept from the
     // game and comes back from TakeCapturedKey, named as [keys] spells it. Only while the game window is in front.
     void CaptureNextKey(bool on);
     std::string TakeCapturedKey();
+    // The same with what was held, and for any key at all, like Esc. Its key is 0 until there is one.
+    Combo TakeCapturedCombo();
     // The cursor key in use, which is F2 when [keys] asked for one that can't be used.
     std::string CursorKeyName();
 

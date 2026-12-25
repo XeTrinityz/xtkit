@@ -205,12 +205,12 @@ namespace offline
 
             auto* god = toggle("player.basics.god");
             over(230, 229);
-            Says("Turn on", "over a switch that's off");
+            Says("Turn on, Hotkey", "over a switch that's off");
             Shot("hover-off");
             Click();
             Steps(40);
             Check(god->On(), "a click turns it on");
-            Says("Turn off", "once it's on");
+            Says("Turn off, Hotkey", "once it's on");
             Shot("hover-on");
             mouse = Nowhere;
             Steps(40);
@@ -220,17 +220,17 @@ namespace offline
             Steps(40);
             mouse = at(230, 307);
             Steps(1);
-            Says("Turn on", "a frame after the pointer moves to the next switch");
+            Says("Turn on, Hotkey", "a frame after the pointer moves to the next switch");
 
             auto* speed = slider("player.basics.speed");
             over(760, 229);
-            Says("Drag", "over a slider at its default");
+            Says("Drag, Hotkey", "over a slider at its default");
             speed->SetValue(180);
             Steps(40);
-            Says("Drag, Reset", "over one that's off it");
+            Says("Drag, Reset, Hotkey", "over one that's off it");
             Shot("hover-slider");
             over(1094, 229);
-            Says("Type a value, Reset", "over its box");
+            Says("Type a value, Reset, Hotkey", "over its box");
             Shot("hover-value");
             button = true;
             mouse = at(960, 229);
@@ -240,7 +240,7 @@ namespace offline
             RightClickAt(at(760, 229));
             Check(speed->IsDefault(), "a right click puts a slider back to its default");
             Steps(40);
-            Says("Drag", "after that");
+            Says("Drag, Hotkey", "after that");
             speed->SetValue(180);
             Steps(40);
             // The arrow is right after the name.
@@ -254,7 +254,7 @@ namespace offline
             Steps(3);
             button = true;
             Steps(20);
-            Says("Drag, Reset", "while it's dragged");
+            Says("Drag, Reset, Hotkey", "while it's dragged");
             Shot("dragged");
             button = false;
             Steps(3);
@@ -266,13 +266,13 @@ namespace offline
             difficulty->Pick(2);
             many->Pick(4);
             over(230, 307);
-            Says("Pick, Reset", "over a choice off its default");
+            Says("Pick, Reset, Hotkey", "over a choice off its default");
             Shot("choices");
             RightClickAt(at(230, 229));
             RightClickAt(at(230, 307));
             Check(difficulty->IsDefault() && many->IsDefault(), "a right click puts choices back too");
             over(730, 212);
-            Says("Run", "over a button");
+            Says("Run, Hotkey", "over a button");
             Shot("hover-button");
             ClickAt(at(1000, 212));
             Steps(40);

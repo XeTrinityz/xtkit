@@ -12,6 +12,7 @@
 #include "xt/core/hooks.h"
 #include "xt/core/log.h"
 #include "xt/features/catalog.h"
+#include "xt/features/hotkeys.h"
 #include "xt/features/settings.h"
 #include "xt/input/actions.h"
 #include "xt/input/buttons.h"
@@ -22,6 +23,7 @@
 #include "xt/input/pad.h"
 #include "xt/input/rawinput.h"
 #include "xt/mod.h"
+#include "xt/novus/shell.h"
 #include "xt/render/render.h"
 
 // The Win32 backend leaves this declaration commented out of its header.
@@ -49,6 +51,11 @@ namespace xt::input
             {"MMB", VK_MBUTTON},
             {"MOUSE4", VK_XBUTTON1},
             {"MOUSE5", VK_XBUTTON2},
+            {"NUMPADPLUS", VK_ADD},
+            {"NUMPADMINUS", VK_SUBTRACT},
+            {"NUMPADMULTIPLY", VK_MULTIPLY},
+            {"NUMPADDIVIDE", VK_DIVIDE},
+            {"NUMPADPERIOD", VK_DECIMAL},
         };
 
         UINT KeyCode(std::string_view name)
@@ -469,6 +476,9 @@ namespace xt::input
 
             // Alt combinations stay the game's and Windows', like Alt+F4 with F4 as the open key. Their releases still
             // count, so a key let go with Alt down isn't left held.
+            // F10 comes this way with no Alt, which bit 29 tells.
+            if (message == WM_SYSKEYDOWN && (lParam & (1 << 29)) && !(lParam & (1 << 30)))
+                keyboard::NoteAltTried(static_cast<UINT>(wParam));
             const bool keyDown = message == WM_KEYDOWN;
             const bool keyUp = message == WM_KEYUP || message == WM_SYSKEYUP;
             const bool taken = (keyDown || keyUp) && keyboard::OnKey(keyboard::Source::Window, static_cast<UINT>(wParam),
@@ -671,6 +681,7 @@ namespace xt::input
             settings::SetKey("cursor", KeyName(old));
             log::Info("keys: cursor moved to {} to make way", KeyName(old));
         }
+        hotkeys::Release(code);
         settings::SetKey("toggle", KeyName(code));
         log::Info("keys: menu opens with {}", KeyName(code));
         return true;
@@ -692,6 +703,12 @@ namespace xt::input
         return KeyName(code);
     }
 
+    UINT KeyNamed(std::string_view name)
+    {
+        const UINT code = KeyCode(name);
+        return Usable(code) ? code : 0;
+    }
+
     void CaptureNextKey(bool on)
     {
         keyboard::Capture(on);
@@ -699,8 +716,18 @@ namespace xt::input
 
     std::string TakeCapturedKey()
     {
-        if (const UINT key = keyboard::TakeCaptured())
-            return KeyName(key);
+        const Combo combo = TakeCapturedCombo();
+        const std::string name = KeyName(combo.key);
+        // One with no name, like Esc, isn't an answer, so the prompt goes on waiting.
+        if (combo.key && name.empty())
+            keyboard::Capture(true);
+        return name;
+    }
+
+    Combo TakeCapturedCombo()
+    {
+        if (const Combo combo = keyboard::TakeCaptured(); combo.key)
+            return combo;
         if (!keyboard::Capturing() || !Focused())
             return {};
         // The extra mouse buttons don't come through the keyboard, so their state is read while a prompt waits.
@@ -714,7 +741,7 @@ namespace xt::input
             if (fresh)
             {
                 keyboard::Capture(false);
-                return KeyName(Buttons[i]);
+                return {Buttons[i], (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0, (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0};
             }
         }
         return {};
@@ -745,7 +772,7 @@ namespace xt::input
         if (!pointerOn)
             return false;
         // A box being typed in takes every key.
-        return keyboard::WantsText() || IsDeskKey(key);
+        return keyboard::WantsText() || IsDeskKey(key) || (key == 'B' && novus::HotkeyOffered());
     }
 
     void DeviceChanged()

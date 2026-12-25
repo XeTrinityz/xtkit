@@ -63,6 +63,7 @@ public:
 
     // The Animations setting. Off, every To, ToSnapFirst and Ramp lands on its target at once. Any thread.
     static void SetEnabled(bool on);
+    [[nodiscard]] static bool Enabled();
 
     // Advances the frame and evicts stale entries. The shell calls it once per frame before any
     // widget runs.

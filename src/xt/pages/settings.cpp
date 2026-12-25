@@ -160,6 +160,8 @@ namespace xt::pages
         // No row. Set once the welcome has been seen, so it only shows the first time.
         auto* welcomed = Make<Toggle>("settings.menu.welcomed", "Welcomed", "Whether the welcome has been seen");
         welcomed->preference = true;
+        // The same for the toast that says there are hotkeys.
+        Make<Toggle>("settings.menu.hotkeytold", "Hotkeys Told", "Whether the note about hotkeys has been seen")->preference = true;
         // No row either. What the welcome lists, the same rows as in Settings, so a choice made there is the setting.
         auto* done = Make<Button>("settings.menu.welcome.done", "Done", "Change any of it later in Settings",
             [welcomed] {

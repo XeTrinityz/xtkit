@@ -64,7 +64,8 @@ namespace xt::render
             if (key != VK_MBUTTON && key != VK_XBUTTON1 && key != VK_XBUTTON2)
                 return;
             const bool now = (GetAsyncKeyState(static_cast<int>(key)) & 0x8000) != 0;
-            if (now && !down && input::MenuOpen() && input::Focused())
+            // A prompt that waits for a key gets this one too.
+            if (now && !down && input::MenuOpen() && input::Focused() && !input::keyboard::Capturing())
                 input::RequestCursorToggle();
             down = now;
         }

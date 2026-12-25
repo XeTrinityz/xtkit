@@ -68,6 +68,8 @@ namespace xt
         // What the row says in place of Done, or empty for Done itself.
         std::string FlashText() const;
         bool FlashFailed() const;
+        // Whether the last press has said what it did yet.
+        bool Flashed() const;
 
         // Any thread. Marks the row as busy with a job that ends later, like one that waits on the game. A button isn't
         // pressed again while it's busy. Flash ends it, and so do ten seconds, so a job that never reports back can't
@@ -131,6 +133,7 @@ namespace xt
         mutable std::mutex flashLock;
         std::string flashText;
         bool flashFailed = false;
+        bool flashed = false;
     };
 
     class Toggle final : public Feature
@@ -164,6 +167,8 @@ namespace xt
         // A default inside the range sits in the middle, so 100% lines up on sliders with different ends.
         float Fraction() const;
         std::string ValueText() const override;
+        // A value the way ValueText shows it.
+        std::string TextOf(float value) const;
         void Step(int direction) override;
         // For dragging. Snaps to the step.
         void SetFraction(float fraction);

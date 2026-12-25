@@ -12,6 +12,7 @@
 #include "xt/core/log.h"
 #include "xt/core/tomlfile.h"
 #include "xt/features/catalog.h"
+#include "xt/features/hotkeys.h"
 
 namespace xt::settings
 {
@@ -54,6 +55,25 @@ namespace xt::settings
                 }
                 keys[std::string(name.str())] = value->get();
             }
+        }
+
+        // Each is a row's id and its keys, or a table with the keys and a slider's value.
+        void LoadHotkeys(const toml::table& table)
+        {
+            std::vector<hotkeys::Saved> saved;
+            for (auto&& [id, node] : table)
+            {
+                hotkeys::Saved each{std::string(id.str())};
+                if (const auto both = node.as_table())
+                {
+                    each.combo = (*both)["keys"].value_or(std::string());
+                    each.value = (*both)["value"].value<float>();
+                }
+                else
+                    each.combo = node.value_or(std::string());
+                saved.push_back(std::move(each));
+            }
+            hotkeys::Restore(std::move(saved));
         }
 
         // Rows that came out of the file not at their default. Their `changed` runs once on the first frame, so the
@@ -121,6 +141,17 @@ namespace xt::settings
             for (const auto& [action, name] : keys)
                 keyTable.insert_or_assign(action, name);
             root.insert_or_assign("keys", std::move(keyTable));
+
+            toml::table hotkeyTable;
+            for (const auto& each : hotkeys::All())
+            {
+                if (each.value)
+                    hotkeyTable.insert_or_assign(each.id, toml::table{{"keys", each.combo}, {"value", *each.value}});
+                else
+                    hotkeyTable.insert_or_assign(each.id, each.combo);
+            }
+            if (!hotkeyTable.empty())
+                root.insert_or_assign("hotkeys", std::move(hotkeyTable));
             tomlfile::Save("settings", root);
         }
     }
@@ -175,6 +206,9 @@ namespace xt::settings
             }
         }
         root->erase("keys");
+        if (const auto hotkeyTable = (*root)["hotkeys"].as_table())
+            LoadHotkeys(*hotkeyTable);
+        root->erase("hotkeys");
         LoadTable(*root, "");
         log::Info("settings: loaded");
     }

@@ -104,6 +104,7 @@ namespace xt::novus::prompts
                 case Hint::Escape: return {key("Esc")};
                 case Hint::Reset: return {key("Del")};
                 case Hint::Options: return {key("Space")};
+                case Hint::Hotkey: return {key("B")};
                 case Hint::Tabs: return {key("PgUp"), key("PgDn")};
                 case Hint::PrevTab: return {key("PgUp")};
                 case Hint::NextTab: return {key("PgDn")};
@@ -144,6 +145,7 @@ namespace xt::novus::prompts
             case Hint::PrevTab: return {bumper(xbox ? "LB" : "L1")};
             case Hint::NextTab: return {bumper(xbox ? "RB" : "R1")};
             case Hint::Cursor:
+            case Hint::Hotkey:
             case Hint::LeftClick:
             case Hint::RightClick:
             case Hint::MiddleClick:

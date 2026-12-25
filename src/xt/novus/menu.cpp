@@ -8,6 +8,7 @@
 
 #include "xt/features/browser.h"
 #include "xt/features/catalog.h"
+#include "xt/features/hotkeys.h"
 #include "xt/features/settings.h"
 #include "xt/input/actions.h"
 #include "xt/input/wndproc.h"
@@ -73,6 +74,7 @@ namespace xt::novus::menu
             started = true;
         }
         settings::Update();
+        hotkeys::Frame();
         {
             std::scoped_lock guard(showLock);
             if (showPage >= 0)

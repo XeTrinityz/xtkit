@@ -213,10 +213,15 @@ namespace xt
     {
         if (Live() && !known)
             return "--";
+        return TextOf(value);
+    }
+
+    std::string Slider::TextOf(float shown) const
+    {
         if (text)
-            if (std::string named = text(value.load()); !named.empty())
+            if (std::string named = text(shown); !named.empty())
                 return named;
-        return std::format("{:g}{}", value.load(), unit);
+        return std::format("{:g}{}", shown, unit);
     }
 
     void Slider::Step(int direction)
@@ -569,6 +574,7 @@ namespace xt
             std::scoped_lock guard(flashLock);
             flashText.clear();
             flashFailed = false;
+            flashed = false;
         }
         pressedAt = Now();
     }
@@ -584,6 +590,7 @@ namespace xt
             std::scoped_lock guard(flashLock);
             flashText = std::move(text);
             flashFailed = failed;
+            flashed = true;
         }
         pressedAt = Now();
         workingSince = 0;
@@ -611,6 +618,12 @@ namespace xt
     {
         std::scoped_lock guard(flashLock);
         return flashFailed;
+    }
+
+    bool Feature::Flashed() const
+    {
+        std::scoped_lock guard(flashLock);
+        return flashed;
     }
 
     void Feature::ClearPressed()

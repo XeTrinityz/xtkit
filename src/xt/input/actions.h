@@ -24,6 +24,8 @@ namespace xt::input
         Reset,
         // Opens the focused row's own actions.
         Options,
+        // Asks for a hotkey for the row that's pointed at. The keyboard and mouse layout only.
+        Hotkey,
     };
 
     // What the menu was last driven with, for the key strip.

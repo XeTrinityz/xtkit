@@ -50,6 +50,7 @@ add_library(xtkit STATIC
     src/xt/features/catalog.cpp
     src/xt/features/feature.cpp
     src/xt/features/game.cpp
+    src/xt/features/hotkeys.cpp
     src/xt/features/settings.cpp
     src/xt/features/ticker.cpp
     src/xt/input/actions.cpp

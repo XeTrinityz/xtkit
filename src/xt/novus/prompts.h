@@ -31,6 +31,8 @@ namespace xt::novus::prompts
         Escape,
         // What opens and closes the menu: the open key, or both sticks pressed in.
         Open,
+        // Keyboard only, puts a hotkey on what the pointer is on.
+        Hotkey,
         // Mouse only. A pad shows nothing for these.
         LeftClick,
         RightClick,

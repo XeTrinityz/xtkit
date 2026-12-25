@@ -46,6 +46,7 @@ namespace xt::novus::focus
         bool back = false;
         bool reset = false;
         bool options = false;
+        bool hotkey = false;
         int top = 0;
         // What had the focus under each open popup, given back when it shuts.
         std::vector<ImGuiID> saved;
@@ -208,6 +209,7 @@ namespace xt::novus::focus
         back = false;
         reset = false;
         options = false;
+        hotkey = false;
 
         bool clicked = false;
         for (const bool click : g.IO.MouseClicked)
@@ -242,6 +244,11 @@ namespace xt::novus::focus
             if (action == Action::Back)
             {
                 back = true;
+                continue;
+            }
+            if (action == Action::Hotkey)
+            {
+                hotkey = true;
                 continue;
             }
             if (action == Action::Reset || action == Action::Options)
@@ -296,6 +303,11 @@ namespace xt::novus::focus
     bool OptionsPressed()
     {
         return options;
+    }
+
+    bool HotkeyPressed()
+    {
+        return hotkey;
     }
 
     bool Shown()

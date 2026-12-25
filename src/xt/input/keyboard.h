@@ -2,6 +2,19 @@
 
 #include <windows.h>
 
+namespace xt::input
+{
+    // A key and what's held with it. There's no Alt, since those are the game's and Windows'.
+    struct Combo
+    {
+        UINT key = 0;
+        bool ctrl = false;
+        bool shift = false;
+
+        bool operator==(const Combo&) const = default;
+    };
+}
+
 // The one place every keyboard source reports to. A game may hand its keys to the window, to raw input, to DirectInput or
 // to more than one, so
 // a press counts once, whichever source saw it first. The menu decides on the way down whether a press is its own, and
@@ -22,11 +35,15 @@ namespace xt::input::keyboard
     void Clear();
 
     // For a "press a key" prompt. While it's on, the next key that goes down is the menu's and is handed to
-    // TakeCaptured in place of doing anything.
+    // TakeCaptured in place of doing anything. Ctrl and Shift wait for the key they're held with.
     void Capture(bool on);
     bool Capturing();
     // The key that was caught, once. Zero until there is one.
-    UINT TakeCaptured();
+    Combo TakeCaptured();
+    // Whether a key was pressed with Alt while the prompt waited, once. Those stay Windows' and the prompt goes on
+    // waiting.
+    bool TakeAltTried();
+    void NoteAltTried(UINT key);
 
     // From the render thread each frame: whether the menu has a box being typed in. It takes every key then.
     void SetWantsText(bool text);

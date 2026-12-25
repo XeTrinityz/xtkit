@@ -91,6 +91,8 @@ void Anim::NewFrame(float dt) {
 
 void Anim::SetEnabled(bool on) { g_enabled = on; }
 
+bool Anim::Enabled() { return g_enabled; }
+
 void Anim::Clear() { g_state.clear(); }
 
 size_t Anim::TrackedCount() { return g_state.size(); }
