@@ -14,6 +14,7 @@
 #include "xt/core/log.h"
 #include "xt/input/actions.h"
 #include "xt/input/buttons.h"
+#include "xt/input/camera.h"
 #include "xt/input/keyboard.h"
 #include "xt/input/wndproc.h"
 #include "xt/render/render.h"
@@ -106,7 +107,7 @@ namespace xt::input::rawinput
                 // Raw input repeats a held key as more presses, with nothing to tell them apart.
                 const bool repeat = down && keyHeld[key.VKey];
                 keyHeld[key.VKey] = down;
-                hidden = keyboard::OnKey(keyboard::Source::RawInput, key.VKey, down, repeat);
+                hidden = keyboard::OnKey(keyboard::Source::RawInput, key.VKey, down, repeat) || (down && camera::Takes(key.VKey));
                 lastKey = handle;
                 lastHidden = hidden;
             }

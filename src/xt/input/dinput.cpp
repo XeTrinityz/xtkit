@@ -19,6 +19,7 @@
 #include "xt/core/log.h"
 #include "xt/input/actions.h"
 #include "xt/input/buttons.h"
+#include "xt/input/camera.h"
 #include "xt/input/keyboard.h"
 #include "xt/input/oscursor.h"
 #include "xt/input/wndproc.h"
@@ -224,6 +225,12 @@ namespace xt::input::dinput
                     if (!plain)
                         return result;
                     MouseUsed(std::abs(state->lX) + std::abs(state->lY));
+                    // The camera has the mouse from the window, so the game sees it still.
+                    if (camera::Captured())
+                    {
+                        std::memset(data, 0, size);
+                        return result;
+                    }
                     for (int i = 0; i < count; ++i)
                         if ((down & ~games) & (1u << i))
                             state->rgbButtons[i] = 0;
@@ -252,7 +259,7 @@ namespace xt::input::dinput
                     OnKey(key, (keys[key] & 0x80) != 0);
             }
             for (DWORD key = 0; key < 256; ++key)
-                if (hidden[key])
+                if (hidden[key] || camera::Takes(VirtualKey(key)))
                     keys[key] = 0;
             return result;
         }
@@ -307,12 +314,13 @@ namespace xt::input::dinput
                 for (DWORD i = 0; i < *count; ++i)
                 {
                     auto* event = EventAt(data, size, i);
-                    bool pass = !menus;
+                    bool pass = !menus && !camera::Captured();
                     if (event->dwOfs >= DIMOFS_BUTTON0 && event->dwOfs <= DIMOFS_BUTTON7)
                     {
                         const unsigned button = 1u << (event->dwOfs - DIMOFS_BUTTON0);
                         const bool down = (event->dwData & 0x80) != 0;
                         pass = peek ? eventButtons.Peek(button, down, menus) : eventButtons.Pass(button, down, menus);
+                        pass = pass && !(down && camera::Captured());
                     }
                     if (!pass)
                         continue;
@@ -336,6 +344,8 @@ namespace xt::input::dinput
                 const bool down = (event->dwData & 0x80) != 0;
                 // A peek leaves the event in the buffer, so it's only acted on when it is really read.
                 if (key < 256 && (peek ? hidden[key] : OnKey(key, down)))
+                    continue;
+                if (key < 256 && down && camera::Takes(VirtualKey(key)))
                     continue;
                 if (kept != i)
                     std::memmove(EventAt(data, size, kept), event, size);

@@ -61,8 +61,12 @@ namespace xt::input::camera
                 return Up;
             case 'Q':
             case VK_CONTROL:
+            case VK_LCONTROL:
+            case VK_RCONTROL:
                 return Down;
             case VK_SHIFT:
+            case VK_LSHIFT:
+            case VK_RSHIFT:
                 return Fast;
             case 'T':
                 return Teleport;
@@ -160,6 +164,11 @@ namespace xt::input::camera
     bool Captured()
     {
         return captured;
+    }
+
+    bool Takes(UINT key)
+    {
+        return captured && KeyOf(key) >= 0;
     }
 
     Motion Take()

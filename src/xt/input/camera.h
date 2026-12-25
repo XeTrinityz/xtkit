@@ -9,6 +9,8 @@ namespace xt::input::camera
 {
     void SetCaptured(bool on);
     bool Captured();
+    // Whether the camera has this key right now, by virtual key. For the readers that don't go through the window.
+    bool Takes(UINT key);
 
     struct Motion
     {
